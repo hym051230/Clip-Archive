@@ -1,39 +1,25 @@
-"""Local preferences and opt-out, metadata-only GitHub release checks."""
+"""Local preferences, opt-out release checks and user-requested installer downloads."""
 from __future__ import annotations
 
 import json
+from http.client import HTTPException
 import logging
 from pathlib import Path
-import re
 import threading
 import time
-from urllib.request import Request, urlopen
 
 import acceleration
+import updater
+from updater import LATEST, open_url as urlopen, version_key
 
 
-LATEST = "https://api.github.com/repos/hym051230/Clip-Archive/releases/latest"
 ENCODERS = ("auto", "cpu", "nvenc", "qsv", "amf")
 INTERVAL = 86400
-
-
-def version_key(tag):
-    if isinstance(tag, str) and re.fullmatch(r"v?\d{1,5}\.\d{1,5}\.\d{1,5}", tag):
-        return tuple(map(int, tag.lstrip("v").split(".")))
-    return ()
+UPDATE_ERRORS = (OSError, ValueError, HTTPException, RecursionError)
 
 
 def latest_version(current):
-    request = Request(LATEST, headers={"Accept": "application/vnd.github+json",
-                                      "User-Agent": "Clip-Archive/" + current})
-    with urlopen(request, timeout=8) as response:
-        if response.geturl() != LATEST:
-            raise ValueError("unexpected endpoint")
-        info = json.loads(response.read(128 * 1024))
-    tag = info.get("tag_name")
-    if not version_key(tag) or info.get("draft") or info.get("prerelease"):
-        raise ValueError("not a stable version")
-    return tag.lstrip("v")
+    return updater.stable_release(current, urlopen)["tag_name"].lstrip("v")
 
 
 class Preferences:
@@ -44,6 +30,9 @@ class Preferences:
         self.checking = self.probing = self.failed = False
         self.capabilities = None
         self.attempt = 0
+        self.updates = self.path.parent / "updates"
+        self.installer = None
+        self.transfer = dict(state="idle", version="", bytes=0, total=0)
         try:
             data = json.loads(self.path.read_text("utf-8"))
             if not isinstance(data, dict):
@@ -52,7 +41,7 @@ class Preferences:
             data = {}
         self.encoder = data.get("encoder") if data.get("encoder") in ENCODERS else "auto"
         self.auto_update = data.get("autoUpdate") is not False
-        self.latest = data["latest"] if version_key(data.get("latest")) else ""
+        self.latest = data["latest"].lstrip("v") if version_key(data.get("latest")) else ""
         stamp = data.get("checked")
         self.checked = stamp if type(stamp) is int and 0 <= stamp <= time.time() else 0
 
@@ -82,14 +71,24 @@ class Preferences:
         with self.lock:
             return dict(encoder=self.encoder, autoUpdate=self.auto_update, latest=self.latest, checked=self.checked,
                         checking=self.checking, updateError=self.failed, probing=self.probing,
-                        capabilities=self.capabilities, newer=version_key(self.latest) > version_key(self.version))
+                        download=self.transfer.copy(), capabilities=self.capabilities,
+                        newer=version_key(self.latest) > version_key(self.version))
 
     def check(self, manual=False):
         with self.lock:
             now = time.time()
-            if self.checking or (not manual and (not self.auto_update or
-                    now-self.checked < INTERVAL or now-self.attempt < 3600)):
+            if self.checking or self.transfer["state"] == "running":
                 return
+            if not manual:
+                if not self.auto_update:
+                    return
+                if not self.attempt:
+                    # Refresh on launch, but share a recent check across rapid restarts.
+                    if now - self.checked < 60:
+                        self.attempt = self.checked
+                        return
+                elif now - self.attempt < (3600 if self.failed else INTERVAL):
+                    return
             self.attempt = now
             self.checking = True
             threading.Thread(target=self._check, daemon=True).start()
@@ -99,14 +98,60 @@ class Preferences:
             tag = latest_version(self.version)
             with self.lock:
                 self.latest, self.checked = tag, int(time.time())
+                if self.transfer["version"] != tag:
+                    self.transfer = dict(state="idle", version="", bytes=0, total=0)
+                    self.installer = None
                 self.failed = False
                 self._save()
-        except (OSError, ValueError, AttributeError, TypeError):
+        except UPDATE_ERRORS:
             with self.lock:
                 self.failed = True
         finally:
             with self.lock:
                 self.checking = False
+
+    def download(self):
+        with self.lock:
+            if self.checking or version_key(self.latest) <= version_key(self.version):
+                raise ValueError("请先检查更新，确认有可用的新版本。")
+            if self.transfer["state"] not in ("running", "done"):
+                self.transfer = dict(state="running", version=self.latest, bytes=0, total=0)
+                threading.Thread(target=self._download, args=(self.latest,), daemon=True).start()
+            return self.status()
+
+    def _download(self, version):
+        def progress(count):
+            with self.lock:
+                self.transfer["bytes"] = count
+        try:
+            asset = updater.latest_installer(self.version, version)
+            with self.lock:
+                self.transfer["total"] = asset.size
+            updater.download_installer(self.updates, asset, progress)
+            with self.lock:
+                self.installer = asset
+                self.transfer.update(state="done", bytes=asset.size)
+        except UPDATE_ERRORS:
+            with self.lock:
+                self.transfer["state"] = "error"
+
+    def downloaded_file(self):
+        with self.lock:
+            asset = self.installer
+            if asset is None or self.transfer["state"] != "done":
+                raise ValueError("还没有通过校验的安装包。")
+        try:
+            path = updater.verified_file(self.updates, asset)
+        except UPDATE_ERRORS as exc:
+            with self.lock:
+                if self.installer is asset:
+                    self.installer = None
+                    self.transfer["state"] = "error"
+            raise ValueError("安装包校验失败，请重新下载。") from exc
+        with self.lock:
+            if self.installer is not asset:
+                raise ValueError("版本已变更，请重新下载。")
+            return path
 
     def probe(self):
         with self.lock:

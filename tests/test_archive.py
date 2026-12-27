@@ -43,7 +43,8 @@ class TestArchive(unittest.TestCase):
         expected = [self.base / name for name in relative]
         for path in expected:
             path.mkdir(parents=True)
-        with patch("archive._fixed_drives", return_value=[self.base]), patch.object(Path, "home", return_value=self.base):
+        with patch("archive._fixed_drives", return_value=[self.base]), \
+             patch("archive._video_dirs", return_value=[self.base / "Videos"]):
             self.assertEqual(self.archive.discover(), list(map(str, expected)))
 
     def test_scan_realistic_names_and_overlapping_roots(self):

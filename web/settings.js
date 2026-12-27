@@ -6,11 +6,15 @@
   entry.id = 'openPreferences';
   entry.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>';
   document.querySelector('header').append(entry);
+  const notice=document.createElement('div');
+  notice.id='updateNotice';
+  notice.hidden=true;
+  document.querySelector('header').after(notice);
   const panel = document.createElement('dialog');
   panel.id = 'preferences';
   panel.setAttribute('aria-labelledby', 'prefHeading');
   document.body.append(panel);
-  let state, saving=false, checkTimer;
+  let state, saving=false, checkTimer, dismissedVersion='';
   const phrase = (zh,en) => document.documentElement.lang==='en'?en:zh;
   const switchRow = (key,label,hint) => `
     <label class="pref-row"><span><strong>${label}</strong><small>${hint}</small></span>
@@ -19,6 +23,14 @@
     const p=phrase;
     entry.title=p('设置与更新','Settings & updates');
     entry.setAttribute('aria-label',entry.title);
+    const releases=`<a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer">${p('查看版本 ↗','Releases ↗')}</a>`;
+    notice.innerHTML=`
+      <div><strong role="status" id="updateTitle"></strong><small id="updateHint"></small></div>
+      ${releases}
+      <button class="solid" id="downloadNow"></button>
+      <button class="square" id="dismissUpdate" aria-label="${p('稍后提醒','Dismiss')}">${icon('x')}</button>`;
+    $('dismissUpdate').onclick=()=>{dismissedVersion=state.settings.latest;notice.hidden=true;};
+    $('downloadNow').onclick=installerAction;
     panel.innerHTML=`
       <div class="dialog-head"><b id="prefHeading">${entry.title}</b>
         <button class="square" id="prefClose" aria-label="${p('关闭','Close')}">${icon('x')}</button>
@@ -35,34 +47,76 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v0.9.0</h4>
-        ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('每天查询一次 GitHub 正式版。仅提示，由你决定是否下载。','Check GitHub once a day for stable releases. Downloads stay manual.'))}
+        <h4>${p('更新','Updates')} · Clip Archive v1.0.0</h4>
+        ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
-          <a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer" id="releaseLink">${p('查看版本 ↗','Releases ↗')}</a>
+          ${releases}
           <button class="outline" id="checkNow">${p('立即检查','Check now')}</button></div>
+        <div class="pref-row pref-update" id="prefDownload" hidden>
+          <span id="prefDownloadHint"></span><button class="solid" id="prefDownloadNow"></button>
+        </div>
         <div class="pref-footer" id="prefFooter"></div>
       </div>`;
     $('prefClose').onclick=()=>panel.close();
     $('prefTheme').onclick=()=>window.openThemeStudio();
     $('prefThemeName').textContent=window.themeCaption();
     $('checkNow').onclick=()=>save('updates',{});
+    $('prefDownloadNow').onclick=installerAction;
     for (const key of ['autoAnalyze','autoClip','autoUpdate','encoder']){
       const input=$(key);
       input.onchange=()=>save('settings',{[key]:key==='encoder'? input.value:input.checked});
     }
     if(state) display(state);
   }
+  function updateControls(s,paused,newer){
+    const p=phrase, d=s.download || {};
+    const running=d.state==='running', done=d.state==='done', failed=d.state==='error';
+    const percent=d.total?Math.floor(d.bytes/d.total*100)+'%':'…';
+    const action=done?p('打开文件位置','Show in folder'):
+      running?p('下载中 ','Downloading ')+percent:
+      failed?p('重新下载','Retry download'):p('下载安装包','Download installer');
+    const hint=done?p('SHA-256 校验通过。退出 Clip Archive 后，双击安装包完成升级。','SHA-256 verified. Quit Clip Archive, then run the installer to update.'):
+      failed?p('下载或校验失败。请重新检查版本，或前往 GitHub 下载。','Download or verification failed. Check again or download from GitHub.'):
+      running?p('下载完成后会自动校验，请保持应用开启。','Keep the app open until the installer has been verified.'):
+      p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
+    notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
+    $('prefDownload').hidden=!s.newer;
+    if (!s.newer) return;
+    if ($('updateTitle').textContent!==newer) $('updateTitle').textContent=newer;
+    $('updateHint').textContent=$('prefDownloadHint').textContent=hint;
+    for(const id of ['prefDownloadNow','downloadNow']){
+      $(id).textContent=action;
+      $(id).disabled=running || s.checking || saving;
+    }
+  }
+  async function installerAction(){
+    if(saving) return;
+    const reveal=state.settings.download?.state==='done';
+    saving=true;
+    display(state);
+    try{
+      if(reveal) await api('reveal-update',{});
+      else state={...state,settings:await api('download-update',{})};
+    }catch(e){
+      toast(phrase(e.message,'Could not access the installer. Check again or visit Releases.'));
+    }finally{
+      saving=false;
+      display(state);
+      schedule(150);
+    }
+  }
   function display(info){
     if (!info?.settings || !info.automation) return;
     state=info;
     const p=phrase, s=info.settings, job=info.automation;
     const label=p('设置与更新','Settings & updates');
-    entry.classList.toggle('hasUpdate',s.newer);
+    entry.classList.toggle('hasUpdate',s.newer && s.autoUpdate);
     entry.classList.toggle('onHold',job.gamePaused);
     const waiting=p('游戏运行中，后台任务已暂停','Game running. Background tasks paused');
     const newer=p('发现新版本','Update available')+' v'+s.latest;
-    entry.title=job.gamePaused?waiting:s.newer?newer:label;
+    entry.title=job.gamePaused?waiting:s.newer && s.autoUpdate?newer:label;
     entry.setAttribute('aria-label',label+(entry.title===label?'':' · '+entry.title));
+    updateControls(s,job.gamePaused,newer);
     if (!panel.open) return;
     const busy=['analyzing','exporting'].includes(job.state), watching=job.autoAnalyze || job.autoClip;
     $('prefLive').classList.toggle('paused',job.gamePaused || ['error','paused'].includes(job.state));
@@ -104,7 +158,7 @@
     $('prefVersion').textContent=s.checking?p('检查中…','Checking…'):s.updateError?
       p('暂时无法检查，请稍后重试。','Could not check. Try later.'):s.newer?newer:
       s.latest?p('已是最新版本','Up to date'):p('尚未检查','Not checked');
-    $('checkNow').disabled=s.checking || saving;
+    $('checkNow').disabled=s.checking || s.download?.state==='running' || saving;
     $('prefFooter').textContent=info.desktop?
       p('最小化至托盘可继续工作。退出会保存队列，下次启动时恢复。','Minimize to keep working. The queue is saved on exit and restored on startup.'):
       p('浏览器模式 · 关闭自动任务后可让本机服务空闲退出。','Browser mode · Turn off automatic tasks to allow idle shutdown.');

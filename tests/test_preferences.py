@@ -72,6 +72,23 @@ class PreferencesTests(unittest.TestCase):
             self.assertTrue(self.prefs.status()["updateError"])
             fetch.assert_called_once()
 
+    def test_launch_refreshes_recent_metadata_then_waits_a_day(self):
+        self.prefs.path.write_text(json.dumps({"latest": "0.9.0", "checked": int(time.time())-120}), "utf-8")
+        self.prefs = Preferences(self.base, "0.9.0")
+        with patch("preferences.latest_version", return_value="1.0.0") as fetch:
+            self.prefs.check()
+            self.wait()
+            self.assertTrue(self.prefs.status()["newer"])
+            self.assertEqual(self.prefs.status()["download"]["state"], "idle")
+            self.prefs.attempt -= 7200
+            self.prefs.check()
+            self.wait()
+            fetch.assert_called_once()
+            self.prefs.attempt -= 86400
+            self.prefs.check()
+            self.wait()
+            self.assertEqual(fetch.call_count, 2)
+
     def test_probe_cache(self):
         result = {"auto": "nvenc", "available": ["cpu", "nvenc"]}
         with patch("preferences.acceleration.capabilities", return_value=result) as probe:

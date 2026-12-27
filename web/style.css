@@ -34,6 +34,7 @@ option{color:var(--ink);background:#1c2026}
 .icon.play,.icon.apex,.icon.medal,.icon.outplayed,.icon.bolt,.saved .icon.heart{fill:currentColor;stroke:none}
 .icon.medal{color:#fdb455}
 .icon.outplayed{color:#b798ff}
+.icon.nvidia{color:#96d53e}
 .saved .icon.heart{color:#ff647c}
 .outline,.solid,.square,.glass,.subtle{border-radius:9px;height:38px;gap:8px;padding:0 15px;font-weight:500;font-size:13px;justify-content:center}
 .square{width:38px;padding:0;color:#adb4bf}
@@ -210,7 +211,7 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 #editor{overflow:auto}
 #export{width:100%;margin:14px 0 7px}
 .export-form p{text-align:center}
-#settings{width:605px}
+#settings{width:680px}
 #settings>section{padding:20px 23px}
 #settings .row{margin:14px 0}
 #settings p{font-size:13px}
@@ -218,6 +219,17 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 #rootList .row{background:#1c2128;border-radius:8px;font-size:13px;padding:4px 10px 4px 14px;margin:7px 0}
 #rootList span{flex:1;overflow-wrap:anywhere}
 #rootList .folder{color:var(--accent)}
+#rootList select{width:auto;min-height:32px;font-size:12px;padding:0 6px}
+#settings .nv-folder{border:1px solid var(--line,#343b43);border-radius:10px;padding:13px;flex-wrap:wrap}
+#settings .nv-folder>div{flex:1 1 180px}
+#settings .nv-folder p{font-size:12px;margin:4px 0 0}
+#settings .nv-folder>.icon{width:23px;height:23px}
+@media(max-width:510px){
+  #rootList .row{flex-wrap:wrap}
+  #rootList span{flex-basis:80%}
+  #rootList select{flex:1}
+  #settings .nv-folder button{flex-grow:1}
+}
 #outsideJob{position:fixed;z-index:4;bottom:28px;right:26px;width:324px}
 .job{display:grid;position:relative;font-size:13px;color:#e6ebf2;gap:9px;background:#212830;padding:15px 18px;border-radius:10px;box-shadow:0 8px 40px #0004;margin-top:12px;grid-template-columns:minmax(0,1fr);border:1px solid #383e47}
 .job .square{position:absolute;top:5px;right:5px;width:30px;height:30px}

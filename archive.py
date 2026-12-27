@@ -13,6 +13,7 @@ import struct
 import threading
 from contextlib import closing
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from cuts import plan
 from highlights import enrich
@@ -28,13 +29,69 @@ _SKIP = {
     "thumbnails", "screenshots", "exports", "video-editor", "edits", "reels", "最近删除",
 }
 _GAME = {
-    "apex": re.compile(r"apex[ _-]*legends|(?<![a-z])apex(?![a-z])|艾派克斯", re.I),
+    "apex": re.compile(r"apex[ _-]*legends|(?<![a-z])(?:r5)?apex(?![a-z])|艾派克斯", re.I),
     "r6": re.compile(r"rainbow[ _-]*(?:six|6)|(?<![a-z])r6(?:s|siege)?(?![a-z])|彩虹六号|彩六", re.I),
 }
 _MEDAL = re.compile(r"MedalTV.*?(\d{14})\d{3}", re.I)
 _OUTPLAYED = re.compile(
     r".*?[_ ](\d{1,2}-\d{1,2}-\d{4})[_ ](\d{1,2}-\d{1,2}-\d{1,2})-\d+(?:_(\d+))?"
 )
+RECORDERS = ("Medal", "Outplayed", "NVIDIA")
+# ShadowPlay may omit .DVR on a manual recording. A plain ISO date on a
+# renamed clip is deliberately not a source hint.
+_NVIDIA = re.compile(
+    r"(?<!\d)(20\d\d)\.(\d\d)\.(\d\d)\s*-\s*(\d\d)\.(\d\d)\.(\d\d)"
+    r"(?:\.(\d{2,3}))?(?:\.DVR)?(?: \(\d+\))?$", re.I
+)
+_NVIDIA_FOLDER = re.compile(
+    r"(?:(?:nvidia|英伟达)(?:[ _-]*(?:app|share|highlights?|overlay))?[ _-]*)?"
+    r"(?:geforce[ _-]*experience|shadow[ _-]*play|instant[ _-]*replay|即时重[放映播])"
+    r"(?:[ _-]*(?:clips|recordings|videos))?"
+    r"|(?:nvidia|英伟达)(?:[ _-]*(?:app|share|highlights?|overlay|录制|录像|录屏))?"
+    r"(?:[ _-]*(?:clips|recordings|videos))?", re.I
+)
+# Only these game folders may be discovered directly below Windows Videos.
+# Searching inside folders a player explicitly added is more permissive.
+_GAME_FOLDER = re.compile(
+    r"(?:apex[™®]?(?:[ _-]*(?:legends|英雄))?|r5apex|艾派克斯(?:英雄)?|"
+    r"(?:tom[ _-]*clancy['’]?s[ _-]*)?(?:rainbow[ _-]*(?:six|6)(?:[ _-]*siege)?|r6s?)"
+    r"(?:[ _-]*x)?|彩虹六号(?:[：: _-]*围攻)?|彩六)"
+    r"[™®]?(?:[ _-]*\(?\s*(?:(?:dx|directx)\s*1[12]|vulkan)\s*\)?)?", re.I
+)
+
+
+def _video_dirs():
+    """Default and redirected Videos locations. Never enumerate a whole drive."""
+    default = Path.home() / "Videos"
+    yield default
+    if os.name == "nt":
+        from ctypes import create_unicode_buffer, windll
+
+        # CSIDL_MYVIDEO + CSIDL_FLAG_DONT_VERIFY (do not create or check network folders).
+        buf = create_unicode_buffer(32768)
+        if windll.shell32.SHGetFolderPathW(None, 0x400E, None, 0, buf) == 0:
+            path = Path(buf.value)
+            if path.is_absolute() and not path.drive.startswith("\\") and path != default:
+                yield path
+
+
+def _nvidia_dirs(videos):
+    matches = []
+    try:
+        with os.scandir(videos) as entries:
+            for entry in entries:
+                if not (_GAME_FOLDER.fullmatch(entry.name) or _NVIDIA_FOLDER.fullmatch(entry.name)):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if (stat.S_ISDIR(info.st_mode)
+                            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        matches.append(Path(entry.path))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return sorted(matches)
 
 
 def _fixed_drives():
@@ -49,7 +106,7 @@ def _fixed_drives():
                 yield Path(drive)
 
 
-def _recordings(root):
+def _recordings(root, roots=()):
     if ".clip-archive-hold" in (part.casefold() for part in Path(root).parts):
         return
     folders = [root]
@@ -66,7 +123,10 @@ def _recordings(root):
                         if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                             continue
                         if stat.S_ISDIR(info.st_mode):
-                            folders.append(entry.path)
+                            # Each nested recording root owns its subtree, even
+                            # if the parent was explicitly assigned a recorder.
+                            if not roots or Path(entry.path) not in roots:
+                                folders.append(entry.path)
                         elif stat.S_ISREG(info.st_mode) and info.st_size > 0:
                             path = Path(entry.path)
                             if path.suffix.lower() in {".mp4", ".m4v", ".mov"}:
@@ -79,34 +139,61 @@ def _recordings(root):
 
 def recording_time(path):
     """Return the recorder's local timestamp, or None for an unrecognized filename."""
-    stem = Path(path).stem
+    return _stamp(Path(path).stem)
+
+
+@lru_cache(maxsize=2048)
+def _stamp(stem):
     try:
         if medal := _MEDAL.fullmatch(stem):
             return datetime.strptime(medal[1], "%Y%m%d%H%M%S")
         if outplayed := _OUTPLAYED.fullmatch(stem):
             return datetime.strptime(f"{outplayed[1]} {outplayed[2]}", "%m-%d-%Y %H-%M-%S")
+        if nvidia := _NVIDIA.search(stem):
+            parts = [int(v) for v in nvidia.groups()[:6]]
+            return datetime(*parts, microsecond=int((nvidia[7] or "").ljust(6, "0")))
     except ValueError:
         pass
     return None
 
 
-def _classify(path):
+@lru_cache(maxsize=512)
+def _folder_hints(folder):
+    game, source = None, None
+    for name in reversed(folder.parts):
+        if not game:
+            game = next((k for k, pattern in _GAME.items() if pattern.search(name)), None)
+        if not source:
+            if name.casefold() in ("medal", "outplayed"):
+                source = name.capitalize()
+            elif _NVIDIA_FOLDER.fullmatch(name):
+                source = "NVIDIA"
+        if game and source:
+            break
+    return game, source
+
+
+def _classify(path, override=None):
     # Prefer the recorder's game directory over words in a user-supplied filename.
-    game = next((key for part in (*reversed(path.parts[:-1]), path.stem)
-                 for key, pattern in _GAME.items() if pattern.search(part)), None)
+    game, folder_source = _folder_hints(path.parent)
+    stem = path.stem
+    if not game:
+        game = next((key for key, pattern in _GAME.items() if pattern.search(stem)), None)
     if not game:
         return None
-    folders = {part.casefold() for part in path.parts[:-1]}
-    medal = _MEDAL.fullmatch(path.stem)
-    outplayed = _OUTPLAYED.fullmatch(path.stem)
-    if medal or "medal" in folders:
+    outplayed = _OUTPLAYED.fullmatch(stem)
+    if override:
+        source = override
+    elif _MEDAL.fullmatch(stem):
         source = "Medal"
-    elif outplayed or "outplayed" in folders:
+    elif outplayed:
         source = "Outplayed"
+    elif _NVIDIA.search(stem) or stem.casefold().endswith(".dvr"):
+        source = "NVIDIA"
     else:
-        source = "本地"
-    title = path.stem
-    stamp = recording_time(path)
+        source = folder_source or "本地"
+    title = stem
+    stamp = _stamp(stem)
     if stamp:
         label = "Apex Legends" if game == "apex" else "Rainbow Six Siege"
         title = f"{label} · {stamp:%m.%d %H:%M:%S}"
@@ -291,6 +378,7 @@ class Archive:
                 );
                 CREATE INDEX IF NOT EXISTS by_size ON clips(size, active);
                 CREATE INDEX IF NOT EXISTS by_digest ON clips(digest, active);
+                CREATE INDEX IF NOT EXISTS by_modified ON clips(modified DESC, id) WHERE active=1;
             """)
 
     def _connect(self):
@@ -300,40 +388,72 @@ class Archive:
 
     @staticmethod
     def discover() -> list[str]:
-        videos = Path.home() / "Videos"
-        candidates = [videos / "Medal/Clips", videos / "Overwolf/Outplayed", videos / "Outplayed"]
+        candidates = []
+        for videos in _video_dirs():
+            candidates.extend([videos / "Medal/Clips", videos / "Overwolf/Outplayed", videos / "Outplayed"])
+            candidates.extend(_nvidia_dirs(videos))
         for drive in _fixed_drives():
             outplayed = drive / "Outplayed"
             nested = outplayed / "Outplayed"
             candidates.extend([drive / "Medal/Clips", drive / "Overwolf/Outplayed",
                                nested if nested.is_dir() else outplayed])
-        return [str(p) for p in candidates if p.is_dir()]
+        return [str(p) for p in dict.fromkeys(candidates) if p.is_dir()]
 
     def roots(self) -> list[str]:
         with closing(self._connect()) as db:
             stored = db.execute("SELECT value FROM settings WHERE key='roots'").fetchone()
         return json.loads(stored[0]) if stored else self.discover()
 
-    def set_roots(self, roots: list[str]) -> None:
+    def root_sources(self) -> dict[str, str]:
+        """Explicit overrides only. A v0.9 library has no source settings."""
+        with closing(self._connect()) as db:
+            settings = dict(db.execute("SELECT key,value FROM settings WHERE key IN ('roots','root_sources')"))
+        overrides = json.loads(settings.get("root_sources", "{}"))
+        return {p: overrides[p] for p in json.loads(settings.get("roots", "[]"))
+                if overrides.get(p) in RECORDERS}
+
+    def set_roots(self, roots: list[str], sources: dict[str, str] | None = None) -> None:
         if not isinstance(roots, list):
             raise ValueError("请选择录像目录")
-        paths = []
+        if sources is not None and not isinstance(sources, dict):
+            raise ValueError("请选择有效的录像来源")
+        inputs = {}
         for raw in roots:
             if not isinstance(raw, str) or not raw.strip():
                 raise ValueError("目录路径不能为空")
             path = Path(raw.strip()).expanduser()
             if not path.is_absolute() or path.drive.startswith("\\\\") or not path.is_dir():
                 raise ValueError("请指定已存在的本地目录绝对路径")
-            path = path.resolve()
-            if path not in paths:
-                paths.append(path)
+            resolved = path.resolve()
+            if resolved.drive.startswith("\\"):
+                raise ValueError("请指定已存在的本地目录绝对路径")
+            inputs[path] = resolved
+        paths = dict.fromkeys(inputs.values())
         with self._scan_lock, closing(self._connect()) as db, db:
+            if sources is None:
+                previous = {Path(p): s for p, s in self.root_sources().items()}
+                overrides = {p: previous[p] for p in paths if p in previous}
+            else:
+                overrides = {}
+                for raw, recorder in sources.items():
+                    if not isinstance(raw, str) or recorder not in RECORDERS:
+                        raise ValueError("请选择有效的录像来源")
+                    path = Path(raw.strip()).expanduser()
+                    resolved = inputs.get(path, path)
+                    if resolved not in paths or overrides.get(resolved, recorder) != recorder:
+                        raise ValueError("请选择有效的录像来源")
+                    overrides[resolved] = recorder
             db.execute("INSERT OR REPLACE INTO settings VALUES('roots', ?)",
                        (json.dumps([str(p) for p in paths]),))
+            db.execute("INSERT OR REPLACE INTO settings VALUES('root_sources', ?)",
+                       (json.dumps({str(p): overrides[p] for p in paths if p in overrides}),))
 
-    def scan(self) -> None:
+    def scan(self) -> bool:
+        """Return whether the active index or any recording changed."""
         with self._scan_lock:
             roots = [Path(p) for p in self.roots()]
+            sources = self.root_sources()
+            subroots = set(roots) if len(roots) > 1 else ()
             imported = {}
             if metadata:
                 try:
@@ -345,40 +465,49 @@ class Archive:
                 cached = {r["id"]: r for r in db.execute("""
                     SELECT id,path,game,source,size,modified,duration,imported,active FROM clips
                 """)}
-            rows = {}
+            changed = []
             for root in roots:
-                for path, info in _recordings(root):
-                    labels = _classify(path)
+                override = sources.get(str(root))
+                for path, info in _recordings(root, subroots):
+                    labels = _classify(path, override)
                     if not labels:
                         continue
                     key = hashlib.sha256(os.path.normcase(str(path)).encode()).hexdigest()[:24]
                     # A new recording at a held path must not inherit the held
                     # clip's edits, nor replace its metadata before restoration.
-                    if key in rows or key in held:
+                    if key in held:
                         continue
                     game, source, title = labels
                     size, modified = info.st_size, info.st_mtime_ns
-                    old = cached.get(key)
+                    old = cached.pop(key, None)
                     unchanged = old and (old["size"], old["modified"]) == (size, modified)
                     duration = (unchanged and old["duration"]) or _duration(path, size)
                     fields = imported.get(str(path).casefold())
                     if unchanged and not fields:
                         # A running recorder can lock its metadata database.
                         labels_json = old["imported"]
+                        if old["source"] != source and source == "NVIDIA" and title != path.stem:
+                            # Upgrade the raw v0.9 fallback title only. User
+                            # changes live in edits and always take precedence.
+                            values = json.loads(labels_json)
+                            if values.get("title") == path.stem:
+                                values["title"] = title
+                                labels_json = json.dumps(values)
                     else:
                         values = {"title": title}
                         if metadata:
                             values.update(metadata.parse_filename(path.stem))
                         values.update(fields or {})
                         labels_json = json.dumps(values)
-                    rows[key] = (key, str(path), game, source, size, modified, duration, labels_json)
+                    row = (key, str(path), game, source, size, modified, duration, labels_json)
+                    if old is None or tuple(old) != row + (1,):
+                        changed.append(row)
 
             # Commit atomically. Keep missing rows inactive, so reconnecting a drive
             # restores edits, and never overwrite edits made while scanning.
-            removed = [(k,) for k, row in cached.items() if row["active"] and k not in rows]
-            changed = [row for k, row in rows.items() if k not in cached or tuple(cached[k]) != row + (1,)]
+            removed = [(k,) for k, row in cached.items() if row["active"]]
             if not removed and not changed:
-                return
+                return False
             with closing(self._connect()) as db, db:
                 db.executemany("UPDATE clips SET active=0 WHERE id=?", removed)
                 db.executemany("""
@@ -390,10 +519,16 @@ class Archive:
                         digest=CASE WHEN clips.size=excluded.size AND clips.modified=excluded.modified
                                     THEN clips.digest END
                 """, changed)
+            return True
 
     def clips(self) -> list[dict]:
+        return list(self.iter_clips())
+
+    def iter_clips(self):
+        """Build each public record on demand, in display order."""
         with closing(self._connect()) as db:
-            return [self.profiles.attach(_clip(r)) for r in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id")]
+            for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id"):
+                yield self.profiles.attach(_clip(row))
 
     def recording_versions(self):
         """Lightweight watch list, without loading labels or decoding analysis JSON."""
@@ -468,7 +603,7 @@ class Archive:
             db.execute("UPDATE clips SET edits=? WHERE id=?", (json.dumps(edits), clip_id))
             return self.profiles.attach(_clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()))
 
-    def dedupe(self) -> None:
+    def dedupe(self) -> bool:
         # Only read bytes for equal-size candidates. Hold no lock during hashing.
         with closing(self._connect()) as db:
             candidates = db.execute("""
@@ -488,5 +623,6 @@ class Archive:
                 if (info.st_size, info.st_mtime_ns) != (row["size"], row["modified"]):
                     continue
                 with db:
-                    db.execute("UPDATE clips SET digest=? WHERE id=? AND size=? AND modified=?",
+                    db.execute("UPDATE clips SET digest=? WHERE id=? AND size=? AND modified=? AND digest IS NULL",
                                (digest.hexdigest(), row["id"], row["size"], row["modified"]))
+            return db.total_changes > 0

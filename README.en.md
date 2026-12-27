@@ -4,11 +4,13 @@
 
 Developed by **往事却寻** · Windows x64 · [MIT License](LICENSE)
 
-Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings from **Medal** and **Outplayed**. Clip Archive runs as a local Windows desktop app with an optional browser view. Each installation indexes the player's own files. The Windows release and repository contain no personal recordings.
+Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings from **Medal**, **Outplayed** and **NVIDIA Instant Replay**. Clip Archive runs as a local Windows desktop app with an optional browser view. Each installation indexes the player's own files. The Windows release and repository contain no personal recordings.
 
-**[Download the Windows launcher](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
+**[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**New in v0.9.0** · [Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
+**v1.0.0 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use)
+
+[Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
 
 [Montage Studio](#montage-studio) · [Multitrack editing and slow motion](#multitrack-editing-and-slow-motion) · [Transitions and music](#transitions-and-music) · [Preview and export](#preview-and-export)
 
@@ -18,19 +20,35 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 ## Quick start
 
-1. On the [v0.9.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v0.9.0), open **Assets** and download `Clip-Archive-v0.9.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.9.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
-2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.9.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
-3. In the desktop window, click **EN** in the top bar for English. Click **中文** to switch back. The app remembers the choice in that WebView or browser profile. Recording titles and your own labels keep their original text.
-4. If your videos are missing, choose **Folders** → **Browse…** or paste a path and click **Add**. Select **Save and scan**. If Apex or Siege is running, the initial automatic scan waits until you exit the game.
-5. Open a thumbnail and click **Analyze** in the player. Choose a suggested cut, click **Preview** and adjust the endpoints. **Export for Discord** saves an MP4 on your PC. Open **Exports folder** to review it before sharing.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.0-windows-x64.exe` under **Assets** on the [v1.0.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
+3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Under **Folders**, use **Find folders**, **Browse…** or paste a local path. Choose **Save and scan**. Once installed, the app can organize and export clips offline.
 
-**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.9.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
+### Upgrade from an earlier version
+
+1. In v0.9.0, open **Settings & updates → Check now** to refresh the daily check. Click **Releases ↗** to download the Windows installer from GitHub. The older client opens the release page. In-app downloads start with v1.0.0.
+2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
+3. Run the new installer and choose **Upgrade**. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
+4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
+
+### NVIDIA Instant Replay
+
+- Choose **Folders → Add NVIDIA folder** for a dedicated recording directory. For mixed folders, use **Browse…** and leave the source on **Auto-detect**. Each row can also be assigned to NVIDIA, Medal or Outplayed. A separately added subfolder uses its own selection.
+- **Find folders** checks Windows Videos for NVIDIA, ShadowPlay and supported game directories. Add custom locations manually. Common names such as `Apex Legends 2025.04.09 - 20.32.05.01.DVR.mp4` supply a recording date and time. Keep a game name in the path or filename when renaming clips.
+- Choose **NVIDIA** in the sidebar, filters or Insights. Try searching `ShadowPlay R6` or `Instant Replay Apex`. Use HUD calibration, analysis, event corrections and smart cuts when recorder markers are missing. A timestamp alone cannot identify a kill or character.
+- For two audio tracks the app checks track labels, then uses channel differences to estimate game audio and microphone roles. Listen before sharing, since game audio may include voice chat. Frame extraction and export were tested on synthetic 4:3 HEVC 10-bit and AV1 clips. Source playback depends on your browser or WebView2 codecs. Export a separate H.264 copy if playback fails.
+
+### Resource use
+
+Unchanged scans skip library reloads. The app encodes the list in batches, caches one compressed response up to 4 MiB and reuses search terms on demand. Minimizing to the tray requests a lower memory target on supported WebView2 versions.
+
+In a local test with 3,000 synthetic entries, peak Python allocations measured by `tracemalloc` during list generation fell from 14.2 MiB in v0.9.0 to 0.76 MiB in v1.0.0. The response shrank from about 1.95 MB to 100 KB. These measurements cover list generation only and exclude video decoding, WebView2 and total process memory.
 
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
 - **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
-- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.9.0-windows-x64.exe --browser` in PowerShell.
+- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `& "$env:LOCALAPPDATA\ClipArchive\Clip Archive.exe" --browser` in PowerShell.
 - In browser mode, keep the [local library](http://127.0.0.1:17877/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
 
 ## Smart Library
@@ -48,7 +66,7 @@ The local `similarity.sqlite3` cache stores reusable frame fingerprints. A size 
 ### Smart cleanup and recovery
 
 - **Exact copies** groups files by size and full SHA-256 hash. Each group keeps a favorite, an edited recording or the most recent file in that order. **Select suggested** skips favorites and manually edited copies. In groups without favorites, click **Keep this copy** to choose another file and review the group again.
-- **Move to holding** handles up to 100 clips per action. Confirmation moves each file into a `.clip-archive-hold` subfolder beside the original. Medal or Outplayed may lose track of the old path. Favorites are protected. **Holding does not free disk space.**
+- **Move to holding** handles up to 100 clips per action. Confirmation moves each file into a `.clip-archive-hold` subfolder beside the original. Your recording software may lose track of the old path. Favorites are protected. **Holding does not free disk space.**
 - **Restore** one or more files from **Smart cleanup → Holding area**. The folder button locates a held file. Keep the original drive connected and its library folder configured. A held clip reserves its indexed path. If another file occupies the original location, restoration skips it. Save the new file elsewhere before restoring and rescanning.
 - **Clear cache** removes generated thumbnails and posters. Review the estimated savings first. Images regenerate on demand. Originals, exports, library data and backups stay intact.
 
@@ -139,11 +157,13 @@ Unavailable hardware options are disabled. You can select a working device or fo
 
 ## Updates
 
-**Settings & updates** → **Updates** → **Check automatically** is on by default. While running, the app checks GitHub for the latest stable release about once a day. A failed request may be retried later. Turn the switch off to disable scheduled checks. **Check now** requests a one-time check. Use **Releases ↗** to review changes and download a new launcher yourself. The app never installs an update automatically.
+- **Check automatically** is on by default. The app checks GitHub for the latest stable release at startup and daily while running. Restarts within a minute reuse a recent result. Automatic checks wait during gameplay. Turn them off or select **Check now** under **Settings & updates**.
+- Choose **Download installer** on the update notice or in Settings. Watch progress and keep the app open while it verifies the file size and SHA-256 against GitHub release metadata. Choose **Show in folder**, quit the app and run the verified installer. Downloads go to `%LOCALAPPDATA%\ClipArchive\updates`. The app never runs downloaded installers automatically.
+- If the connection drops, the version changes or verification fails, check again or use [Releases](https://github.com/hym051230/Clip-Archive/releases). No GitHub login is required.
 
 ## Find a highlight
 
-Clip Archive checks the Windows Videos folder and common `Medal/Clips`, `Overwolf/Outplayed` and `Outplayed` locations on local drives. It scans at startup and about every two minutes while the library is in use. It looks for MP4, M4V and MOV files whose paths or names identify either game. Removing a folder hides those recordings from the library and leaves the originals in place.
+Along with [NVIDIA Instant Replay](#nvidia-instant-replay) locations, Clip Archive checks the Windows Videos folder and common `Medal/Clips`, `Overwolf/Outplayed` and `Outplayed` locations on local drives. It scans at startup and about every two minutes while the library is in use. It looks for MP4, M4V and MOV files whose paths or names identify either game. Removing a folder hides those recordings from the library and leaves the originals in place.
 
 When available, the app reads recording metadata from Outplayed backups and the local Medal clip database. Imported favorites, tags and event times depend on what the recorder saved. Whole-match kills are never distributed across individual clips.
 
@@ -287,16 +307,18 @@ To test statistics and the studio timeline separately, run `node --test tests/in
 | `web/montage.js`, `web/tracks.js`, `web/tracks.css` | Montage Studio, timeline controls and waveform drawing |
 | `calibration.py`, `timeline.py` | HUD profiles, source frames, waveforms, evidence and timeline edits |
 | `automation.py`, `queue_store.py` | Game detection, background work, queue checkpoints and export history |
-| `preferences.py`, `acceleration.py` | Release checks and encoder tests |
+| `preferences.py`, `updater.py`, `acceleration.py` | Release checks and encoder tests |
 | `web/insights.js`, `web/dashboard.js` | Statistics, recording calendar, rankings and links to the matching clips |
 | `web/themes.js`, `web/themes.css` | Local appearance preferences and live theme preview |
 | `web/poster.js`, `reports.py` | Annual recap image, PNG validation and local export |
 | `web/` | Library, player, montage editor, language switch and settings |
-| `tools/Launcher.cs`, `tools/Desktop.cs` | Runtime setup, WebView2 window and tray controls |
+| `tools/Launcher.cs`, `tools/Installation.cs`, `tools/Desktop.cs` | Runtime setup, WebView2 window and tray controls |
 
-### Build the Windows launcher
+### Build the Windows installer
 
-On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use the launcher's `--prepare` option to provision and check the runtime without starting a library scan.
+On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
+
+For a release, use a stable tag such as `v1.0.1`. Attach the matching `Clip-Archive-v1.0.1-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 The build downloads Microsoft.Web.WebView2 `1.0.3405.78` from NuGet and verifies its pinned SHA-256. For an offline build, set `CLIP_ARCHIVE_WEBVIEW_SDK` to the local path of that exact `.nupkg` before running the build. The same checksum applies. The launcher embeds the two .NET bindings, x64 loader and license for offline extraction. The WebView2 Runtime is a separate system component. The first launch still needs the Python packages listed in the manifest.
 

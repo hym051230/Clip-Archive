@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -18,31 +19,37 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Clip Archive")]
 [assembly: AssemblyCompany("往事却寻")]
 [assembly: AssemblyCopyright("Copyright © 2026 往事却寻")]
-[assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
+[assembly: AssemblyVersion(Launcher.Release + ".0")]
+[assembly: AssemblyFileVersion(Launcher.Release + ".0")]
 
 internal static class Launcher
 {
     const string Product = "Clip Archive";
-    static readonly string Root = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "ClipArchive", "runtime");
-    static readonly string Home = Path.Combine(Root, "0.9.0");
+    internal const string Release = "1.0.0";
+    const string SetupMutex = @"Local\ClipArchive_Setup";
+    static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+    internal static string T(string zh, string en) { return Chinese ? zh : en; }
+
     static readonly string Script = Path.Combine("app", "app.py");
     static Stream Resource(string name)
     {
         return Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
     }
 
-    static bool Ready()
+    internal static bool Ready(string home)
     {
-        return File.Exists(Path.Combine(Home, "ready")) &&
-            File.Exists(Path.Combine(Home, "desktop", "WebView2Loader.dll")) &&
-            File.Exists(Path.Combine(Home, "pythonw.exe")) &&
-            File.Exists(Path.Combine(Home, Script));
+        return File.Exists(Path.Combine(home, "ready")) &&
+            File.ReadAllText(Path.Combine(home, "ready")) == Release &&
+            File.Exists(Path.Combine(home, "installed.txt")) &&
+            File.Exists(Path.Combine(home, "desktop", "WebView2Loader.dll")) &&
+            File.Exists(Path.Combine(home, "desktop", "Microsoft.Web.WebView2.Core.dll")) &&
+            File.Exists(Path.Combine(home, "desktop", "Microsoft.Web.WebView2.WinForms.dll")) &&
+            File.Exists(Path.Combine(home, "pythonw.exe")) &&
+            File.Exists(Path.Combine(home, "python.exe")) &&
+            File.Exists(Path.Combine(home, Script));
     }
 
-    static string Hash(string path)
+    internal static string Hash(string path)
     {
         using (var sha = SHA256.Create())
         using (var file = File.OpenRead(path))
@@ -50,37 +57,54 @@ internal static class Launcher
     }
 
     // A verified download can be reused if a later step fails.
-    static string Fetch(string[] item, Action<long> report)
+    static string Fetch(string root, string[] item, Action<long> report)
     {
         string digest = item[2];
         var url = new Uri(item[3]);
         long expected = long.Parse(item[1]);
         if (url.Scheme != "https" || (url.Host != "www.python.org" && url.Host != "files.pythonhosted.org"))
-            throw new InvalidDataException("下载地址无效。");
-        string dest = Path.Combine(Root, digest + ".download");
-        if (File.Exists(dest) && Hash(dest) == digest)
+            throw new InvalidDataException(T("下载地址无效。", "Invalid download address."));
+        string dest = Path.Combine(root, digest + ".download");
+        if (File.Exists(dest) && new FileInfo(dest).Length == expected && Hash(dest) == digest)
         {
             report(expected);
             return dest;
         }
+        // A damaged cache entry should not be overwritten until the complete
+        // replacement has passed both the length and SHA-256 checks.
+        string part = dest + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            Download(url, expected, part, report);
+            if (!String.Equals(Hash(part), digest, StringComparison.Ordinal))
+                throw new InvalidDataException(T("SHA-256 校验未通过，已停止安装。", "SHA-256 mismatch. Installation stopped."));
+            if (File.Exists(dest)) File.Replace(part, dest, null);
+            else File.Move(part, dest);
+            return dest;
+        }
+        finally { File.Delete(part); }
+    }
+
+    static void Download(Uri url, long expected, string part, Action<long> report)
+    {
         var request = WebRequest.CreateHttp(url);
         request.Timeout = 60000;
         request.ReadWriteTimeout = 60000;
-        request.UserAgent = "ClipArchive/0.9.0";
+        request.UserAgent = "ClipArchive/" + Release;
         request.AllowAutoRedirect = false;
         using (var response = (HttpWebResponse)request.GetResponse())
         using (var stream = response.GetResponseStream())
-        using (var writer = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var writer = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new IOException("下载服务暂不可用。");
+                throw new IOException(T("下载服务暂不可用。", "Download service unavailable."));
             byte[] buf = new byte[131072];
             int n;
             long count = 0, last = 0;
             while ((n = stream.Read(buf, 0, buf.Length)) > 0)
             {
                 count += n;
-                if (count > expected) throw new InvalidDataException("下载大小异常。");
+                if (count > expected) throw new InvalidDataException(T("下载大小异常。", "Unexpected download size."));
                 writer.Write(buf, 0, n);
                 if (count - last >= 262144 || count == expected)
                 {
@@ -88,11 +112,8 @@ internal static class Launcher
                     last = count;
                 }
             }
-            if (count != expected) throw new IOException("下载不完整，请重新打开启动器。");
+            if (count != expected) throw new IOException(T("下载不完整，请重试。", "Incomplete download. Please retry."));
         }
-        if (!String.Equals(Hash(dest), digest, StringComparison.Ordinal))
-            throw new InvalidDataException("SHA-256 校验未通过，已停止安装。");
-        return dest;
     }
 
     static ProcessStartInfo Python(string home, string args, bool console)
@@ -106,10 +127,11 @@ internal static class Launcher
         return info;
     }
 
-    static void CheckRuntime(string path)
+    internal static void CheckRuntime(string path)
     {
         string check = "-B -c \"import app, imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_version())\"";
         var start = Python(path, check, true);
+        start.EnvironmentVariables["LOCALAPPDATA"] = path;
         start.RedirectStandardError = true;
         start.RedirectStandardOutput = true;
         using (var child = Process.Start(start))
@@ -119,81 +141,112 @@ internal static class Launcher
             if (!child.WaitForExit(90000))
             {
                 child.Kill();
-                throw new IOException("运行环境检查超时。");
+                throw new IOException(T("运行环境检查超时。", "Runtime check timed out."));
             }
             if (child.ExitCode != 0 || String.IsNullOrWhiteSpace(output.Result))
-                throw new IOException("无法加载运行环境。\n" + errors.Result);
+                throw new IOException(T("无法加载运行环境。", "Unable to load the runtime.") + "\n" + errors.Result);
         }
     }
 
-    static void Prepare(Action<int, string> report)
+    internal static string[][] Packages()
     {
-        using (var mutex = new Mutex(false, @"Local\ClipArchive_Windows_v090"))
+        using (var input = new StreamReader(Resource("windows.lock")))
+            return input.ReadToEnd().Split(new[] {'\r','\n'}, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Split(' ')).ToArray();
+    }
+
+    internal static void Prepare(string root, Action<int, string> report)
+    {
+        string home = Path.Combine(root, Release);
+        if (Ready(home)) { CheckRuntime(home); return; }
+        Directory.CreateDirectory(root);
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        var items = Packages();
+        string stage = Path.Combine(root, "install-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+        Directory.CreateDirectory(stage);
+        try
         {
-            try
+            long total = items.Sum(item => long.Parse(item[1]));
+            long offset = 0;
+            foreach (var item in items)
             {
-                if (!mutex.WaitOne(0)) throw new IOException("另一个启动器正在准备 Clip Archive。");
+                string label = item[0].Replace("/", " ");
+                report((int)(offset * 95 / total), T("检查缓存或下载", "Checking cache or downloading") + "  ·  " + label);
+                string file = Fetch(root, item, n => report((int)((offset + n) * 95 / total),
+                    String.Format("{0}    {1:0.0} / {2:0.0} MB", label, (offset+n)/1e6, total/1e6)));
+                offset += long.Parse(item[1]);
+                report((int)(offset * 95 / total), T("正在解压", "Extracting") + "  ·  " + label);
+                string dest = item[0].StartsWith("Python/") ? stage : Path.Combine(stage, "packages");
+                ZipFile.ExtractToDirectory(file, dest);
             }
-            catch (AbandonedMutexException) { /* Interrupted setup. */ }
-            try
-            {
-                if (Ready()) return;
-                Directory.CreateDirectory(Root);
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                string[][] items;
-                using (var input = new StreamReader(Resource("windows.lock")))
-                    items = input.ReadToEnd().Split(new[] {'\r','\n'}, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(line => line.Split(' ')).ToArray();
-                string stage = Path.Combine(Root, "install-" + Guid.NewGuid().ToString("N").Substring(0, 12));
-                Directory.CreateDirectory(stage);
-                try
-                {
-                    long total = items.Sum(item => long.Parse(item[1]));
-                    long offset = 0;
-                    foreach (var item in items)
-                    {
-                        string label = item[0].Replace("/", " ");
-                        report((int)(offset * 95 / total), "正在连接  ·  " + label);
-                        string file = Fetch(item, n => report((int)((offset + n) * 95 / total),
-                            String.Format("{0}    {1:0.0} / {2:0.0} MB", label, (offset+n)/1e6, total/1e6)));
-                        offset += long.Parse(item[1]);
-                        report((int)(offset * 95 / total), "正在解压  ·  " + label);
-                        string dest = item[0].StartsWith("Python/") ? stage : Path.Combine(stage, "packages");
-                        ZipFile.ExtractToDirectory(file, dest);
-                    }
-                    File.WriteAllText(Path.Combine(stage, "python314._pth"),
-                        "python314.zip\r\n.\r\npackages\r\napp\r\n", Encoding.ASCII);
-                    using (var zip = new ZipArchive(Resource("app.zip"), ZipArchiveMode.Read))
-                        zip.ExtractToDirectory(Path.Combine(stage, "app"));
-                    using (var zip = new ZipArchive(Resource("desktop.zip"), ZipArchiveMode.Read))
-                        zip.ExtractToDirectory(Path.Combine(stage, "desktop"));
-                    report(97, "正在检查视频解码与导出功能…");
-                    CheckRuntime(stage);
-                    File.WriteAllText(Path.Combine(stage, "ready"), "0.9.0");
-                    // Preserve any incomplete prior directory. Never touch the library or exports.
-                    if (Directory.Exists(Home))
-                        Directory.Move(Home, Home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                    Directory.Move(stage, Home);
-                    foreach (var item in items)
-                        try { File.Delete(Path.Combine(Root, item[2] + ".download")); } catch (IOException) { }
-                    report(100, "准备完成");
-                }
-                finally
-                {
-                    if (Directory.Exists(stage))
-                        try { Directory.Delete(stage, true); } catch (IOException) { }
-                }
-            }
-            finally { mutex.ReleaseMutex(); }
+            File.WriteAllText(Path.Combine(stage, "python314._pth"),
+                "python314.zip\r\n.\r\npackages\r\napp\r\n", Encoding.ASCII);
+            using (var zip = new ZipArchive(Resource("app.zip"), ZipArchiveMode.Read))
+                zip.ExtractToDirectory(Path.Combine(stage, "app"));
+            using (var zip = new ZipArchive(Resource("desktop.zip"), ZipArchiveMode.Read))
+                zip.ExtractToDirectory(Path.Combine(stage, "desktop"));
+            report(97, T("正在检查视频解码与导出功能…", "Checking video decoding and export…"));
+            CheckRuntime(stage);
+            File.WriteAllText(Path.Combine(stage, "ready"), Release);
+            var files = Directory.GetFiles(stage, "*", SearchOption.AllDirectories)
+                .Select(path => path.Substring(stage.Length + 1));
+            File.WriteAllLines(Path.Combine(stage, "installed.txt"), files);
+            if (!Ready(stage)) throw new IOException(T("安装文件缺失。", "Missing installation files."));
+            // Preserve an incomplete prior directory. Never change another release.
+            if (Directory.Exists(home))
+                Directory.Move(home, home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.Move(stage, home);
+        }
+        finally
+        {
+            if (Directory.Exists(stage))
+                try { Directory.Delete(stage, true); } catch (IOException) { }
         }
     }
 
-    static void SetupWindow()
+    static void Sandbox(string[] args)
     {
+        bool temporary = args.Length == 1;
+        string folder = temporary ? Path.Combine(Path.GetTempPath(), "clip-check-" + Guid.NewGuid().ToString("N"))
+            : Path.GetFullPath(args[1]);
+        if (args.Length > 2 || File.Exists(folder) || Directory.Exists(folder))
+            throw new IOException("--prepare requires a new, unused directory.");
+        string root = Path.Combine(folder, "ClipArchive", "runtime");
+        try
+        {
+            Prepare(root, (p, text) => { });
+            CheckRuntime(Path.Combine(root, Release));
+        }
+        finally
+        {
+            if (temporary && Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    static void Install(Installation app, bool desktop, Action<int, string> report)
+    {
+        bool owner;
+        using (var guard = new Mutex(false, SetupMutex, out owner))
+        {
+            if (!owner) throw new IOException(T("另一个安装程序正在运行。", "Another installer is running."));
+            app.CheckVersion();
+            app.RequireIdle(true);
+            Prepare(app.Root, report);
+            app.RequireIdle(true);
+            report(99, T("正在创建启动入口…", "Creating shortcuts…"));
+            app.Publish(Application.ExecutablePath, desktop);
+            report(100, T("安装完成", "Installed"));
+        }
+    }
+
+    static bool SetupWindow(Installation app)
+    {
+        bool upgrade = app.RegisteredVersion() != null ||
+            File.Exists(Path.Combine(app.Root, "0.9.0", "ready"));
         using (var window = new Form())
         {
-            window.Text = Product;
-            window.ClientSize = new Size(480, 224);
+            window.Text = Product + "  ·  v" + Release;
+            window.ClientSize = new Size(562, 366);
             window.StartPosition = FormStartPosition.CenterScreen;
             window.FormBorderStyle = FormBorderStyle.FixedDialog;
             window.MaximizeBox = false;
@@ -201,48 +254,139 @@ internal static class Launcher
             window.ForeColor = Color.White;
             window.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             window.Font = new Font("Microsoft YaHei UI", 9.5f);
-            var heading = new Label { Text = Product, Location = new Point(25, 23), AutoSize = true,
-                ForeColor = Color.FromArgb(100, 240, 192), Font = new Font("Segoe UI", 20, FontStyle.Bold) };
-            var subtitle = new Label { Text = "首次启动将下载并校验运行环境，完成后自动打开录像库。",
-                Location = new Point(28, 78), AutoSize = true };
-            var status = new Label { Text = "准备中…", Location = new Point(28, 113), AutoSize = true };
-            var progress = new ProgressBar { Location = new Point(30, 144), Size = new Size(420, 10) };
-            var credit = new Label { Text = "v0.9.0   ·   开发者  往事却寻", Location = new Point(28, 178),
+            var mint = Color.FromArgb(100, 240, 192);
+            var heading = new Label { Text = Product, Location = new Point(24, 21), AutoSize = true,
+                ForeColor = mint, Font = new Font("Segoe UI", 20, FontStyle.Bold) };
+            var language = new Button { Location = new Point(452, 27), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat };
+            var subtitle = new Label { Location = new Point(28, 77), Size = new Size(505, 85) };
+            var location = new Label { Location = new Point(28, 165), Size = new Size(505, 46),
+                Text = app.Entry, ForeColor = Color.Silver, AutoEllipsis = true };
+            var desktop = new CheckBox { Location = new Point(31, 216), AutoSize = true, Checked = app.HasDesktop };
+            var launch = new CheckBox { Location = new Point(31, 249), AutoSize = true, Checked = true };
+            var status = new Label { Location = new Point(28, 216), Size = new Size(505, 27), Visible = false };
+            var progress = new ProgressBar { Location = new Point(31, 252), Size = new Size(500, 10), Visible = false };
+            var credit = new Label { Text = "v" + Release + "   ·   往事却寻", Location = new Point(28, 313),
                 ForeColor = Color.Silver, AutoSize = true };
-            window.Controls.AddRange(new Control[] { heading, subtitle, status, progress, credit });
-            Exception failure = null;
-            window.Shown += async delegate
+            var install = new Button { Location = new Point(405, 304), Size = new Size(126, 38),
+                ForeColor = Color.Black, BackColor = mint, FlatStyle = FlatStyle.Flat };
+            var cancel = new Button { Location = new Point(300, 304), Size = new Size(94, 38),
+                DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat };
+            window.Controls.AddRange(new Control[] { heading, language, subtitle, location, desktop,
+                launch, status, progress, credit, install, cancel });
+            window.AcceptButton = install;
+            window.CancelButton = cancel;
+            Action translate = () => {
+                language.Text = T("English", "中文");
+                subtitle.Text = T(
+                    "仅为当前用户安装，并在开始菜单创建快捷方式。\n首次安装需联网下载约 127 MB，后续更新会复用已校验的组件。\n请先退出旧版。你的录像、收藏、导出和设置都会保留。",
+                    "Installs for your account and adds a Start shortcut. Setup downloads about 127 MB the first time, then reuses verified files.\nQuit any earlier version first. Your recordings, favorites, exports and settings will be kept.");
+                desktop.Text = T("创建桌面快捷方式", "Create a desktop shortcut");
+                launch.Text = T("安装完成后打开 Clip Archive", "Open Clip Archive after setup");
+                install.Text = upgrade ? T("升级", "Upgrade") : T("安装", "Install");
+                cancel.Text = T("取消", "Cancel");
+            };
+            translate();
+            language.Click += (s, e) => { Chinese = !Chinese; translate(); };
+            bool busy = false, installed = false;
+            window.FormClosing += (s, e) => e.Cancel = busy;
+            install.Click += async delegate
             {
+                if (busy) return;
+                busy = true;
+                desktop.Visible = launch.Visible = language.Enabled = install.Enabled = cancel.Enabled = false;
+                progress.Visible = status.Visible = true;
+                bool shortcut = desktop.Checked;
                 var ui = SynchronizationContext.Current;
                 try
                 {
-                    await Task.Run(() => Prepare((p, text) => ui.Post(_ => {
+                    await Task.Run(() => Install(app, shortcut, (p, text) => ui.Post(_ => {
                         if (window.IsDisposed) return;
                         progress.Value = p;
                         status.Text = text;
                     }, null)));
+                    installed = true;
+                    if (!launch.Checked) MessageBox.Show(window, T("安装完成，可从开始菜单打开。",
+                        "Installation complete. Open Clip Archive from Start."), Product);
+                    busy = false;
+                    window.Close();
                 }
-                catch (Exception e) { failure = e; }
-                if (!window.IsDisposed) window.Close();
+                catch (Exception ex)
+                {
+                    MessageBox.Show(window, ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    busy = progress.Visible = status.Visible = false;
+                    desktop.Visible = launch.Visible = language.Enabled = install.Enabled = cancel.Enabled = true;
+                }
             };
             window.ShowDialog();
-            if (failure != null) throw failure;
+            return installed && launch.Checked;
         }
+    }
+
+    static int Uninstall(Installation app, bool fromEntry)
+    {
+        // Windows cannot delete a running image. Invoke the exact same launcher
+        // from a unique temporary file, never a shell or a caller-supplied path.
+        if (fromEntry)
+        {
+            string copy = Path.Combine(Path.GetTempPath(), "clip-remove-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(app.Entry, copy);
+            Process.Start(new ProcessStartInfo(copy, "--uninstall") {
+                UseShellExecute = false, WorkingDirectory = Path.GetTempPath()
+            }).Dispose();
+            return 0;
+        }
+        if (MessageBox.Show(T(
+            "卸载 Clip Archive v" + Release + " 及其快捷方式？\n\n会保留你的录像、录像库、导出、备份和设置。",
+            "Uninstall Clip Archive v" + Release + " and its shortcuts?\n\nYour recordings, library, exports, backups and preferences will be kept."),
+            Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return 0;
+        bool owner;
+        using (var guard = new Mutex(false, SetupMutex, out owner))
+        {
+            if (!owner) throw new IOException(T("另一个安装程序正在运行。", "Another installer is running."));
+            app.RequireIdle(true);
+            app.Remove(Application.ExecutablePath);
+        }
+        MessageBox.Show(T("已卸载，个人数据已保留。", "Uninstalled. Your data has been kept."), Product);
+        return 0;
+    }
+
+    static int Start(Installation app, bool browser)
+    {
+        string home = app.Home;
+        if (browser)
+        {
+            Process.Start(Python(home, "-B " + Script, false)).Dispose();
+            return 0;
+        }
+        string sdk = Path.Combine(home, "desktop");
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs ev)
+        {
+            string name = new AssemblyName(ev.Name).Name;
+            if (name == "Microsoft.Web.WebView2.WinForms" || name == "Microsoft.Web.WebView2.Core")
+                return Assembly.LoadFrom(Path.Combine(sdk, name + ".dll"));
+            return null;
+        };
+        var backend = Python(home, "-B " + Script + " --desktop", true);
+        backend.RedirectStandardOutput = true;
+        backend.RedirectStandardInput = true;
+        return Desktop.Run(backend, sdk, Path.Combine(Path.GetDirectoryName(app.Root), "WebView"));
     }
 
     [STAThread]
     static int Main(string[] args)
     {
-        bool prepareOnly = args.Length == 1 && args[0] == "--prepare";
+        bool prepareOnly = args.Length > 0 && args[0] == "--prepare";
         try
         {
+            if (prepareOnly) { Sandbox(args); return 0; }
             Application.EnableVisualStyles();
             if (args.Length == 1 && args[0] == "--choose-music")
             {
                 using (var picker = new OpenFileDialog())
                 {
-                    picker.Title = "选择本地音乐";
-                    picker.Filter = "音频文件|*.wav;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.flac";
+                    picker.Title = T("选择本地音乐", "Select local music");
+                    picker.Filter = T("音频文件", "Audio files") + "|*.wav;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.flac";
                     picker.CheckFileExists = true;
                     if (picker.ShowDialog() == DialogResult.OK)
                     {
@@ -256,7 +400,8 @@ internal static class Launcher
             {
                 using (var picker = new FolderBrowserDialog())
                 {
-                    picker.Description = "选择 Medal 或 Outplayed 的录像目录";
+                    picker.Description = T("选择 Medal、Outplayed 或 NVIDIA 的录像目录",
+                        "Select a Medal, Outplayed or NVIDIA recording folder");
                     picker.ShowNewFolderButton = false;
                     if (picker.ShowDialog() == DialogResult.OK)
                     {
@@ -266,37 +411,38 @@ internal static class Launcher
                 }
                 return 0;
             }
-            if (prepareOnly)
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (String.IsNullOrEmpty(local)) throw new IOException(T("找不到本地应用目录。", "Local app folder unavailable."));
+            var app = new Installation(Path.Combine(local, "ClipArchive"),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            bool fromEntry = String.Equals(Application.ExecutablePath, app.Entry, StringComparison.OrdinalIgnoreCase);
+            if (args.Length == 1 && args[0] == "--uninstall") return Uninstall(app, fromEntry);
+            bool browser = args.Length == 1 && args[0] == "--browser";
+            if (args.Length > 0 && !browser) return 2;
+            app.CheckVersion();
+            if (app.RegisteredVersion() != Release || !File.Exists(app.Entry) || !Ready(app.Home))
             {
-                Prepare((p, text) => { });
-                CheckRuntime(Home);
+                if (!SetupWindow(app)) return 0;
+            }
+            if (!fromEntry)
+            {
+                Process.Start(new ProcessStartInfo(app.Entry, browser ? "--browser" : "") {
+                    UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app.Entry)
+                }).Dispose();
                 return 0;
             }
-            if (!Ready()) SetupWindow();
-            if (!Ready()) return 1;
-            if (args.Length == 1 && args[0] == "--browser")
-            {
-                Process.Start(Python(Home, "-B " + Script, false));
-                return 0;
-            }
-            string sdk = Path.Combine(Home, "desktop");
-            AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs ev)
-            {
-                string name = new AssemblyName(ev.Name).Name;
-                if (name == "Microsoft.Web.WebView2.WinForms" || name == "Microsoft.Web.WebView2.Core")
-                    return Assembly.LoadFrom(Path.Combine(sdk, name + ".dll"));
-                return null;
-            };
-            var backend = Python(Home, "-B " + Script + " --desktop", true);
-            backend.RedirectStandardOutput = true;
-            backend.RedirectStandardInput = true;
-            return Desktop.Run(backend, sdk, Path.Combine(Path.GetDirectoryName(Root), "WebView"));
+            if (app.OpenMutex(SetupMutex)) throw new IOException(T("正在安装或卸载，请稍后再试。",
+                "Setup is running. Try again when it finishes."));
+            // Duplicate clicks restore the desktop window. A browser service
+            // may be reopened via --browser but must not get a second writer.
+            app.RequireIdle(!browser && !app.OpenMutex(Desktop.Instance));
+            return Start(app, browser);
         }
         catch (Exception e)
         {
             if (prepareOnly) Console.Error.WriteLine(e.ToString());
-            else MessageBox.Show(e.Message + "\n\n请检查网络连接及磁盘空间，重新打开启动器可重试。",
-                Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else MessageBox.Show(e.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

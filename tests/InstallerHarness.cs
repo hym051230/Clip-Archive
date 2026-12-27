@@ -1,0 +1,93 @@
+// Test entry point only, compiled separately from the Windows release.
+// All files, including .lnk files, are under the test's temporary directory.
+using System;
+using System.IO;
+using System.Reflection;
+using System.Diagnostics;
+
+// No WebView2 dependency or desktop launches in the installer integration test.
+static class Desktop
+{
+    internal const string Instance = @"Local\ClipArchive_Desktop";
+    internal static int Run(ProcessStartInfo start, string sdk, string profile)
+    {
+        throw new Exception("Unexpected desktop launch");
+    }
+}
+
+sealed class InstallerHarness : Installation
+{
+    string version;
+    bool failRegistration, legacyRunning;
+    internal override string RegisteredVersion() { return version; }
+    internal override void Register(string value)
+    {
+        version = value;
+        if (failRegistration && value == Launcher.Release) throw new IOException("Simulated HKCU failure");
+    }
+
+    internal override bool OpenMutex(string name)
+    {
+        return legacyRunning && name == @"Local\ClipArchive_Desktop_v090";
+    }
+
+    InstallerHarness(string path)
+        : base(Path.Combine(path, "ClipArchive"), Path.Combine(path, "Start"), Path.Combine(path, "Desktop")) { }
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    static void Blocked(Action operation)
+    {
+        try { operation(); }
+        catch (IOException) { return; }
+        throw new Exception("Operation should have been blocked");
+    }
+
+    void Verify(string path)
+    {
+        var source = Assembly.GetExecutingAssembly().Location;
+        var menu = Path.Combine(path, "Start", "Clip Archive.lnk");
+        Require(Launcher.Ready(Home), "test payload unavailable");
+        legacyRunning = true;
+        Blocked(() => RequireIdle(true));
+        Blocked(() => RequireIdle(false));
+        legacyRunning = false;
+        RequireIdle(true);
+        version = "99.0.0";
+        Blocked(CheckVersion);
+        version = null;
+
+        // Upgrade the old portable release, with no existing registration.
+        Publish(source, false);
+        Require(File.Exists(menu) && !HasDesktop && version == Launcher.Release, "Start-only install failed");
+        Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
+        // Simulate a previously registered older launcher and failed upgrade.
+        version = "0.9.0";
+        File.AppendAllText(Entry, "simulated previous launcher");
+        string original = Launcher.Hash(Entry);
+        failRegistration = true;
+        Blocked(() => Publish(source, true));
+        Require(version == "0.9.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original,
+            "incomplete rollback");
+        failRegistration = false;
+        Publish(source, true);
+        Require(version == Launcher.Release && File.Exists(menu) && HasDesktop, "upgrade failed");
+        Require(Launcher.Hash(source) == Launcher.Hash(Entry), "old launcher still active");
+        Blocked(() => Remove(menu));
+        Remove(source);
+        Require(!File.Exists(menu) && !HasDesktop && !File.Exists(Entry) && version == null,
+            "entry points left behind");
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        string path = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+        Require(path.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(Path.Combine(path, ".isolated-clip-archive-test")), "Not an isolated test directory");
+        new InstallerHarness(path).Verify(path);
+    }
+}

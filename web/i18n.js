@@ -4,6 +4,13 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["NVIDIA 即时重放","NVIDIA Instant Replay"],
+    ["选择 NVIDIA 专用目录。混合目录请使用自动识别。","Choose a dedicated NVIDIA folder. Use Auto-detect for mixed folders."],
+    ["添加 NVIDIA 目录","Add NVIDIA folder"],
+    ["自动识别来源","Auto-detect"],
+    ["请选择有效的录像来源","Choose a valid recording source."],
+    ["无效的更新请求。","Invalid update request."],
+    ["NVIDIA 双音轨推测，可能仍含聊天声，请试听确认。","Estimated from two NVIDIA audio tracks. Listen for voice chat before sharing."],
     ["智能管理","Smart Library"],
     ["智能清理","Smart cleanup"],
     ["请勾选 1 至 100 条不同的录像，并为每条录像保留一个副本。","Select 1–100 distinct clips and keep a separate copy for each."],
@@ -346,7 +353,7 @@
     ["已查找常用录制目录","Checked common recording folders"],
     ["扫描失败","Scan failed"],
     ["扫描中","Scanning"],
-    ["已同步","Up to date"],
+    ["已同步","Synced"],
     ["每两分钟自动扫描","Automatic scan every two minutes"],
     ["连接中断","Disconnected"],
     ["请重新启动 Clip Archive","Please restart Clip Archive"],

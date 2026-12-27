@@ -13,7 +13,7 @@ internal static class Desktop
 {
     const string Title = "Clip Archive";
     const string Releases = "https://github.com/hym051230/Clip-Archive/releases";
-    const string Instance = @"Local\ClipArchive_Desktop_v090";
+    internal const string Instance = @"Local\ClipArchive_Desktop";
 
     static void Restore(Form form)
     {
@@ -33,6 +33,20 @@ internal static class Desktop
         await view.EnsureCoreWebView2Async(environment);
         if (form.IsDisposed) return;
         var core = view.CoreWebView2;
+        // Hint only. Do not suspend timers or interrupt exports in the tray.
+        Action memoryTarget = () => {
+            if (view.IsDisposed || form.Disposing) return;
+            try {
+                core.MemoryUsageTargetLevel = form.Visible
+                    ? CoreWebView2MemoryUsageTargetLevel.Normal : CoreWebView2MemoryUsageTargetLevel.Low;
+            }
+            catch (NotImplementedException) { } // Older installed WebView2 runtime.
+            catch (NotSupportedException) { }
+            catch (InvalidOperationException) { } // Renderer already closed.
+            catch (System.Runtime.InteropServices.COMException) { }
+        };
+        form.VisibleChanged += (s, e) => memoryTarget();
+        if (!form.Visible) memoryTarget();
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsWebMessageEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
@@ -68,7 +82,7 @@ internal static class Desktop
             using (var menu = new ContextMenuStrip())
             using (var timer = new System.Windows.Forms.Timer { Interval = 700 })
             {
-                form.Text = Title + "  ·  v0.9.0";
+                form.Text = Title + "  ·  v" + Launcher.Release;
                 form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 form.BackColor = Color.FromArgb(12, 14, 17);
                 form.MinimumSize = new Size(840, 570);

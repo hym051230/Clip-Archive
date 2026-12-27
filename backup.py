@@ -18,7 +18,7 @@ import threading
 import time
 import zlib
 
-from archive import ANALYSIS_VERSION, _validate
+from archive import ANALYSIS_VERSION, RECORDERS, _validate
 from calibration import validate_boxes
 from timeline import clean_events, _KINDS
 
@@ -120,7 +120,7 @@ def _check(doc):
         validate_boxes(p["game"], p["boxes"])
     for group, key in defaults.items():
         game, source, aspect = group.split("/")
-        _require(game == profiles[key]["game"] and source in ("Medal", "Outplayed", "本地")
+        _require(game == profiles[key]["game"] and source in (*RECORDERS, "本地")
                  and _ASPECT.fullmatch(aspect))
     seen = set()
     _require(isinstance(doc["clips"], list) and len(doc["clips"]) <= 200_000)

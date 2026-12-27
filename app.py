@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import webbrowser
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,7 +36,7 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 PORT = 17877
 
 
@@ -106,6 +107,8 @@ class Server(ThreadingHTTPServer):
         self.scanning = False
         self.error = ""
         self.revision = 0
+        self._snapshot_lock = threading.Lock()
+        self._snapshot = (-1, None)
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
         self.preferences = Preferences(data_dir, VERSION)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
@@ -152,7 +155,38 @@ class Server(ThreadingHTTPServer):
             if self.preview_dir and self.job.get("state") != "running":
                 self.preview_dir.cleanup()
 
-    def rescan(self, roots=None):
+    def library_info(self):
+        return dict(revision=self.revision, roots=self.archive.roots(),
+                    rootSources=self.archive.root_sources(), exports=str(self.media.exports))
+
+    def library_snapshot(self):
+        """Cache only the compressed view. Live progress is read separately via /status."""
+        with self._snapshot_lock:
+            if self._snapshot[0] == self.revision:
+                return self._snapshot[1]
+            info = self.library_info()
+            encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+            compressor = zlib.compressobj(level=1, wbits=31)
+            result = bytearray()
+            block = bytearray(encoder.encode(info)[:-1].encode() + b',"clips":[')
+            for i, item in enumerate(self.archive.iter_clips()):
+                item.pop("_hud", None)
+                if i:
+                    block.extend(b",")
+                block.extend(encoder.encode(item).encode())
+                if len(block) >= 65536:
+                    result.extend(compressor.compress(block))
+                    block.clear()
+            block.extend(b"]}")
+            result.extend(compressor.compress(block))
+            result.extend(compressor.flush())
+            if len(result) <= 4 * 1024 * 1024:
+                self._snapshot = (info["revision"], result)
+            else:
+                self._snapshot = (-1, None)
+            return result
+
+    def rescan(self, roots=None, sources=None):
         if self.management.busy and roots is None:
             return self.status()
         with self.management.gate, self.lock:
@@ -161,28 +195,30 @@ class Server(ThreadingHTTPServer):
                     raise ValueError("扫描完成后再更改目录。")
                 return self.status()
             if roots is not None:
-                self.archive.set_roots(roots)
+                self.archive.set_roots(roots, sources)
             self.scanning, self.error = True, ""
-            threading.Thread(target=self._scan, daemon=True).start()
+            threading.Thread(target=self._scan, args=(roots is not None,), daemon=True).start()
             return self.status()
 
-    def _scan(self):
+    def _scan(self, roots_changed=False):
+        changed = False
         try:
-            self.archive.scan()
+            if self.archive.scan() or roots_changed:
+                self.refresh()
             self.management.search.prune()
             self.automation.scanned()
-            with self.lock:
-                self.revision += 1
             if not self.automation.status()["gamePaused"]:
-                self.archive.dedupe()
+                changed = self.archive.dedupe()
         except Exception:
+            changed = True
             logging.exception("Scan failed")
             self.error = "扫描未能完成，请检查目录和磁盘。"
         finally:
             with self.lock:
                 self.last_scan = time.monotonic()
                 self.scanning = False
-                self.revision += 1
+                if changed:
+                    self.revision += 1
 
     def export(self, clip, options):
         with self.lock:
@@ -286,7 +322,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, obj, status=200):
         data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_payload(data, status)
+
+    def send_payload(self, data, status=200, compressed=False):
         self.send_response(status)
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -382,11 +424,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/queue":
             return self.send_json(server.automation.queue_status())
         if path == "/api/library":
+            if (urlsplit(self.path).query == "view=grid" and
+                    "gzip" in self.headers.get("Accept-Encoding", "").lower().replace(" ", "").split(",")):
+                return self.send_payload(server.library_snapshot(), compressed=True)
+            info = dict(server.status(), **server.library_info())
             clips = server.archive.clips()
             for item in clips:
                 item.pop("_hud", None)
-            return self.send_json(dict(server.status(), clips=clips,
-                                       roots=server.archive.roots(), exports=str(server.media.exports)))
+            return self.send_json(dict(info, clips=clips))
         match = re.fullmatch(r"/(frame|timeline)/([a-f0-9]{24})", path)
         if match:
             clip = self.clip(match[2])
@@ -446,6 +491,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/updates":
             server.preferences.check(manual=True)
             return server.status()
+        if path in ("/api/download-update", "/api/reveal-update"):
+            if body:
+                raise ValueError("无效的更新请求。")
+            if path == "/api/download-update":
+                return server.preferences.download()
+            reveal(server.preferences.downloaded_file())
+            return {}
         if path == "/api/encoders":
             if not server.automation.status()["gamePaused"]:
                 server.preferences.probe()
@@ -478,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/roots":
             if not isinstance(body.get("roots"), list):
                 raise ValueError("无效的目录列表。")
-            return server.rescan(body["roots"])
+            return server.rescan(body["roots"], body.get("sources"))
         if path == "/api/exports":
             reveal(server.media.exports)
             return {}
@@ -646,6 +698,7 @@ def main():
             if (not opts.stay_open and not server.desktop and now - server.last_access > 600
                     and not server.automation.busy()
                     and not server.management.search.active()
+                    and server.preferences.status()["download"]["state"] != "running"
                     and server.job.get("state") != "running"
                     and server.analysis.status()["state"] != "running"):
                 break

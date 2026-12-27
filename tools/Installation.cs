@@ -1,0 +1,255 @@
+// Windows integration is per user. Never remove the library, previous releases,
+// the WebView profile, exports, backups, or files the installer did not own.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Microsoft.Win32;
+
+internal class Installation
+{
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipArchive";
+    const string Product = "Clip Archive";
+    readonly string startLink, desktopLink;
+    internal readonly string Entry, Root, Home;
+
+    internal Installation(string data, string programs, string desktop)
+    {
+        Entry = Path.Combine(data, Product + ".exe");
+        Root = Path.Combine(data, "runtime");
+        Home = Path.Combine(Root, Launcher.Release);
+        startLink = LinkPath(programs);
+        desktopLink = LinkPath(desktop);
+    }
+
+    static string LinkPath(string folder)
+    {
+        return String.IsNullOrEmpty(folder) ? null : Path.Combine(folder, Product + ".lnk");
+    }
+
+    internal virtual string RegisteredVersion()
+    {
+        using (var key = Registry.CurrentUser.OpenSubKey(Key))
+            return key == null ? null : key.GetValue("DisplayVersion") as string;
+    }
+
+    internal virtual void Register(string version)
+    {
+        if (version == null)
+        {
+            Registry.CurrentUser.DeleteSubKey(Key, false);
+            return;
+        }
+        using (var key = Registry.CurrentUser.CreateSubKey(Key))
+        {
+            key.SetValue("DisplayName", Product);
+            key.SetValue("Publisher", "往事却寻");
+            key.SetValue("InstallLocation", Path.GetDirectoryName(Entry));
+            key.SetValue("DisplayIcon", "\"" + Entry + "\",0");
+            key.SetValue("UninstallString", "\"" + Entry + "\" --uninstall");
+            key.SetValue("NoModify", 1);
+            key.SetValue("NoRepair", 1);
+            key.SetValue("DisplayVersion", version);
+        }
+    }
+
+    internal virtual bool OpenMutex(string name)
+    {
+        Mutex handle;
+        if (!Mutex.TryOpenExisting(name, out handle)) return false;
+        handle.Dispose();
+        return true;
+    }
+
+    internal void RequireIdle(bool includeCurrent)
+    {
+        // The browser service and an export finishing after the desktop closes
+        // may still own the shared library even after the UI mutex disappears.
+        bool busy = includeCurrent && OpenMutex(Desktop.Instance);
+        for (int v = 5; v <= 9 && !busy; v++)
+            busy = OpenMutex(@"Local\ClipArchive_Desktop_v0" + v + "0") ||
+                   OpenMutex(@"Local\ClipArchive_Windows_v0" + v + "0");
+        foreach (var name in new[] { "python", "pythonw" })
+        foreach (var process in Process.GetProcessesByName(name))
+        using (process)
+        {
+            if (busy) continue;
+            try
+            {
+                string path = process.MainModule.FileName;
+                busy = path.StartsWith(Root + "\\", StringComparison.OrdinalIgnoreCase) &&
+                    (includeCurrent || !path.StartsWith(Home + "\\", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (InvalidOperationException) { } // Already exited.
+            catch (System.ComponentModel.Win32Exception) { } // A different user's process.
+        }
+        if (busy) throw new IOException(Launcher.T(
+            "Clip Archive 仍在运行。请等待导出完成，从托盘退出并关闭旧版服务，再重试。",
+            "Clip Archive is still running. Wait for exports to finish, quit from the tray and close the old service, then retry."));
+    }
+
+    internal void CheckVersion()
+    {
+        Version installed;
+        if (Version.TryParse(RegisteredVersion(), out installed) && installed > new Version(Launcher.Release))
+            throw new IOException(Launcher.T("已安装较新版本，请从开始菜单打开。",
+                "A newer version is installed. Open Clip Archive from Start."));
+    }
+
+    static dynamic Shortcut(string path)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+        return shell.CreateShortcut(path);
+    }
+
+    internal bool HasDesktop { get { return OwnLink(desktopLink); } }
+
+    bool OwnLink(string path)
+    {
+        return File.Exists(path) && String.Equals((string)Shortcut(path).TargetPath, Entry,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    void WriteLink(string path)
+    {
+        dynamic shortcut = Shortcut(path);
+        shortcut.TargetPath = Entry;
+        shortcut.WorkingDirectory = Path.GetDirectoryName(Entry);
+        shortcut.Description = Product + " · 往事却寻";
+        shortcut.Save();
+        if (!OwnLink(path)) throw new IOException(Launcher.T("无法创建快捷方式。", "Unable to create shortcut."));
+    }
+
+    // Each replacement is staged on the destination volume. A failed shortcut
+    // or registration rolls back the other changes, including the old launcher.
+    sealed class Changes : IDisposable
+    {
+        readonly Stack<Action> undo = new Stack<Action>();
+        readonly List<string> cleanup = new List<string>();
+
+        internal void Set(string path, Action<string> create)
+        {
+            if (path == null) throw new IOException(Launcher.T("找不到快捷方式目录。", "Shortcut folder unavailable."));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string scratch = path + "." + Guid.NewGuid().ToString("N");
+            string next = scratch + Path.GetExtension(path);
+            string old = scratch + ".bak";
+            if (create != null)
+            {
+                cleanup.Add(next);
+                create(next);
+            }
+            if (File.Exists(path))
+            {
+                if (create == null) File.Move(path, old);
+                else File.Replace(next, path, old);
+                undo.Push(() => {
+                    if (File.Exists(path)) File.Replace(old, path, null);
+                    else File.Move(old, path);
+                });
+                cleanup.Add(old);
+            }
+            else if (create != null)
+            {
+                File.Move(next, path);
+                undo.Push(() => File.Delete(path));
+            }
+        }
+
+        internal void Commit() { undo.Clear(); }
+
+        public void Dispose()
+        {
+            while (undo.Count > 0) undo.Pop()();
+            foreach (var path in cleanup)
+                try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    void Link(Changes changes, string path, bool wanted)
+    {
+        bool owned = OwnLink(path);
+        if (!wanted && owned) changes.Set(path, null);
+        if (wanted && !owned)
+        {
+            if (File.Exists(path))
+                throw new IOException(Launcher.T("已存在同名的其他快捷方式，请先重命名。",
+                    "A different shortcut already has this name. Rename it first.") + "\n" + path);
+            changes.Set(path, WriteLink);
+        }
+    }
+
+    internal void Publish(string source, bool desktop)
+    {
+        CheckVersion();
+        if (!Launcher.Ready(Home)) throw new IOException(Launcher.T("运行环境尚未就绪。", "Runtime is incomplete."));
+        var previous = RegisteredVersion();
+        using (var changes = new Changes())
+        {
+            if (!String.Equals(source, Entry, StringComparison.OrdinalIgnoreCase))
+            {
+                if (File.Exists(Entry) && (previous == null || FileVersionInfo.GetVersionInfo(Entry).ProductName != Product))
+                    throw new IOException(Launcher.T("安装目录有同名文件。", "An unrelated file exists at the install location.") + "\n" + Entry);
+                changes.Set(Entry, path => File.Copy(source, path));
+            }
+            Link(changes, startLink, true);
+            Link(changes, desktopLink, desktop);
+            try { Register(Launcher.Release); }
+            catch { Register(previous); throw; }
+            changes.Commit();
+        }
+    }
+
+    internal void Remove(string source)
+    {
+        if (RegisteredVersion() != Launcher.Release || !File.Exists(Entry) ||
+            Launcher.Hash(source) != Launcher.Hash(Entry))
+            throw new IOException(Launcher.T("请在 Windows「已安装的应用」中卸载当前版本。",
+                "Uninstall the current version from Windows Installed apps."));
+        using (var changes = new Changes())
+        {
+            Link(changes, startLink, false);
+            Link(changes, desktopLink, false);
+            changes.Set(Entry, null);
+            RemoveRuntime();
+            Register(null);
+            changes.Commit();
+        }
+    }
+
+    void RemoveRuntime()
+    {
+        // Match existing files against the manifest, never treat manifest
+        // content as deletion paths. Leave user additions and junctions alone.
+        string manifest = Path.Combine(Home, "installed.txt");
+        if (File.Exists(manifest) && !IsLink(Root) && !IsLink(Home))
+        {
+            var files = new HashSet<string>(File.ReadAllLines(manifest), StringComparer.OrdinalIgnoreCase);
+            RemoveFiles(Home, files);
+            foreach (var item in Launcher.Packages())
+                File.Delete(Path.Combine(Root, item[2] + ".download"));
+            File.Delete(manifest);
+            if (!Directory.EnumerateFileSystemEntries(Home).Any()) Directory.Delete(Home);
+        }
+    }
+
+    static bool IsLink(string path)
+    {
+        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    }
+
+    void RemoveFiles(string folder, HashSet<string> files)
+    {
+        foreach (var path in Directory.GetFiles(folder))
+            if (files.Contains(path.Substring(Home.Length + 1)) && !IsLink(path)) File.Delete(path);
+        foreach (var child in Directory.GetDirectories(folder))
+        {
+            string prefix = child.Substring(Home.Length + 1) + "\\";
+            if (IsLink(child) || !files.Any(file => file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) continue;
+            RemoveFiles(child, files);
+            if (!Directory.EnumerateFileSystemEntries(child).Any()) Directory.Delete(child);
+        }
+    }
+}

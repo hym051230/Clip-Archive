@@ -1,5 +1,6 @@
 """End-to-end requests against an isolated library on a temporary loopback port."""
 
+import gzip
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -71,6 +72,7 @@ class HTTPTests(unittest.TestCase):
             "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(self.video),
         ], check=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         server = Server(self.base / "data", port=0)
+        self.server = server
         self.addCleanup(server.server_close)
         server.archive.set_roots([str(self.root)])
         server.archive.scan()
@@ -100,6 +102,52 @@ class HTTPTests(unittest.TestCase):
 
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
+
+    def test_grid_matches_library_and_invalidates_on_changes_only(self):
+        def grid():
+            headers, body = self.request("/api/library?view=grid", headers={"Accept-Encoding":"br, gzip"})
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            return json.loads(gzip.decompress(body))
+
+        def wait():
+            deadline = time.monotonic() + 8
+            while self.server.scanning and time.monotonic() < deadline:
+                time.sleep(.015)
+            self.assertFalse(self.server.scanning)
+            self.assertFalse(self.server.error)
+
+        first = grid()
+        self.assertEqual(first["clips"], self.api("/api/library")["clips"])
+        with patch.object(self.server.archive, "iter_clips", side_effect=AssertionError("Cache miss")):
+            self.api("/api/scan", {})
+            wait()
+            self.assertEqual(first, grid())
+        self.api("/api/edit", {"id":self.clip_id, "fields":{"favorite":True}})
+        self.assertTrue(grid()["clips"][0]["favorite"])
+        path = str(self.root)
+        self.request("/api/roots", {"roots":[path], "sources":{path:"invalid"}}, expected=400)
+        self.api("/api/roots", {"roots":[path], "sources":{path:"NVIDIA"}})
+        wait()
+        view = grid()
+        self.assertEqual(view["rootSources"], {path:"NVIDIA"})
+        self.assertEqual(view["clips"][0]["source"], "NVIDIA")
+        self.assertTrue(view["clips"][0]["favorite"])
+        self.api("/api/roots", {"roots":[], "sources":{}})
+        wait()
+        self.assertEqual(grid()["clips"], [])
+        self.assertNotIn("Content-Encoding",self.request("/api/library?view=grid",
+                                                       headers={"Accept-Encoding":"gzip;q=0"})[0])
+
+    def test_update_actions_never_take_a_client_path_or_url(self):
+        self.request("/api/download-update", {"url":"file:///external"}, expected=400)
+        self.request("/api/reveal-update", {"path":"external.exe"}, expected=400)
+        with patch.object(self.server.preferences, "download", return_value={"ok":True}) as download:
+            self.assertTrue(self.api("/api/download-update", {})["ok"])
+            download.assert_called_once_with()
+        asset = self.base / "verified.exe"
+        with patch.object(self.server.preferences, "downloaded_file", return_value=asset), patch("app.reveal") as reveal:
+            self.assertEqual(self.api("/api/reveal-update", {}), {})
+            reveal.assert_called_once_with(asset)
 
     def test_insights_assets_and_private_recap_export(self):
         import base64
@@ -293,7 +341,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.9.0")
+        self.assertEqual(self.api("/api/status")["version"], "1.0.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

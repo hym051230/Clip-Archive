@@ -86,6 +86,19 @@ def _command(loglevel="error"):
 
 @lru_cache(maxsize=256)
 def _audio_tracks(path: str, mtime: float, size: int) -> tuple:
+    # Avoid launching an FFmpeg process for each new recording. Keep only
+    # small display labels in the cache, never open streams or device names.
+    try:
+        with av.open(path, options={"protocol_whitelist": "file"}) as container:
+            tracks = []
+            for number, stream in enumerate(container.streams.audio, 1):
+                codec = stream.codec_context
+                label = f"音轨 {number} · {codec.name.upper()}"
+                rate = codec.bit_rate
+                tracks.append(f"{label} · {rate // 1000} kb/s" if rate else label)
+            return tuple(tracks)
+    except (av.error.FFmpegError, OSError, ValueError, AttributeError, TypeError, OverflowError):
+        pass
     # imageio-ffmpeg ships FFmpeg without ffprobe. Input inspection prints the
     # stream list on stderr and exits nonzero because no output was requested.
     report = subprocess.run(
@@ -156,10 +169,21 @@ def _audio_hints(path, mtime, size, duration, source, count):
             streams = list(container.streams.audio)
             if count == len(streams) and count:
                 roles = [_audio_role(s) for s in streams]
+                if source == "NVIDIA" and count == 2 and "麦克风 / 语音" in roles:
+                    # A labelled mic track may be first after remuxing.
+                    other = 1 - roles.index("麦克风 / 语音")
+                    roles[other] = roles[other] or "疑似游戏"
                 samples = _sample_audio(container, streams, duration)
                 if samples is not None and samples.shape[-1]:
                     levels = np.sqrt(np.mean(samples**2, axis=(1, 2)))
                     silent = {i for i, rms in enumerate(levels) if rms < .0003}
+                    if source == "NVIDIA" and count == 2 and not any(roles) and not silent:
+                        # Two unlabelled stems: accept only a clear stereo vs.
+                        # dual-mono pair. Do not use volume or index as proof.
+                        side = np.std(samples[:, 0] - samples[:, 1], axis=1) / levels
+                        stereo = int(np.argmax(side))
+                        if side[stereo] > .12 and side[1-stereo] < .04:
+                            roles[stereo], roles[1-stereo] = "疑似游戏", "疑似语音"
                     if source == "Medal" and count >= 3 and not roles[0] and 0 not in silent:
                         # A true stereo component correlated with the first
                         # track is a possible game stem. Reject ambiguous ties.
@@ -179,10 +203,17 @@ def _audio_hints(path, mtime, size, duration, source, count):
     candidates = [i for i, role in enumerate(roles) if role == "游戏" and i not in silent]
     if not candidates:
         candidates = [i for i, role in enumerate(roles) if role == "疑似游戏" and i not in silent]
+    if source == "NVIDIA" and count == 2 and not candidates:
+        # In particular, do not fall back to the first (mic) track merely
+        # because a labelled game/system stem was quiet during sampling.
+        candidates = [i for i, role in enumerate(roles) if role in ("游戏", "疑似游戏", "系统声音")
+                      and (i not in silent or roles[1-i] == "麦克风 / 语音")]
     hints = []
     for i, role in enumerate(roles):
         if i in silent:
             role, reason = "采样近静音", "短时采样未听到明显声音，其他时段仍可能有声。"
+        elif source == "NVIDIA" and role == "疑似游戏":
+            reason = "NVIDIA 双音轨推测，可能仍含聊天声，请试听确认。"
         elif role == "疑似游戏":
             reason = "立体声与首轨混音高度相关，可能仍有语音，请试听确认。"
         elif role == "疑似混音":

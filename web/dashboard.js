@@ -37,7 +37,7 @@
       ${barToggle('game', [['all',t('全部游戏')],['apex','Apex'],['r6','R6']],f.game)}
       ${choice('period',[['all',t('全部时间','All time')],['7d',t('近 7 天','Last 7 days')],['30d',t('近 30 天','Last 30 days')],['90d',t('近 90 天','Last 90 days')],['year',t('按年份','By year')],['custom',t('自定义日期','Custom dates')]], f.period,t('日期范围','Date range'))}
       ${f.period==='year'?yearSelect(f.year):''}
-      ${choice('source',['all','Medal','Outplayed','本地'].map(s=>[s,s==='all'?t('全部来源'):t(s)]),f.source,t('录制来源'))}
+      ${choice('source',['all','Medal','Outplayed','NVIDIA','本地'].map(s=>[s,s==='all'?t('全部来源'):t(s)]),f.source,t('录制来源'))}
       <label class="hub-fav"><input type="checkbox" id="hubFav" ${f.favorites?'checked':''}>${t('仅收藏','Favorites only')}</label>`;
     const custom=!annual&&f.period==='custom';
     return `<div class="hub-heading">

@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "management.py", "cleanup.py", "similarity.py", "backup.py", "web/manage.js", "web/manage.css",
@@ -21,7 +21,7 @@ PAYLOAD = (
     "web/studio.css", "web/tracks.js", "web/tracks.css",
     "calibration.py", "timeline.py", "queue_store.py", "web/calibration.js", "web/calibration.css",
     "web/timeline.js", "web/timeline.css", "web/queue.js", "web/queue.css",
-    "automation.py", "acceleration.py", "preferences.py",
+    "automation.py", "acceleration.py", "preferences.py", "updater.py",
     "web/settings.js", "web/settings.css", "web/i18n.js",
     "hudlayout.py", "music.py", "montage.py", "montage_render.py", "web/montage.js", "README.en.md",
     "highlights.py", "apexrank.py", "weaponvision.py", "apexstats.py", "siegeintel.py",
@@ -32,7 +32,7 @@ PAYLOAD = (
 )
 REFERENCES = (
     "System", "System.Core", "System.Windows.Forms", "System.Drawing",
-    "System.IO.Compression", "System.IO.Compression.FileSystem",
+    "System.IO.Compression", "System.IO.Compression.FileSystem", "Microsoft.CSharp",
 )
 
 WEBVIEW = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3405.78/microsoft.web.webview2.1.0.3405.78.nupkg"
@@ -145,6 +145,7 @@ def main():
             f"/win32icon:{icon}", f"/resource:{payload},app.zip",
             f"/resource:{ROOT / 'tools' / 'windows.lock'},windows.lock", f"/out:{output}",
             str(ROOT / "tools" / "Launcher.cs"), str(ROOT / "tools" / "Desktop.cs"),
+            str(ROOT / "tools" / "Installation.cs"),
         ], cwd=ROOT, check=True)
     print(output)
     print(checksum(output))

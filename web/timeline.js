@@ -445,6 +445,7 @@
           const kills=$('editKills');
           if(active===target && kills.value===String(target.kills??'')) kills.value=updated.kills??'';
           Object.assign(row,updated);
+          searchIndex.delete(row);
           if(!Array.isArray(updated.eventEdits)) delete row.eventEdits;
           updateSidebar();
           draw();

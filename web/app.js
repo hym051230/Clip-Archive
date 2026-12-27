@@ -30,6 +30,7 @@ const paths = {
   clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6v6l4 2',
   calendar:'M3 6q0-2 2-2h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2z M3 10h18M7 2v4m10-4v4',
   apex:'M12 2 1 21h7l2-3H7L12 9l5 9h-3l2 3h7z',
+  nvidia:'M4 5h16v14H4z M1 9h3m-3 6h3M20 9h3m-3 6h3M9 2v3m6-3v3M9 19v3m6-3v3M10 9l5 3-5 3z',
   medal:'M3 4h6l3 5 3-5h6l-5 8a6 6 0 1 1-8 0z M14.4 16a2.4 2.4 0 1 0-4.8 0 2.4 2.4 0 1 0 4.8 0',
   outplayed:'M12 1a11 11 0 1 0 0 22 11 11 0 1 0 0-22 M10 7l7 5-7 5z',
   bolt:'M14 1 3 14h8l-1 9 11-13h-8z'
@@ -67,7 +68,8 @@ function toast(text) {
   toastTimer = setTimeout(() => el.hidden = true, 2900);
 }
 const handle = error => toast(error instanceof TypeError ? t('连接已中断，请重新启动 Clip Archive。') : error.message);
-const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补全',duplicate:'重复片段',apex:'Apex Legends',r6:'Rainbow Six Siege',Medal:'Medal',Outplayed:'Outplayed'};
+const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补全',duplicate:'重复片段',apex:'Apex Legends',r6:'Rainbow Six Siege',Medal:'Medal',Outplayed:'Outplayed',NVIDIA:'NVIDIA 即时重放'};
+const recorders=['Medal','Outplayed','NVIDIA'];
 sections.pending='待确认标签';
 sections.weekly='每周最佳高光';
 const fields = ['game','source','map','character','rank','kills'];
@@ -234,13 +236,19 @@ function toggleTag(tag) {
   refreshView();
 }
 const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[-_‐‑‒–—−]/g,'').replace(/(\d)vs(?=\d)/g,'$1v');
+const searchIndex=new WeakMap();
 function matchesSearch(c,terms) {
   if (!terms.length) return true;
-  const words=normalize([c.title,c.map,c.character,c.game,gameName(c),c.game==='r6'?'彩虹六号 围攻 彩六 R6S':'Apex 英雄',c.source,
+  let words=searchIndex.get(c);
+  if (!words) {
+    words=normalize([c.title,c.map,c.character,c.game,gameName(c),c.game==='r6'?'彩虹六号 围攻 彩六 R6S':'Apex 英雄',c.source,
+    c.source==='NVIDIA'?'shadowplay nvidia app instant replay 即时重放 即时回放 即时重映':'',
     c.character==='Axle'?'Overdrive':'',rankText(c).replace(/\s+/g,''),
     c.path.split(/[\\/]/).pop(), c.kills==null?'':`${c.kills}杀 ${c.kills}击杀 ${c.kills}k`,date(c,true),
     c.keywords,...(c.tags||[]),englishLabel(rankText(c)),c.kills==null?'':c.kills+' kills',
     ...(c.tagEdits==null ? [...(c.weapons||[]),...(c.tags||[]).map(englishLabel)] : [])].join(' '));
+    searchIndex.set(c,words);
+  }
   return terms.every(t=>{
     if (t==='apex' || t==='r6') return c.game===t;
     const count=t.match(/^(\d+)(?:k|杀|击杀)$/);
@@ -298,7 +306,7 @@ function draw() {
       weekly?t('还没有可上榜的高光'):section==='favorite'?t('还没有收藏的片段'):section==='duplicate'?t('没有发现完全相同的录像'):t('暂无片段');
     const hint=!empty && (terms.length || selected.length || weekly)?
       `<p>${weekly?t('每周榜仅收录有评分的录像。')+' ':''}${t('可在播放器中分析画面，或手动补充战斗标签。')}</p>`:'';
-    const action = empty?`<button class="outline" data-open-folders>${t('选择录像目录')}</button>`:
+    const action = empty || (section==='NVIDIA' && !filtered)?`<button class="outline" data-open-folders>${t('选择录像目录')}</button>`:
       filtered?`<button class="outline" data-clear>${t('清空筛选与搜索')}</button>`:`<button class="outline" data-back>${t('浏览全部高光')}</button>`;
     $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${hint}${action}`;
   }
@@ -315,7 +323,7 @@ function resetFilters() {
   $('query').value='';
   $('sort').value='recent';
   $('game').disabled = ['apex','r6'].includes(section);
-  $('source').disabled = ['Medal','Outplayed'].includes(section);
+  $('source').disabled = recorders.includes(section);
   if ($('game').disabled) $('game').value=section;
   if ($('source').disabled) $('source').value=section;
   choices();
@@ -387,7 +395,7 @@ async function edit(c,fields) {
   const updated = await api('edit',{id:c.id, fields});
   Object.assign(c, updated);
   const row = clips.find(v=>v.id===c.id);
-  if (row) Object.assign(row,updated);
+  if (row) {Object.assign(row,updated);searchIndex.delete(row);}
   updateSidebar();
   if ('map' in fields || 'character' in fields || 'rank' in fields) choices();
   draw();
@@ -684,33 +692,56 @@ function showJob() {
   host.querySelector('[data-proxy]')?.addEventListener('click',()=>window.studioJob(job,true));
   host.querySelector('[data-dismiss]')?.addEventListener('click',()=>{dismissed=true;showJob();});
 }
-let pendingRoots=[];
+let pendingRoots=[], rootSources={}, pendingSources=new Map();
 function showRoots() {
-  $('rootList').innerHTML=pendingRoots.map((s,i)=>`<div class="row">${icon('folder')}<span>${esc(s)}</span><button data-remove="${i}" class="square" aria-label="${t('移除目录')}">${icon('x')}</button></div>`).join('');
-  all('[data-remove]').forEach(b=>b.onclick=()=>{pendingRoots.splice(Number(b.dataset.remove),1);showRoots();});
+  $('rootList').innerHTML=pendingRoots.map((s,i)=>{
+    const source=pendingSources.get(s)||'';
+    const options=['',...recorders].map(name=>`<option value="${name}" ${source===name?'selected':''}>${name||t('自动识别来源')}</option>`).join('');
+    return `<div class="row">${icon(source?source.toLowerCase():'folder')}<span>${esc(s)}</span>
+      <select data-root-index="${i}" aria-label="${t('录制来源')} · ${esc(s)}">${options}</select>
+      <button data-remove="${i}" class="square" aria-label="${t('移除目录')} · ${esc(s)}">${icon('x')}</button></div>`;
+  }).join('');
+  all('[data-root-index]').forEach(el=>el.onchange=()=>{
+    const path=pendingRoots[Number(el.dataset.rootIndex)];
+    if (el.value) pendingSources.set(path,el.value);
+    else pendingSources.delete(path);
+    el.parentElement.querySelector('svg').outerHTML=icon(el.value?el.value.toLowerCase():'folder');
+  });
+  all('[data-remove]').forEach(b=>b.onclick=()=>{
+    const [path]=pendingRoots.splice(Number(b.dataset.remove),1);
+    pendingSources.delete(path);
+    showRoots();
+  });
 }
 function openSettings() {
   pendingRoots=[...roots];
+  pendingSources=new Map(Object.entries(rootSources));
   $('rootError').textContent='';
   $('rootInput').value='';
   showRoots();
   $('settings').showModal();
 }
-function addRoot(s) {
+function addRoot(s, recorder='') {
   s=s.trim().replace(/^"|"$/g,'');
-  if (s && !pendingRoots.includes(s)) pendingRoots.push(s);
+  if (!s) return;
+  const canonical=path=>path.replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+  const known=pendingRoots.find(path=>canonical(path)===canonical(s));
+  if (!known) pendingRoots.push(s);
+  if (recorder) pendingSources.set(known||s,recorder);
   $('rootInput').value='';
   showRoots();
 }
 $('folders').onclick=openSettings;
 $('add').onclick=()=>addRoot($('rootInput').value);
 $('rootInput').onkeydown=e=>{if(e.key==='Enter') $('add').click();};
-$('browse').onclick=async()=>{
-  $('browse').disabled=true;
-  try {addRoot((await api('choose',{})).path);}
+async function browseRoot(recorder='') {
+  $('addNvidia').disabled=$('browse').disabled=true;
+  try {addRoot((await api('choose',{})).path,recorder);}
   catch(error){$('rootError').textContent=error.message;}
-  finally{$('browse').disabled=false;}
-};
+  finally{$('addNvidia').disabled=$('browse').disabled=false;}
+}
+$('addNvidia').onclick=()=>browseRoot('NVIDIA');
+$('browse').onclick=()=>browseRoot();
 $('detect').onclick=async()=>{
   try {for (const root of await api('discover',{})) addRoot(root);toast(t('已查找常用录制目录'));}
   catch(error){handle(error);}
@@ -718,7 +749,10 @@ $('detect').onclick=async()=>{
 $('saveRoots').onclick=async()=>{
   addRoot($('rootInput').value);
   try {
-    setStatus(await api('roots',{roots:pendingRoots}));
+    const sources=Object.fromEntries(pendingSources);
+    setStatus(await api('roots',{roots:pendingRoots,sources}));
+    roots=[...pendingRoots];
+    rootSources=sources;
     $('settings').close();
     schedule(200);
   } catch(error){$('rootError').textContent=error.message;}
@@ -746,22 +780,26 @@ function setStatus(info) {
   }
 }
 window.reloadManagedLibrary=async()=>{
-  const data=await api('library');
-  if(data.revision<revision) return;
-  const changed=JSON.stringify(clips)!==JSON.stringify(data.clips);
+  const data=await api('library?view=grid');
+  if(data.revision<=revision) return;
   clips=data.clips;
   roots=data.roots;
+  rootSources=data.rootSources;
   $('openExports').title=data.exports;
-  if(changed || revision<0 || !clips.length) {updateSidebar();choices();draw();}
+  updateSidebar();
+  choices();
+  draw();
   revision=data.revision;
 };
 $('cleanDuplicates').onclick=()=>window.openManager('clean');
 async function poll() {
   try {
     const info=await api('status');
+    const finished=scanning && !info.scanning;
     setStatus(info);
     if (revision!==info.revision) await window.reloadManagedLibrary();
-    schedule(scanning || currentJob.state==='running' || waiting ? 500 :
+    else if (finished && !clips.length) draw();
+    schedule(scanning || currentJob.state==='running' || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
       analysisState.state==='running' ? 1600 : 5000);
   } catch(error) {
     lastStatus=null;
