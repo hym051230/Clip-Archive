@@ -16,6 +16,10 @@
   document.body.append(panel);
   let state, saving=false, checkTimer, dismissedVersion='';
   const phrase = (zh,en) => document.documentElement.lang==='en'?en:zh;
+  // A browser tab can share the desktop backend. Only the native window
+  // receives the desktop capability flag, independent of update preferences.
+  const isNative = info => info.desktop===true && info.upgradeReady===true;
+  const controls = ['autoAnalyze','autoClip','autoUpdate','closeToTray','encoder'];
   const switchRow = (key,label,hint) => `
     <label class="pref-row"><span><strong>${label}</strong><small>${hint}</small></span>
       <input type="checkbox" role="switch" id="${key}"></label>`;
@@ -43,6 +47,10 @@
         <button id="prefTheme" aria-haspopup="dialog">
           <span>${p('界面主题','Appearance')}</span><i></i><span id="prefThemeName"></span>${icon('right')}
         </button>
+        <div id="prefWindow" hidden>
+          ${switchRow('closeToTray',p('关闭窗口时最小化到托盘','Minimize to tray on close'),
+            p('点击 × 后继续在后台运行。双击托盘图标可恢复窗口，右键选择「退出」可关闭程序。','Keep running in the background when you click ×. Double-click the tray icon to restore the window or right-click it and choose Quit to exit.'))}
+        </div>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
         ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('有合适选段时导出评分最高的一段，原画幅，最大 25 MB。仅开启此项时也会按需分析选段。','Save the best detected play at its original aspect ratio, up to 25 MB. This can analyze video on demand.'))}
@@ -50,7 +58,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.0.2</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.0.3</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -76,7 +84,7 @@
     $('prefThemeName').textContent=window.themeCaption();
     $('checkNow').onclick=()=>save('updates',{});
     $('prefDownloadNow').onclick=installerAction;
-    for (const key of ['autoAnalyze','autoClip','autoUpdate','encoder']){
+    for (const key of controls){
       const input=$(key);
       input.onchange=()=>save('settings',{[key]:key==='encoder'? input.value:input.checked});
     }
@@ -85,7 +93,7 @@
   function updateControls(info,newer){
     const p=phrase, s=info.settings, d=s.download || {}, paused=info.automation.gamePaused;
     const running=d.state==='running', done=d.state==='done', failed=d.state==='error';
-    const desktop=info.desktop===true && info.upgradeReady===true;
+    const desktop=isNative(info);
     const ready=desktop && done && s.newer===true && !s.checking &&
       typeof d.version==='string' && d.version===s.latest && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(d.version);
     const blocked=!!(paused || info.upgradeBusy || saving);
@@ -163,8 +171,11 @@
       job.pending?p('队列中有 '+job.pending+' 项',job.pending+' queued'):
       job.last?p('上次导出 · ','Last export · ')+job.last:
       p('后台低优先级运行，每次处理一条。','One recording at a time, at low priority.');
-    for(const key of ['autoAnalyze','autoClip','autoUpdate']){
-      $(key).checked=key==='autoUpdate'?s.autoUpdate:job[key];
+    $('prefWindow').hidden=!isNative(info);
+    for(const key of controls){
+      if(key==='encoder') continue;
+      const group=key==='autoAnalyze' || key==='autoClip'?job:s;
+      $(key).checked=group[key]===true;
       $(key).disabled=saving;
     }
     const enc=$('encoder'), caps=s.capabilities;
@@ -191,7 +202,7 @@
       p('暂时无法检查，请稍后重试。','Could not check. Try later.'):s.newer?newer:
       s.latest?p('已是最新版本','Up to date'):p('尚未检查','Not checked');
     $('checkNow').disabled=s.checking || s.download?.state==='running' || saving;
-    $('prefFooter').textContent=info.desktop?
+    $('prefFooter').textContent=isNative(info)?
       p('最小化至托盘可继续工作。退出会保存队列，下次启动时恢复。','Minimize to keep working. The queue is saved on exit and restored on startup.'):
       p('浏览器模式 · 关闭自动任务后可让本机服务空闲退出。','Browser mode · Turn off automatic tasks to allow idle shutdown.');
     clearTimeout(checkTimer);
@@ -206,7 +217,7 @@
     if(saving) return;
     saving=true;
     if(state) display(state);
-    for(const key of ['autoAnalyze','autoClip','autoUpdate','encoder','checkNow']) $(key).disabled=true;
+    for(const key of [...controls,'checkNow']) $(key).disabled=true;
     try{state=await api(route,body);}
     catch(e){toast(phrase(e.message,'Could not save or refresh settings.'));}
     finally{saving=false;display(state);}

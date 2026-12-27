@@ -39,13 +39,6 @@ internal static class Desktop
         }
     }
 
-    static void Restore(Form form)
-    {
-        form.Show();
-        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
-        form.Activate();
-    }
-
     static async Task Attach(Form form, string url, string sdk, string profile, Action<string> upgrade)
     {
         CoreWebView2Environment.SetLoaderDllFolderPath(sdk);
@@ -124,35 +117,26 @@ internal static class Desktop
                     Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(100, 240, 192),
                     Font = new Font("Segoe UI", 20, FontStyle.Bold), Text = Title
                 });
-                menu.Items.Add("打开 / Open", null, (s, e) => Restore(form));
-                menu.Items.Add("退出 / Quit", null, (s, e) => form.Close());
+                var window = new TrayWindow(form, tray, Path.Combine(Path.GetDirectoryName(profile), "preferences.json"));
+                menu.Items.Add("打开 / Open", null, (s, e) => window.Restore());
+                menu.Items.Add("退出 / Quit", null, (s, e) => window.Quit());
                 tray.ContextMenuStrip = menu;
                 tray.Text = Title;
                 tray.Icon = form.Icon;
-                tray.DoubleClick += (s, e) => Restore(form);
-                form.Resize += (s, e) => {
-                    bool minimized = form.WindowState == FormWindowState.Minimized;
-                    tray.Visible = minimized;
-                    if (minimized) form.Hide();
-                };
                 int result = 0;
                 bool detached = false;
-                bool upgrading = false;
-                form.FormClosing += (s, e) => {
-                    if (upgrading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
-                };
                 Action<string> upgrade = async version => {
-                    if (upgrading || form.IsDisposed || detached || process.HasExited) return;
-                    upgrading = true;
+                    if (window.Upgrading || form.IsDisposed || detached || process.HasExited) return;
+                    window.Upgrading = true;
                     form.Enabled = false;
                     timer.Stop();
                     try {
                         await DesktopUpgrade.Apply(process, Path.Combine(Path.GetDirectoryName(profile), "updates"), version);
-                        upgrading = false;
-                        form.Close();
+                        window.Upgrading = false;
+                        window.Quit();
                     }
                     catch (Exception error) {
-                        upgrading = false;
+                        window.Upgrading = false;
                         if (form.IsDisposed) return;
                         form.Enabled = true;
                         string message = error.Message == "BUSY" ?
@@ -162,17 +146,17 @@ internal static class Desktop
                         if (process.HasExited) message = Launcher.T("请从开始菜单重新打开 Clip Archive，再重试。",
                             "Reopen Clip Archive from Start and try again.");
                         MessageBox.Show(form, message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        if (process.HasExited) form.Close();
+                        if (process.HasExited) window.Quit();
                         else timer.Start();
                     }
                 };
                 timer.Tick += (s, e) => {
-                    if (show.WaitOne(0)) Restore(form);
+                    if (show.WaitOne(0)) window.Restore();
                     if (process.HasExited && !detached) {
                         result = 1;
                         timer.Stop();
                         MessageBox.Show(form, "本地服务已退出，请重新启动。 / Restart Clip Archive.", Title);
-                        form.Close();
+                        window.Quit();
                     }
                 };
                 form.Shown += async delegate {
@@ -195,14 +179,14 @@ internal static class Desktop
                             Process.Start(url + "/");
                             process.StandardInput.WriteLine("detach");
                             detached = true;
-                            form.Close();
+                            window.Quit();
                         }
                     }
                     catch (Exception ex) {
                         if (form.IsDisposed) return;
                         result = 1;
                         MessageBox.Show(form, ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        form.Close();
+                        window.Quit();
                     }
                 };
                 Application.Run(form);

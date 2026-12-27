@@ -4,6 +4,7 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["无效的关闭窗口设置。","Invalid window close setting."],
     ["正在退出，请稍后重试。","The app is closing. Try again later."],
     ["在 GitHub 上查看 Clip Archive","View Clip Archive on GitHub"],
     ["NVIDIA 即时重放","NVIDIA Instant Replay"],

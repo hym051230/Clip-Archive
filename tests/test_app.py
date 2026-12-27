@@ -260,6 +260,11 @@ class HTTPTests(unittest.TestCase):
         state = self.api("/api/status")
         self.assertFalse(state["automation"]["autoAnalyze"] or state["automation"]["autoClip"])
         self.assertTrue(state["settings"]["autoUpdate"])
+        self.assertFalse(state["settings"]["closeToTray"])
+        self.assertTrue(self.api("/api/settings", {"closeToTray": True})["settings"]["closeToTray"])
+        self.request("/api/settings", {"closeToTray": "false"}, expected=400)
+        self.assertTrue(self.api("/api/status")["settings"]["closeToTray"])
+        self.assertFalse(self.api("/api/settings", {"closeToTray": False})["settings"]["closeToTray"])
         for body in ({"autoClip": "yes"}, {"encoder": "external"}, {"autoAnalyze": 1},
                      {"autoUpdate": None}, {"url": "somewhere"}, {"autoClip": True, "encoder": "cpu"}):
             self.request("/api/settings", body, expected=400)
@@ -341,7 +346,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.0.2")
+        self.assertEqual(self.api("/api/status")["version"], "1.0.3")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

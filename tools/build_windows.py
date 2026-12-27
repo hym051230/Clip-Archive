@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "management.py", "cleanup.py", "similarity.py", "backup.py", "web/manage.js", "web/manage.css",
@@ -32,6 +32,7 @@ PAYLOAD = (
 )
 REFERENCES = (
     "System", "System.Core", "System.Windows.Forms", "System.Drawing",
+    "System.Runtime.Serialization", "System.Xml",
     "System.IO.Compression", "System.IO.Compression.FileSystem", "Microsoft.CSharp",
 )
 
@@ -146,6 +147,7 @@ def main():
             f"/resource:{ROOT / 'tools' / 'windows.lock'},windows.lock", f"/out:{output}",
             str(ROOT / "tools" / "Launcher.cs"), str(ROOT / "tools" / "Desktop.cs"),
             str(ROOT / "tools" / "Installation.cs"), str(ROOT / "tools" / "DesktopUpgrade.cs"),
+            str(ROOT / "tools" / "TrayWindow.cs"),
         ], cwd=ROOT, check=True)
     print(output)
     print(checksum(output))

@@ -37,16 +37,18 @@ class Preferences:
             data = json.loads(self.path.read_text("utf-8"))
             if not isinstance(data, dict):
                 data = {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = {}
         self.encoder = data.get("encoder") if data.get("encoder") in ENCODERS else "auto"
         self.auto_update = data.get("autoUpdate") is not False
+        self.close_to_tray = data.get("closeToTray") is True
         self.latest = data["latest"].lstrip("v") if version_key(data.get("latest")) else ""
         stamp = data.get("checked")
         self.checked = stamp if type(stamp) is int and 0 <= stamp <= time.time() else 0
 
     def _save(self):
-        data = dict(encoder=self.encoder, autoUpdate=self.auto_update, latest=self.latest, checked=self.checked)
+        data = dict(encoder=self.encoder, autoUpdate=self.auto_update, closeToTray=self.close_to_tray,
+                    latest=self.latest, checked=self.checked)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(self.path)
@@ -55,21 +57,25 @@ class Preferences:
         with self.lock:
             encoder = body.get("encoder", self.encoder)
             auto = body.get("autoUpdate", self.auto_update)
+            tray = body.get("closeToTray", self.close_to_tray)
             if encoder not in ENCODERS or type(auto) is not bool:
                 raise ValueError("无效的编码或更新设置。")
-            previous = self.encoder, self.auto_update
-            self.encoder, self.auto_update = encoder, auto
+            if type(tray) is not bool:
+                raise ValueError("无效的关闭窗口设置。")
+            previous = self.encoder, self.auto_update, self.close_to_tray
+            self.encoder, self.auto_update, self.close_to_tray = encoder, auto, tray
             try:
                 self._save()
             except OSError:
-                self.encoder, self.auto_update = previous
+                self.encoder, self.auto_update, self.close_to_tray = previous
                 raise
         if auto and not previous[1]:
             self.check()
 
     def status(self):
         with self.lock:
-            return dict(encoder=self.encoder, autoUpdate=self.auto_update, latest=self.latest, checked=self.checked,
+            return dict(encoder=self.encoder, autoUpdate=self.auto_update, closeToTray=self.close_to_tray,
+                        latest=self.latest, checked=self.checked,
                         checking=self.checking, updateError=self.failed, probing=self.probing,
                         download=self.transfer.copy(), capabilities=self.capabilities,
                         newer=version_key(self.latest) > version_key(self.version))

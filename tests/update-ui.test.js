@@ -6,13 +6,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../web/settings.js'), 'utf8');
 
-function fixture(){
-  const nodes = {}, events = {}, requests = [];
+function fixture({failSave=false}={}){
+  const nodes = {}, events = {}, requests = [], changes = [], messages = [];
   function element(tag) {
     return {
       tag, dataset:{}, classList:{toggle(){}},
       set id(name) { nodes[name] = this; },
       set innerHTML(html) {
+        this.html = html;
         for (const match of html.matchAll(/<(\w+)[^>]*? id="([^"]+)"[^>]*>([^<]*)/g)) {
           const [,type,id,text] = match;
           const item = nodes[id] = element(type);
@@ -34,7 +35,17 @@ function fixture(){
   };
   vm.runInNewContext(source,{
     document,window,$:id=>nodes[id],icon:()=>'',Option:class{},schedule(){},setTimeout(){},clearTimeout(){},
-    api:async route=>{requests.push(route);return info.settings;}
+    toast:message=>messages.push(message),
+    api:async (route,body)=>{
+      requests.push(route);
+      if(route==='settings'){
+        changes.push({...body});
+        if(failSave) throw Error('未能保存');
+        Object.assign(info.settings,body);
+        return info;
+      }
+      return info.settings;
+    }
   });
   nodes.preferences.open=true;
   const refresh=()=>events.archivestatus({detail:info});
@@ -48,11 +59,59 @@ function fixture(){
     }
   };
   refresh();
-  return {nodes,info,requests,refresh,check,english(){
+  return {nodes,info,requests,changes,messages,refresh,check,english(){
     document.documentElement.lang='en';
     events.languagechange();
   }};
 }
+
+test('close to tray is opt-in, saved independently and retained when switching language',async()=>{
+  const {nodes,info,requests,changes,check,english,refresh}=fixture();
+  assert.equal(nodes.prefWindow.hidden,false);
+  assert.match(nodes.preferences.html,/关闭窗口时最小化到托盘.*右键选择「退出」/);
+  for(const value of [undefined,null,false,1,'true']){
+    info.settings.closeToTray=value;
+    refresh();
+    assert.equal(nodes.closeToTray.checked,false);
+  }
+  nodes.closeToTray.checked=true;
+  const saved=nodes.closeToTray.onchange();
+  assert.equal(nodes.closeToTray.disabled,true);
+  await saved;
+  assert.equal(nodes.closeToTray.disabled,false);
+  assert.equal(nodes.closeToTray.checked,true);
+  check(true);
+  english();
+  assert.match(nodes.preferences.html,/Minimize to tray on close.*choose Quit/);
+  assert.equal(nodes.closeToTray.checked,true);
+  info.settings.autoUpdate=false;
+  info.upgradeBusy=true;
+  refresh();
+  assert.equal(nodes.prefWindow.hidden,false);
+  assert.equal(nodes.closeToTray.disabled,false);
+  nodes.closeToTray.checked=false;
+  await nodes.closeToTray.onchange();
+  assert.equal(nodes.closeToTray.checked,false);
+  assert.deepEqual(requests,['settings','settings']);
+  assert.deepEqual(changes,[{closeToTray:true},{closeToTray:false}]);
+});
+
+test('close to tray stays hidden outside the native window and rolls back failed saves',async()=>{
+  const {nodes,info,refresh,messages}=fixture({failSave:true});
+  info.settings.closeToTray=true;
+  refresh();
+  nodes.closeToTray.checked=false;
+  await nodes.closeToTray.onchange();
+  assert.equal(nodes.closeToTray.checked,true);
+  assert.equal(nodes.closeToTray.disabled,false);
+  assert.deepEqual(messages,['未能保存']);
+  for(const [desktop,upgradeReady] of [[false,true],[true,false],[true,undefined],[true,'true']]){
+    Object.assign(info,{desktop,upgradeReady});
+    refresh();
+    assert.equal(nodes.prefWindow.hidden,true);
+    assert.match(nodes.prefFooter.textContent,/浏览器模式/);
+  }
+});
 
 test('desktop offers a native link after verification and keeps manual reveal',async()=>{
   const {nodes,requests,check,english}=fixture();

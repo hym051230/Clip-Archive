@@ -37,7 +37,7 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 PORT = 17877
 
 
@@ -535,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/queue":
             return server.automation.control(body)
         if path == "/api/settings":
-            if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder"}:
+            if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder", "closeToTray"}:
                 raise ValueError("无效的设置。")
             tasks = {k: v for k, v in body.items() if k in ("autoAnalyze", "autoClip")}
             if tasks and len(tasks) != len(body):

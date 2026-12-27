@@ -89,6 +89,48 @@ class PreferencesTests(unittest.TestCase):
             self.wait()
             self.assertEqual(fetch.call_count, 2)
 
+    def test_tray_preference_survives_upgrade_and_update_check(self):
+        self.assertIs(self.prefs.status()["closeToTray"], False)
+        legacy = dict(autoUpdate=False, encoder="cpu", latest="1.0.3", checked=100)
+        self.prefs.path.write_text(json.dumps(legacy), encoding="utf-8")
+        self.prefs = Preferences(self.base, "1.0.3")
+        self.assertIs(self.prefs.status()["closeToTray"], False)
+        with patch.object(self.prefs, "check") as check:
+            self.prefs.configure({"closeToTray": True})
+            check.assert_not_called()
+        self.assertEqual(json.loads(self.prefs.path.read_text("utf-8")), dict(legacy, closeToTray=True))
+        with patch("preferences.latest_version", return_value="1.0.4"):
+            self.prefs.check(manual=True)
+            self.wait()
+        reopened = Preferences(self.base, "1.0.4")
+        self.assertIs(reopened.status()["closeToTray"], True)
+        self.assertEqual(reopened.status()["latest"], "1.0.4")
+        self.assertFalse(reopened.status()["autoUpdate"])
+        self.assertEqual(reopened.status()["encoder"], "cpu")
+        reopened.configure({"closeToTray": False})
+        self.assertIs(Preferences(self.base, "1.0.4").status()["closeToTray"], False)
+
+    def test_tray_accepts_only_boolean_values(self):
+        for invalid in (None, 1, 0, "true", "false", [], {}):
+            with self.subTest(invalid=invalid):
+                self.prefs.path.write_text(json.dumps({"closeToTray": invalid}), encoding="utf-8")
+                prefs = Preferences(self.base, "1.0.3")
+                self.assertIs(prefs.status()["closeToTray"], False)
+                with self.assertRaises(ValueError):
+                    prefs.configure({"closeToTray": invalid, "encoder": "cpu"})
+                self.assertEqual(prefs.status()["encoder"], "auto")
+        for invalid_json in ('{"closeToTray":true,', "null", "[]"):
+            self.prefs.path.write_text(invalid_json, encoding="utf-8")
+            self.assertIs(Preferences(self.base, "1.0.3").status()["closeToTray"], False)
+
+    def test_failed_tray_save_preserves_all_settings(self):
+        self.prefs.configure(dict(closeToTray=True, autoUpdate=False, encoder="cpu"))
+        before = self.prefs.status()
+        with patch.object(Path, "replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.prefs.configure(dict(closeToTray=False, autoUpdate=True, encoder="auto"))
+        self.assertEqual(self.prefs.status(), before)
+        self.assertEqual(Preferences(self.base, self.prefs.version).status(), before)
+
     def test_probe_cache(self):
         result = {"auto": "nvenc", "available": ["cpu", "nvenc"]}
         with patch("preferences.acceleration.capabilities", return_value=result) as probe:

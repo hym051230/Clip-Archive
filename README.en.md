@@ -8,7 +8,7 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.0.2 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v1.0.3 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
 
 [Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
 
@@ -20,13 +20,17 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.2-windows-x64.exe` under **Assets** on the [v1.0.2 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.2). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.2-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.3-windows-x64.exe` under **Assets** on the [v1.0.3 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.3). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.3-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Under **Folders**, use **Find folders**, **Browse…** or paste a local path. Choose **Save and scan**. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-1. **From v1.0.0 or v1.0.1 to v1.0.2**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+**Already on v1.0.2?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+
+**Manual upgrade**
+
+1. **From v1.0.0 or v1.0.1 to v1.0.3**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -57,7 +61,8 @@ In a local test with 3,000 synthetic entries, peak Python allocations measured b
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
-- **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
+- Under **Settings & updates**, just below **Appearance**, enable **Minimize to tray on close** to keep background jobs running when you click **×** or press **Alt+F4**. This desktop setting is off by default, takes effect immediately and persists across restarts.
+- Right-click the tray icon and choose **Quit** to stop background work. A manual clip or montage export can finish after you quit. The next launch resumes unfinished batch and automatic jobs unless you paused their queue. **Upgrade now** still closes and restarts the app.
 - The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `& "$env:LOCALAPPDATA\ClipArchive\Clip Archive.exe" --browser` in PowerShell.
 - In browser mode, keep the [local library](http://127.0.0.1:17877/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
 
@@ -324,13 +329,13 @@ To test statistics and the studio timeline separately, run `node --test tests/in
 | `web/themes.js`, `web/themes.css` | Local appearance preferences and live theme preview |
 | `web/poster.js`, `reports.py` | Annual recap image, PNG validation and local export |
 | `web/` | Library, player, montage editor, language switch and settings |
-| `tools/Launcher.cs`, `tools/Installation.cs`, `tools/Desktop.cs`, `tools/DesktopUpgrade.cs` | Runtime setup, WebView2 window and tray controls |
+| `tools/Launcher.cs`, `tools/Installation.cs`, `tools/Desktop.cs`, `tools/DesktopUpgrade.cs`, `tools/TrayWindow.cs` | Runtime setup, WebView2 window and tray controls |
 
 ### Build the Windows installer
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v1.0.2`. Attach the matching `Clip-Archive-v1.0.2-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v1.0.3`. Attach the matching `Clip-Archive-v1.0.3-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 The build downloads Microsoft.Web.WebView2 `1.0.3405.78` from NuGet and verifies its pinned SHA-256. For an offline build, set `CLIP_ARCHIVE_WEBVIEW_SDK` to the local path of that exact `.nupkg` before running the build. The same checksum applies. The launcher embeds the two .NET bindings, x64 loader and license for offline extraction. The WebView2 Runtime is a separate system component. The first launch still needs the Python packages listed in the manifest.
 
