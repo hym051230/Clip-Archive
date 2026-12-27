@@ -54,9 +54,9 @@
       if(!names.length) list.add(new Option(t('无已标注角色'),''));
     }
   }
-  function launch(filteredMode) {
+  function launch(filteredMode, rows=filteredClips) {
     library=new Map(clips.map(c=>[c.id,c]));
-    filtered=filteredClips.map(c=>c.id);
+    filtered=rows.map(c=>c.id);
     manual=manual.filter(id=>library.has(id));
     if (!$('mixFrom').value) {
       const d=new Date();
@@ -79,6 +79,7 @@
   }
   $('montageOpen').onclick=()=>launch(false);
   $('montageFiltered').onclick=()=>launch(true);
+  window.mixHighlights=rows=>launch(true,rows);
   dialog.onclose=()=>{
     request++;
     clearTimeout(timer);

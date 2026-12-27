@@ -100,6 +100,29 @@ class HTTPTests(unittest.TestCase):
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
 
+    def test_insights_assets_and_private_recap_export(self):
+        import base64
+        import cv2
+        import numpy as np
+        _, home = self.request("/")
+        for name in ("insights.js", "poster.js", "dashboard.js", "themes.js", "themes.css", "dashboard.css"):
+            self.assertIn(("/" + name).encode(), home)
+            headers, body = self.request("/" + name)
+            self.assertGreater(len(body), 100)
+            self.assertIn("css" if name.endswith("css") else "javascript", headers["Content-Type"])
+        frame = np.zeros((1440, 1080, 3), dtype=np.uint8)
+        frame[100:450, 160:450] = [255, 180, 70]
+        png = base64.b64encode(cv2.imencode(".png", frame)[1]).decode()
+        message = dict(year=2025, png="data:image/png;base64," + png)
+        self.request("/api/report", message, headers={"Origin":"https://example.org"}, expected=403)
+        self.request("/api/report", dict(message, path="outside.png"), expected=400)
+        self.request("/api/report", dict(message, year="2025"), expected=400)
+        report = self.api("/api/report", message)
+        self.assertEqual(set(report), {"name"})
+        path = self.base / "data" / "exports" / report["name"]
+        self.assertTrue(path.is_file())
+        self.assertTrue(np.array_equal(frame, cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 1)))
+
     def test_music_and_montage(self):
         self.request("/montage.js")
         self.request("/api/music", {"path": str(self.video)}, expected=400)
@@ -206,7 +229,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.6.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.7.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

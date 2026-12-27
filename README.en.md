@@ -8,26 +8,60 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows launcher](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**New in v0.6.0** · Saved queues · Editable event timeline · Evidence frames · Local HUD profiles · Updated fight and round detection
+**New in v0.7.0** · [Statistics](#statistics) · [Year in review](#year-in-review) · [Themes](#themes)
 
 [Quick start](#quick-start) · [Automation](#automate-new-recordings) · [Queues](#manage-tasks) · [Timeline](#review-the-timeline) · [HUD](#calibrate-the-hud) · [Search](#find-a-highlight) · [Montages](#build-a-montage) · [Tagging](#analyze-and-correct-tags) · [Single clips](#trim-one-recording) · [Privacy](#local-data-and-privacy) · [Development](#run-from-source)
 
 ## Quick start
 
-1. On the release page, open **Assets** and download `Clip-Archive-v0.6.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.6.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
-2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.6.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
+1. On the release page, open **Assets** and download `Clip-Archive-v0.7.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.7.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
+2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.7.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
 3. In the desktop window, click **EN** in the top bar for English. Click **中文** to switch back. The app remembers the choice in that WebView or browser profile. Recording titles and your own labels keep their original text.
 4. If your videos are missing, choose **Folders** → **Browse…** or paste a path and click **Add**. Select **Save and scan**. If Apex or Siege is running, the initial automatic scan waits until you exit the game.
 5. Open a thumbnail and click **Analyze** in the player. Choose a suggested cut, click **Preview** and adjust the endpoints. **Export for Discord** saves an MP4 on your PC. Open **Exports folder** to review it before sharing.
 
-**Upgrading?** Pause any batch analysis, let exports finish and close the old version. The new launcher uses a separate runtime and keeps your index, favorites and edits. Choose **Reanalyze** in the player for newer combat cues and evidence timestamps. The upgrade keeps earlier results and leaves completed clips out of a full-library rerun. The first analysis may take longer while the app builds its local HUD reference cache.
+**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.7.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
 
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
 - **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
-- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.6.0-windows-x64.exe --browser` in PowerShell.
-- In browser mode, keep the [local library](http://127.0.0.1:17874/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
+- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.7.0-windows-x64.exe --browser` in PowerShell.
+- In browser mode, keep the [local library](http://127.0.0.1:17875/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
+
+## Statistics
+
+Open **Insights → Statistics** to explore the clips in your local library. You can start immediately with the labels you already have. The charts use the loaded index, so opening Insights does not trigger a video analysis pass.
+
+1. **Choose a scope.** Select both games or just Apex or R6. Choose all time, the last 7, 30 or 90 days, a calendar year or **Custom dates → Apply**. Filter by recorder or select **Favorites only**. These controls work independently of library search.
+2. **Read the trend.** Switch **Recording trend** between **Clips** and **Kills**. Hover over a bar or focus it with the keyboard for its date range and count. The chart groups longer intervals into larger time periods. **By game** shows the share of recordings for each game.
+3. **Find the footage.** Click a total, a bar, a game or a **Most recorded** row to open the matching clips. Use **View clips** for the whole selection. Search or filter within those results, then choose **Back to insights** to return to the chart. The × button clears the selection.
+4. **Replay a record.** Under **Highlights**, play the clip with the most kills, the best highlight score or the highest visible Apex damage reading. Click a combat tag such as **Headshot** to browse clips with that tag.
+5. **Make a reel.** **Featured** lists up to five clips from the selected scope, ordered by score, then known kills and recording time. Unscored clips can fill remaining spots. Choose **Make a montage** to send those clips to the [montage editor](#build-a-montage). Check the sequence and time limit before exporting.
+
+### How the counts work
+
+| Metric | How to read it |
+| --- | --- |
+| Dates and comparisons | Dates use local recording time, falling back to the file modification time. Both endpoints count. Rolling ranges include today. Where earlier footage exists, **vs prior** compares with the preceding interval of equal length or the previous calendar year. |
+| Clips and time | Each clip contributes its recorded duration and file size. After filtering, the app counts each known byte-identical set once. It prefers a favorite, then a more completely labeled copy, then a more recent one. All files stay intact. Re-encoded or overlapping recordings can still count separately. |
+| Recorded kills | The total sums clips with a numeric kill count, including known zeroes. A dash means no counts are available. The card shows how many clips contributed. Two clips of the same fight can include the same kill, so use these figures as a summary of your footage. |
+| Rankings | **Most recorded** shows up to six entries by clip count. Switch between characters, maps, weapons, combat tags, Apex ranks and recorders. Each weapon counts once per clip where it appeared, regardless of who scored a kill. Editing combat tags replaces automatic tags. A detected weapon removed from the list also leaves that clip's weapon ranking. |
+| Analysis coverage | The bottom of the page shows how many clips have been analyzed and scored. Automatic detections can miss or misread a cue. [Review the evidence](#review-the-timeline) to correct it. Apex damage is a cumulative HUD reading and may include damage dealt before the clip began. |
+
+## Year in review
+
+Choose **Insights → Year in review** and select a recording year. The recap covers the whole library for that year, independent of Statistics filters. Revisit your busiest day, most recorded character, map or top combat tag when those labels are available. In **Recording calendar**, each colored square opens that day's clips. Brighter squares mean more recordings.
+
+Use **Save recap image** to write the preview as a 1080 × 1440 PNG. Open **Exports folder** to find `Clip Archive-2026.png` for the 2026 recap, for example. Saving again adds a number such as ` (2)` to preserve the earlier image.
+
+The image uses the current language and accent color. It includes clip and favorite counts, known kills and coverage, active days, footage duration, game mix and monthly totals. Clip titles, paths, footage, custom labels and individual dates stay out of the image. Saving is local. Review the PNG before sharing it yourself.
+
+## Themes
+
+Open **Insights → Themes** or **Settings & updates → Appearance**. Try one of six accents, including **Apex red** and **R6 blue**, or enter a six-digit hex color such as `#64F0C0`. Choose **Night**, **Carbon** or **Slate** for the background. Dark accents automatically brighten to keep text readable.
+
+Changes preview immediately. Choose **Save theme** to remember the selection in the current desktop WebView or browser, or **Cancel** to undo the preview. **Reset defaults → Save theme** restores Mint on Carbon. The theme affects the interface and recap image accent. Video exports keep their original colors.
 
 ## Automate new recordings
 
@@ -162,7 +196,7 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 
 ## Local data and privacy
 
-- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17874`. No online game, recorder, GitHub or Discord login is required to use the library.
+- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17875`. No online game, recorder, GitHub or Discord login is required to use the library.
 - Recordings stay in their original folders. The index, thumbnails, recognition cache, logs and rendered exports live under `%LOCALAPPDATA%\ClipArchive` by default. Finished files are in `exports`. The app never posts them to a Discord channel.
 - Edits are linked to file paths. Moving a recording can detach its labels. To back up annotations, wait for the service to exit and copy `archive.sqlite3` and `hud-profiles.json`. Keep personal data, footage and soundtracks out of source control.
 - `queue.sqlite3` holds pending tasks, failures, pause and load settings and completed automatic job records. `hud-profiles.json` contains local HUD boxes and assignments. Corrected event times are stored with the local library.
@@ -172,7 +206,7 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 
 ## Run from source
 
-Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17874`. To run tests and start the service yourself, use PowerShell from the repository root.
+Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17875`. To run tests and start the service yourself, use PowerShell from the repository root.
 
 ```powershell
 py -3 -m venv .venv
@@ -181,7 +215,9 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe app.py --no-browser --stay-open
 ```
 
-With the flags above, open [the library](http://127.0.0.1:17874/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
+With the flags above, open [the library](http://127.0.0.1:17875/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
+
+To test statistics separately, run `node --test tests/insights.test.js` with Node.js. The tests use synthetic records to cover date boundaries, duplicate selection, unknown values, rankings and chart grouping. You can use the app without installing Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -193,6 +229,9 @@ With the flags above, open [the library](http://127.0.0.1:17874/) yourself and p
 | `calibration.py`, `timeline.py` | HUD profiles, source frames, waveforms, evidence and timeline edits |
 | `automation.py`, `queue_store.py` | Game detection, background work, queue checkpoints and export history |
 | `preferences.py`, `acceleration.py` | Release checks and encoder tests |
+| `web/insights.js`, `web/dashboard.js` | Statistics, recording calendar, rankings and links to the matching clips |
+| `web/themes.js`, `web/themes.css` | Local appearance preferences and live theme preview |
+| `web/poster.js`, `reports.py` | Annual recap image, PNG validation and local export |
 | `web/` | Library, player, montage editor, language switch and settings |
 | `tools/Launcher.cs`, `tools/Desktop.cs` | Runtime setup, WebView2 window and tray controls |
 

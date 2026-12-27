@@ -6,6 +6,11 @@ from cuts import plan
 
 _NUMBERS = "零一二三四五六七八九十"
 _TAG_SEPARATOR = re.compile(r"[，,、;；\s]+")
+_PHRASE = re.compile(
+    r"(?<![^，,、;；\s])(?:1v[1-5] (?:翻盘|clutch)|ACE 候选|Close range|Low-health clutch|"
+    r"Possible (?:wallbang|long shot|squad wipe|ace)|Squad wipe|Armor break|Low health|"
+    r"Suggested favorite|Kill streak|Rapid streak|Repeated hits|First hit|Single kill)"
+    r"(?=$|[，,、;；\s])", re.IGNORECASE)
 _ALIASES = {
     "爆头": "headshot hs", "胜利": "获胜 win", "失败": "战败 lost loss", "低血量": "残血 低血",
     "残血反杀": "残血 反杀 低血量", "贴脸秒人": "贴脸 秒人 近战 近距离",
@@ -108,7 +113,7 @@ def enrich(clip, analysis):
     clip["automaticTags"] = list(dict.fromkeys(tags))
     if clip.get("tagEdits") is not None:
         # While editing comma-separated tags, preserve known multi-word names.
-        text = clip["tagEdits"]
+        text = _PHRASE.sub(lambda m: m[0].replace(" ", "-"), clip["tagEdits"])
         multi = {w.replace(" ", "_"): w for w in weapons if " " in w}
         for token, name in multi.items():
             text = text.replace(name, token)

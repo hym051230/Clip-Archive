@@ -30,8 +30,8 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.6.0"
-PORT = 17874
+VERSION = "0.7.0"
+PORT = 17875
 
 
 def reveal(path: Path):
@@ -321,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
                   "/timeline.css": ("timeline.css", "text/css; charset=utf-8"),
                   "/queue.js": ("queue.js", "application/javascript; charset=utf-8"),
                   "/queue.css": ("queue.css", "text/css; charset=utf-8"),
+                  "/insights.js": ("insights.js", "application/javascript; charset=utf-8"),
+                  "/dashboard.js": ("dashboard.js", "application/javascript; charset=utf-8"),
+                  "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+                  "/poster.js": ("poster.js", "application/javascript; charset=utf-8"),
+                  "/themes.js": ("themes.js", "application/javascript; charset=utf-8"),
+                  "/themes.css": ("themes.css", "text/css; charset=utf-8"),
                   "/mark.svg": ("mark.svg", "image/svg+xml")}
         if path in static:
             file, mime = static[path]
@@ -366,6 +372,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/report":
+            from reports import save_report
+            return save_report(server.media.exports, body)
         if path == "/api/queue":
             return server.automation.control(body)
         if path == "/api/settings":
@@ -475,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "拒绝跨站操作。"}, 403)
             length = int(self.headers.get("Content-Length", 0))
             limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/events", "/api/queue") else 65536
+            if path == "/api/report":
+                limit = 4 * 1024 * 1024
             if not 0 < length <= limit:
                 raise ValueError("请求长度无效。")
             body = json.loads(self.rfile.read(length))

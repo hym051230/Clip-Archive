@@ -4,6 +4,13 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["数据中心","Insights"],
+    ["游戏统计","Statistics"],
+    ["年度回顾","Year in review"],
+    ["返回数据中心","Back to insights"],
+    ["清除统计范围","Clear insight selection"],
+    ["年度回顾图片无效。","Invalid year in review image."],
+    ["无法保存年度回顾，请检查磁盘空间和目录权限。","Could not save the recap. Check free space and folder permissions."],
     ["上一帧（,）","Previous frame (,)"],
     ["上一帧","Previous frame"],
     ["下一帧（.）","Next frame (.)"],

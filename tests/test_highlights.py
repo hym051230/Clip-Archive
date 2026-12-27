@@ -74,6 +74,11 @@ class HudTests(unittest.TestCase):
 
 
 class SearchTests(unittest.TestCase):
+    def test_multiword_labels_survive_manual_typing(self):
+        c = dict(game="r6", events=[], tagEdits="1v2 翻盘, ACE 候选，Possible wallbang; my-ace aim")
+        enrich(c, {})
+        self.assertEqual(c["tags"], ["1v2-翻盘", "ACE-候选", "Possible-wallbang", "my-ace", "aim"])
+
     def test_corrected_push_and_kill_support_close_range(self):
         events = [dict(kind=k, t=t) for t,k in enumerate(("push","damage","kill"),3)]
         clip = dict(game="apex", duration=12, events=events, eventEdits=events, kills=1)

@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.6.0</title>
+<title>Clip Archive · 高光库 v0.7.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/timeline.css">
 <link rel="stylesheet" href="/calibration.css">
 <link rel="stylesheet" href="/queue.css">
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/themes.css">
+<script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
 <script defer src="/montage.js"></script>
@@ -17,6 +20,9 @@
 <script defer src="/timeline.js"></script>
 <script defer src="/calibration.js"></script>
 <script defer src="/queue.js"></script>
+<script defer src="/insights.js"></script>
+<script defer src="/poster.js"></script>
+<script defer src="/dashboard.js"></script>
 </head>
 <body>
 <aside>
@@ -25,6 +31,7 @@
     <h3>片段库</h3>
     <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
     <button data-nav="favorite"><i data-icon="heart"></i>我的收藏<small></small></button>
+    <button id="hubOpen"><i data-icon="chart"></i>数据中心</button>
     <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
     <button id="montageOpen"><i data-icon="film"></i>自动合集</button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
@@ -42,11 +49,15 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.6.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.7.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
     <div class="mobile-brand"><img src="/mark.svg" alt="">Clip Archive</div>
+    <div id="hubTabs" hidden>
+      <button id="hubStats">游戏统计</button>
+      <button id="hubYear">年度回顾</button>
+    </div>
     <label class="search"><i data-icon="search"></i><input id="query" type="search" autocomplete="off" aria-label="搜索片段、角色、段位、武器或标签" placeholder="组合搜索，如 Apex R99 贴脸秒人"><kbd>Ctrl K</kbd></label>
     <div class="spacer"></div>
     <span id="sync">正在连接</span>
@@ -55,7 +66,11 @@
     <button class="outline" id="aiOpen" aria-label="画面分析" title="本地画面分析"><i data-icon="bolt"></i><span>画面分析</span></button>
     <button class="outline" id="folders" title="录像目录" aria-label="录像目录"><i data-icon="folderPlus"></i>录像目录</button>
   </header>
-  <div class="content">
+  <div class="content" id="libraryPage">
+    <div id="hubReturn" hidden>
+      <button class="subtle" id="hubBack"><i data-icon="left"></i>返回数据中心</button>
+      <span></span><button class="square" id="hubClear" aria-label="清除统计范围"><i data-icon="x"></i></button>
+    </div>
     <section id="spotlight" hidden aria-label="高光回放"></section>
     <div class="library-head">
       <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
@@ -93,6 +108,7 @@
     <section id="empty"><i data-icon="library"></i><h2>正在读取高光库…</h2></section>
     <footer hidden><button id="prevPage" class="outline"><i data-icon="left"></i>上一页</button><span id="page"></span><button id="nextPage" class="outline">下一页<i data-icon="right"></i></button></footer>
   </div>
+  <section id="hub" hidden aria-label="数据中心"></section>
 </main>
 <dialog id="montage" aria-labelledby="mixTitle">
   <div class="dialog-head">

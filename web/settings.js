@@ -25,6 +25,9 @@
       </div>
       <div class="pref-content">
         <div id="prefLive" role="status"><span></span><div><strong id="prefNow"></strong><small id="prefDetail"></small></div></div>
+        <button id="prefTheme" aria-haspopup="dialog">
+          <span>${p('界面主题','Appearance')}</span><i></i><span id="prefThemeName"></span>${icon('right')}
+        </button>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
         ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('有合适选段时导出评分最高的一段，原画幅，最大 25 MB。仅开启此项时也会按需分析选段。','Save the best detected play at its original aspect ratio, up to 25 MB. This can analyze video on demand.'))}
@@ -32,7 +35,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v0.6.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v0.7.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('每天查询一次 GitHub 正式版。仅提示，由你决定是否下载。','Check GitHub once a day for stable releases. Downloads stay manual.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           <a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer" id="releaseLink">${p('查看版本 ↗','Releases ↗')}</a>
@@ -40,6 +43,8 @@
         <div class="pref-footer" id="prefFooter"></div>
       </div>`;
     $('prefClose').onclick=()=>panel.close();
+    $('prefTheme').onclick=()=>window.openThemeStudio();
+    $('prefThemeName').textContent=window.themeCaption();
     $('checkNow').onclick=()=>save('updates',{});
     for (const key of ['autoAnalyze','autoClip','autoUpdate','encoder']){
       const input=$(key);
@@ -125,6 +130,7 @@
     save('encoders',{});
   };
   panel.onclose=()=>clearTimeout(checkTimer);
+  window.addEventListener('themechange',()=>{$('prefThemeName').textContent=window.themeCaption();});
   window.addEventListener('languagechange',layout);
   window.addEventListener('archivestatus',e=>{if(!saving) display(e.detail);});
   layout();

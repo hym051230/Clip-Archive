@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  chart:'M3 3v18h18M8 16v-5m5 5V4m5 12V8',
+  palette:'M12 3a9 9 0 0 0 0 18c4 0-1-5 4-5 4 0 5-2 5-5a9 9 0 0 0-9-8ZM7 11h.5M10 7h.5M15 7h.5M17 11h.5',
   film:'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v18M17 3v18M3 8h4m-4 8h4M17 8h4m-4 8h4M3 12h18',
   music:'M9 18V5l12-2v13M9 9l12-2M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   trophy:'M6 3h12v6a6 6 0 0 1-12 0V3ZM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v6M8 21h8',
@@ -76,7 +78,7 @@ const pageSize = 48;
 const selectedTags=new Set();
 let tagsExpanded=false;
 let clips = [], roots = [], revision = -1, section = 'all', page = 1, featured = 0;
-let filteredClips = [];
+let filteredClips = [], insightIds = null;
 let active, selectedEnd, currentJob = {}, dismissed = false, scanning = false;
 const matchesSection = (c,key) => key === 'all' || (key === 'favorite' && c.favorite) ||
   (key === 'vision' && Object.keys(c.vision||{}).length>0) ||
@@ -124,7 +126,7 @@ function choices() {
 }
 function renderHero(results) {
   const hero = $('spotlight');
-  hero.hidden = !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || section==='weekly' ||
+  hero.hidden = !!insightIds || !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || section==='weekly' ||
     !!selectedTags.size || fields.some(k=>!$(k).disabled && $(k).value);
   if (hero.hidden) return;
   // Interleave both games for the carousel, keeping the newest recording first.
@@ -250,6 +252,7 @@ function draw() {
   const terms=normalize($('query').value).split(/[\s,，、]+/).filter(Boolean);
   const filters=fields.map(k=>[k,$(k).value]).filter(([,v])=>v);
   const base=clips.filter(c=>{
+    if (insightIds && !insightIds.has(c.id)) return false;
     if (!matchesSection(c,section)) return false;
     if (filters.some(([k,value])=>{
       if (k==='kills') return value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number(value);
@@ -301,6 +304,7 @@ function draw() {
   $('page').textContent = `${page} / ${pages}`;
   $('prevPage').disabled = page===1;
   $('nextPage').disabled = page===pages;
+  window.clipHub?.refresh();
 }
 function resetFilters() {
   selectedTags.clear();
@@ -320,7 +324,10 @@ function refreshView() {
   page=1;
   draw();
 }
-function navigate(key) {
+function navigate(key, selection=null) {
+  window.clipHub?.close();
+  insightIds=selection;
+  $('hubReturn').hidden=!selection;
   section=key;
   $('filters').hidden=true;
   updateSidebar();
@@ -348,7 +355,7 @@ $('prevPage').onclick = () => {page--;draw();window.scrollTo(0,0);};
 $('nextPage').onclick = () => {page++;draw();window.scrollTo(0,0);};
 document.addEventListener('keydown',e => {
   if (!document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
-    e.preventDefault(); $('query').select();
+    e.preventDefault(); window.clipHub?.close(); $('query').select();
   }
 });
 document.addEventListener('click', event => {
