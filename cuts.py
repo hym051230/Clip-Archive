@@ -270,9 +270,15 @@ def plan(game: str, duration: float, events: list[dict],
         return []
     if mode not in ("full", "highlights", "clutch"):
         raise ValueError("请选择完整交战、精彩瞬间或极限操作。")
-    markers = _accepted(events or [], duration)
     if game == "apex":
+        # Opening the map during a push or revive is part of the play. Read
+        # both new typed cues and the ones cached by the v0.2.0 detector.
+        markers = _accepted((e for e in (events or []) if not (
+            isinstance(e, dict) and e.get("kind") == "menu"
+            and (e.get("panel") == "map" or e.get("reason") == "地图面板")
+        )), duration)
         return _apex(float(duration), markers, mode)
+    markers = _accepted(events or [], duration)
     if not _number(before) or not _number(after):
         raise ValueError("请输入有效的前后保留时间。")
     before = min(5.0, max(3.0, float(before)))

@@ -11,7 +11,7 @@ import av
 from media import _command, _HIDDEN
 
 
-def samples(clip, fps=4):
+def samples(clip, fps=4, observe=None):
     """Return evenly spaced 960x540 frames with times relative to the clip."""
     if not Path(clip["path"]).is_file():
         raise FileNotFoundError("源录像已移动，请重新扫描。")
@@ -34,6 +34,8 @@ def samples(clip, fps=4):
                 stamp = frame.time - start
                 if stamp + 0.001 < count / fps:
                     continue
+                if observe is not None:
+                    observe(frame)
                 yield stamp, frame.reformat(width=960, height=540, format="bgr24",
                                             interpolation="BILINEAR").to_ndarray()
                 count = int((stamp + 0.001) * fps) + 1

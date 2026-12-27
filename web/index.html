@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.2.0</title>
+<title>Clip Archive · 高光库 v0.3.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
@@ -15,6 +15,7 @@
     <h3>片段库</h3>
     <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
     <button data-nav="favorite"><i data-icon="heart"></i>我的收藏<small></small></button>
+    <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
     <button data-nav="duplicate"><i data-icon="layers"></i>重复片段<small></small></button>
     <h3>游戏</h3>
@@ -30,12 +31,12 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.2.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.3.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
     <div class="mobile-brand"><img src="/mark.svg" alt="">Clip Archive</div>
-    <label class="search"><i data-icon="search"></i><input id="query" type="search" autocomplete="off" aria-label="搜索高光" placeholder="搜索片段、游戏、地图或角色…"><kbd>Ctrl K</kbd></label>
+    <label class="search"><i data-icon="search"></i><input id="query" type="search" autocomplete="off" aria-label="搜索片段、角色、段位、武器或标签" placeholder="组合搜索，如 Apex R99 贴脸秒人"><kbd>Ctrl K</kbd></label>
     <div class="spacer"></div>
     <span id="sync">正在连接</span>
     <button class="square" id="rescan" title="重新扫描" aria-label="重新扫描"><i data-icon="refresh"></i></button>
@@ -48,7 +49,7 @@
       <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
       <div class="spacer"></div>
       <button class="outline" id="filter"><i data-icon="filter"></i><span>筛选</span></button>
-      <label class="outline sort"><i data-icon="sort"></i>
+      <label class="outline sort" id="sortLabel"><i data-icon="sort"></i>
         <select id="sort" aria-label="排序">
           <option value="recent">最新录制</option><option value="oldest">最早录制</option>
           <option value="rating">高光评分</option><option value="kills">击杀最多</option><option value="longest">时长最长</option>
@@ -65,9 +66,16 @@
       <label>录制来源<select id="source"><option value="">全部来源</option><option>Medal</option><option>Outplayed</option><option>本地</option></select></label>
       <label>地图<select id="map"></select></label>
       <label>角色 / 干员<select id="character"></select></label>
+      <label id="rankFilter">Apex 段位<select id="rank"></select></label>
       <label>击杀数<select id="kills"><option value="">不限</option><option value="1">至少 1 杀</option><option value="2">至少 2 杀</option><option value="3">至少 3 杀</option><option value="4">至少 4 杀</option><option value="5">至少 5 杀</option><option value="unknown">未标注</option></select></label>
       <button id="reset" class="outline">重置</button>
     </div>
+    <div id="tagBar" hidden>
+      <div id="battleTags" role="group" aria-label="战斗标签，可多选"></div>
+      <button id="expandTags" aria-controls="battleTags" aria-expanded="false">更多标签</button>
+      <button id="clearTags" hidden>清除标签筛选</button>
+    </div>
+    <p id="weeklyNote" hidden>按录制日期分周（周一至周日），从匹配的片段中选出评分最高的三条。同周内相同录像只计一次。</p>
     <div id="cards"></div>
     <section id="empty"><i data-icon="library"></i><h2>正在读取高光库…</h2></section>
     <footer hidden><button id="prevPage" class="outline"><i data-icon="left"></i>上一页</button><span id="page"></span><button id="nextPage" class="outline">下一页<i data-icon="right"></i></button></footer>
@@ -114,15 +122,28 @@
         <div class="spacer"></div><button id="preview" class="outline"><i data-icon="play"></i>预览选段</button>
       </div>
     </div>
-    <div class="detail">
+    <div class="detail" id="clipDetails">
       <div id="info"></div>
+      <div id="combatStats" hidden></div>
       <div id="suggest" hidden></div>
       <form id="labels">
         <label>标题<input id="title" required maxlength="240"></label>
-        <label>地图<input id="editMap" maxlength="80" placeholder="未标注" list="maps"></label><datalist id="maps"></datalist>
         <div class="pair">
-          <label>角色 / 干员<input id="editCharacter" maxlength="80" placeholder="未标注" list="characters"></label><datalist id="characters"></datalist>
+          <label>地图<input id="editMap" maxlength="80" placeholder="未标注" list="maps"></label><datalist id="maps"></datalist>
+          <label id="rankField" hidden>段位 · 右上角<input id="editRank" maxlength="16" placeholder="未标注" list="ranks" disabled></label>
+        </div>
+        <datalist id="ranks"></datalist>
+        <div class="pair">
+          <label><span id="characterLabel">角色 / 干员</span><input id="editCharacter" maxlength="80" placeholder="未标注" list="characters"></label><datalist id="characters"></datalist>
           <label>击杀数<input id="editKills" type="number" min="0" max="999" placeholder="—"></label>
+        </div>
+        <div class="tag-edit">
+          <div class="row">
+            <label for="editTags" id="tagLabel">战斗标签</label><span class="spacer"></span>
+            <button class="subtle" type="button" id="autoTags" hidden>恢复自动</button>
+          </div>
+          <input id="editTags" type="text" maxlength="240" placeholder="例如 爆头，1v3" aria-describedby="tagHelp">
+          <p id="tagHelp">用空格或逗号分隔。修改后将替代自动标签。</p>
         </div>
         <div class="row"><button type="button" id="reveal" class="subtle"><i data-icon="folder"></i>原文件</button><div class="spacer"></div><button class="outline" type="submit" id="save">保存信息</button></div>
       </form>
@@ -149,9 +170,11 @@
     <p id="taskName"></p>
     <div id="figures"></div>
     <button id="seePending" class="outline" hidden></button>
-    <p id="aiInfo">先从有标签的本地录像学习头像、干员图标和地图特征，再分两轮匹配关键帧、检查缺失的击杀数。同一录像可能参与两轮。大库可能需要数小时，可随时暂停并从已完成的任务继续。</p>
+    <p id="aiInfo">Apex 从左下角的本人头像识别角色，从右上角的徽章识别段位。R6 根据干员图标和房间名匹配本地标注。两款游戏都会检查缺失的击杀数。</p>
+    <p>先匹配关键帧，再分析战斗画面。同一录像可能参与两轮。可随时暂停，之后从已完成的任务继续。</p>
     <p>高可信结果只填空缺，候选项可在播放器确认。用户手动保存的信息始终优先。没有可用参考或画面证据时会留空。</p>
-    <label id="retryOption"><input type="checkbox" id="rematch">添加新标注后，重新匹配仍缺失的地图和角色</label>
+    <label id="combatOption"><input type="checkbox" id="indexAll" checked>补全战斗标签，包含旧版已分析的录像（收藏优先，耗时较长）</label>
+    <label id="retryOption"><input type="checkbox" id="rematch">重新匹配仍缺失的地图、角色和 Apex 段位</label>
     <p class="error" id="aiError"></p>
     <div class="row"><button class="subtle" id="seeLabels">查看已补全片段</button><div class="spacer"></div><button class="solid" id="runBatch">补全缺失标签</button></div>
     <div class="credit">Clip Archive　·　开发者 <b>往事却寻</b></div>

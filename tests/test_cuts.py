@@ -111,6 +111,16 @@ class TestCuts(unittest.TestCase):
         self.assertEqual(ranges(plan("apex", 60, events[:2] + [hit(48)])), [(39, 51, 1)])
         self.assertEqual(ranges(plan("apex", 50, events + [hit(23, "menu")])), [(27, 39, 1)])
 
+    def test_map_overlay_stays_in_the_same_apex_fight(self):
+        for overlay in ({"reason": "地图面板"}, {"panel": "map"}):
+            events = [hit(6, "damage"), hit(9, "knockdown"), hit(12), hit(12.4),
+                      {**hit(13, "menu"), **overlay}, hit(13.5, "damage"), hit(16),
+                      {**hit(18, "menu"), "reason": "战利品列表"}]
+            cut, = plan("apex", 35, events)
+            self.assertEqual(cut["ranges"], [{"start": 4, "end": 17.8}])
+            self.assertEqual(cut["kills"], 3)
+            self.assertEqual(len(plan("r6", 35, events)), 2)
+
     def test_apex_menu_cuts_early_without_losing_delayed_kills(self):
         events = [hit(2, "damage"), hit(10), hit(11, "menu"), hit(17)]
         for mode in ("full", "highlights", "clutch"):

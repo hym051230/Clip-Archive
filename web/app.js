@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  trophy:'M6 3h12v6a6 6 0 0 1-12 0V3ZM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v6M8 21h8',
   search:'M17 17l4 4 M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0',
   folder:'M3 6q0-2 2-2h5l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6Z',
   folderPlus:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6Z M9 13.5h6 M12 10.5v6',
@@ -39,8 +40,9 @@ function time(n) {
   const t = Math.floor(n);
   return (t >= 3600 ? `${Math.floor(t/3600)}:` : '') + two(Math.floor(t/60)%60) + ':' + two(t%60);
 }
+const recorded = c => c.recordedAt || c.mtime;
 function date(c, full=false) {
-  const d = new Date(c.mtime*1000);
+  const d = new Date(recorded(c)*1000);
   return (full ? d.getFullYear()+'.' : '') + `${two(d.getMonth()+1)}.${two(d.getDate())}  ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 async function api(route, body) {
@@ -62,13 +64,21 @@ function toast(text) {
 const handle = error => toast(error instanceof TypeError ? '连接已中断，请重新启动 Clip Archive。' : error.message);
 const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补全',duplicate:'重复片段',apex:'Apex Legends',r6:'Rainbow Six Siege',Medal:'Medal',Outplayed:'Outplayed'};
 sections.pending='待确认标签';
-const fields = ['game','source','map','character','kills'];
+sections.weekly='每周最佳高光';
+const fields = ['game','source','map','character','rank','kills'];
+const rankTiers = ['新秀','青铜','白银','黄金','铂金','钻石','大师','猎杀者'];
+// The filter groups all divisions. The editor and search keep the full rank.
+const rankText = c => c.game==='apex' ? (c.rank||'') : '';
+const tier = c => rankText(c).normalize('NFKC').replace(/\s*(?:I{1,3}|IV|[1-4])$/i,'').trim();
 const pageSize = 48;
+const selectedTags=new Set();
+let tagsExpanded=false;
 let clips = [], roots = [], revision = -1, section = 'all', page = 1, featured = 0;
 let active, selectedEnd, currentJob = {}, dismissed = false, scanning = false;
 const matchesSection = (c,key) => key === 'all' || (key === 'favorite' && c.favorite) ||
   (key === 'vision' && Object.keys(c.vision||{}).length>0) ||
   (key === 'pending' && c.pending) ||
+  (key === 'weekly' && c.rating>0 && recorded(c)>0) ||
   (key === 'duplicate' && c.duplicate) || c.game === key || c.source === key;
 const heart = c => `<button class="heart-btn ${c.favorite?'saved':''}" data-fav="${c.id}" aria-label="${c.favorite?'取消收藏':'收藏'}" title="${c.favorite?'取消收藏':'收藏'}">${icon('heart')}</button>`;
 const badge = c => `<span class="game ${c.game}">${c.game === 'apex'?icon('apex'):'6'}</span>`;
@@ -79,7 +89,8 @@ function updateSidebar() {
   all('[data-nav]').forEach(b => {
     const key = b.dataset.nav;
     b.classList.toggle('current', key === section);
-    b.querySelector('small').textContent = num(clips.filter(c => matchesSection(c,key)).length);
+    const items=clips.filter(c => matchesSection(c,key));
+    b.querySelector('small').textContent = num(key==='weekly'?pickCount(weeklyPicks(items)):items.length);
   });
   const bytes = clips.reduce((n,c) => n+c.size, 0);
   const hours = clips.reduce((n,c) => n+c.duration, 0)/3600;
@@ -89,24 +100,33 @@ function updateSidebar() {
   $('storageLabel').parentElement.title = '按体积分布 · 绿色为 Apex，蓝色为 R6';
 }
 function choices() {
-  for (const key of ['map','character']) {
-    const valid = clips.filter(c => (!['apex','r6'].includes(section) || c.game===section) && (!$('game').value || c.game===$('game').value));
-    const values = [...new Set(valid.map(c=>c[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  const game=$('game').value;
+  const valid=clips.filter(c=>!game || c.game===game);
+  const titles={map:'全部地图',character:'全部角色',rank:'全部段位'};
+  $('rankFilter').hidden=$('rank').disabled=game==='r6';
+  for (const [key,title] of Object.entries(titles)) {
+    const values = [...new Set(valid.map(c=>key==='rank'?tier(c):c[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
     const select = $(key), previous = select.value;
-    select.replaceChildren(new Option(key==='map'?'全部地图':'全部角色',''), ...values.map(s=>new Option(s,s)));
-    if (values.includes(previous)) select.value = previous;
+    if (key==='rank') {
+      const order=s=>rankTiers.includes(s)?rankTiers.indexOf(s):rankTiers.length;
+      values.sort((a,b)=>order(a)-order(b));
+    }
+    select.replaceChildren(new Option(title,''), ...values.map(s=>new Option(s,s)));
+    if (key==='rank' && !select.disabled) select.add(new Option('未标注','__empty__'));
+    if (!select.disabled && (values.includes(previous) || (key==='rank' && previous==='__empty__'))) select.value=previous;
   }
 }
 function renderHero(results) {
   const hero = $('spotlight');
-  hero.hidden = !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || fields.some(k=>!$(k).disabled && $(k).value);
+  hero.hidden = !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || section==='weekly' ||
+    !!selectedTags.size || fields.some(k=>!$(k).disabled && $(k).value);
   if (hero.hidden) return;
   // Interleave both games for the carousel, keeping the newest recording first.
   const picks = [results[0], results.find(c=>c.game!==results[0].game), results.find(c=>c.favorite), ...results.slice(0,5)];
   const group = [...new Set(picks.filter(Boolean))].slice(0,5);
   featured %= group.length;
   const c = group[featured];
-  const meta = [date(c,true), c.map, c.character].filter(Boolean).map(esc).join(' <em>·</em> ');
+  const meta = [date(c,true), c.map, c.character, rankText(c)].filter(Boolean).map(esc).join(' <em>·</em> ');
   hero.innerHTML = `
     <img class="cover" src="${imageUrl(c,'poster')}" alt="" fetchpriority="high">
     <div class="hero-body">
@@ -122,64 +142,148 @@ function renderHero(results) {
       <button class="glass" data-slide="${(featured+group.length-1)%group.length}" aria-label="上一条">${icon('left')}</button>
       <button class="glass" data-slide="${(featured+1)%group.length}" aria-label="下一条">${icon('right')}</button></div>`:''}`;
 }
-function card(c) {
-  const labels = [c.map, c.character].filter(s=>s && !c.title.toLowerCase().includes(s.toLowerCase())).map(esc);
+function card(c,place=0) {
+  const labels = [rankText(c), c.map, c.character].filter(s=>s && !c.title.toLowerCase().includes(s.toLowerCase())).map(esc);
   if(!labels.length && !/\d\d:\d\d/.test(c.title)) labels.push(date(c));
   const group = section==='duplicate' ? `<span>组 ${esc(c.duplicate.slice(0,6))}</span>` : '';
+  const tags=(c.tags||[]).filter(tag=>tag!==c.kills+'杀');
+  const ribbon=place?`<strong class="place" aria-label="当周第 ${place} 名">#${place}</strong>`:'';
   return `<article>
     <button class="card" data-play="${c.id}">
       <span class="still">
         <img loading="lazy" decoding="async" src="${imageUrl(c,'thumb')}" alt="">
-        <span class="source-tag">${sourceIcon(c)}${esc(c.source)}</span>
+        <span class="source-tag">${ribbon}${sourceIcon(c)}${esc(c.source)}</span>
         <span class="duration">${c.rating!=null?`<em class="rating">${c.rating} 分</em>`:''}${Object.keys(c.vision||{}).length?icon('bolt'):''}${time(c.duration)}</span>
         <span class="play-on-hover">${icon('play')}</span>
       </span>
       <span class="caption">
         <b title="${esc(c.title)}">${badge(c)}<span>${esc(c.title)}</span></b>
-        <span class="subline">${group}${labels.length?`<span>${labels.join(' · ')}</span>`:''}${kills(c)}<span>${size(c.size)}</span></span>
+        <span class="subline">${group}${labels.length?`<span title="${labels.join(' · ')}">${labels.join(' · ')}</span>`:''}${kills(c)}<span>${size(c.size)}</span></span>
+        ${tags.length?`<span class="tagline" title="${esc(tags.join(' · '))}">${tags.slice(0,3).map(t=>`<span>${esc(t)}</span>`).join('')}</span>`:''}
       </span>
     </button>
     ${heart(c)}
     <button class="clip-cut" data-trim="${c.id}" title="裁剪导出" aria-label="裁剪导出">${icon('cut')}</button>
   </article>`;
 }
-function draw() {
-  const terms = $('query').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = clips.filter(c => {
-    if (!matchesSection(c,section)) return false;
-    if (fields.some(k => $(k).value && (k==='kills' ?
-        ($(k).value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number($(k).value)) :
-        $(k).value!==c[k]))) return false;
-    if (!terms.length) return true;
-    const tags = [c.title, c.map, c.character, c.game, gameName(c), c.game==='r6'?'彩虹六号 围攻 彩六':'Apex 英雄', c.source,
-      c.character==='Axle'?'Overdrive':'',
-      c.path.split(/[\\/]/).pop(), c.kills==null?'':`${c.kills}杀 ${c.kills}击杀 ${c.kills}k`, date(c,true)].join(' ').toLowerCase();
-    return terms.every(t=>tags.includes(t));
+// Use local calendar dates, including weeks spanning a DST or year boundary.
+function monday(date) {
+  const d=new Date(date);
+  d.setHours(0,0,0,0);
+  d.setDate(d.getDate()-(d.getDay()+6)%7);
+  return d.getTime();
+}
+function weeklyPicks(rows) {
+  const groups=new Map();
+  const sorted=[...rows].sort((a,b)=>b.rating-a.rating || (b.kills??-1)-(a.kills??-1) || recorded(b)-recorded(a));
+  for (const c of sorted) {
+    const key=monday(recorded(c)*1000);
+    const group=groups.get(key)||[];
+    if (group.length===3 || (c.duplicate && group.some(x=>x.duplicate===c.duplicate))) continue;
+    group.push(c);
+    groups.set(key,group);
+  }
+  return [...groups].sort(([a],[b])=>b-a);
+}
+const pickCount=groups=>groups.reduce((n,[,items])=>n+items.length,0);
+function weekBlock([key,items]) {
+  const start=new Date(key), end=new Date(key), prior=new Date();
+  end.setDate(end.getDate()+6);
+  prior.setDate(prior.getDate()-7);
+  const stamp=d=>`${two(d.getMonth()+1)}.${two(d.getDate())}`;
+  const label=key===monday(Date.now())?'本周':key===monday(prior)?'上周':`${start.getFullYear()} 年`;
+  const span=stamp(start)+' – '+(start.getFullYear()===end.getFullYear()?'':end.getFullYear()+'.')+stamp(end);
+  return `<section class="week">
+    <h2>${icon('calendar')}${label}<span>${span}</span></h2>
+    <div class="week-grid">${items.map((c,i)=>card(c,i+1)).join('')}</div>
+  </section>`;
+}
+function tagBar(rows) {
+  const counts=new Map();
+  for (const c of rows) {
+    for (const tag of new Set(c.tags||[])) counts.set(tag,(counts.get(tag)||0)+1);
+  }
+  const more=[...counts.keys()].filter(tag=>!selectedTags.has(tag))
+    .sort((a,b)=>counts.get(b)-counts.get(a) || a.localeCompare(b,'zh'));
+  const tags=[...selectedTags,...(tagsExpanded?more:more.slice(0,8))];
+  $('tagBar').hidden=!tags.length;
+  $('expandTags').hidden=more.length<=8;
+  $('expandTags').textContent=tagsExpanded?'收起':`全部标签 · ${counts.size}`;
+  $('expandTags').setAttribute('aria-expanded',String(tagsExpanded));
+  $('clearTags').hidden=!selectedTags.size;
+  $('battleTags').classList.toggle('expanded',tagsExpanded);
+  $('battleTags').innerHTML=tags.map(t=>`<button data-tag="${esc(t)}" aria-pressed="${selectedTags.has(t)}">
+    <span>${esc(t)}</span><small>${num(counts.get(t)||0)}</small></button>`).join('');
+}
+$('expandTags').onclick=()=>{tagsExpanded=!tagsExpanded;draw();};
+$('clearTags').onclick=()=>{selectedTags.clear();refreshView();};
+function toggleTag(tag) {
+  if (selectedTags.has(tag)) selectedTags.delete(tag);
+  else selectedTags.add(tag);
+  refreshView();
+}
+const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[-_‐‑‒–—−]/g,'').replace(/(\d)vs(?=\d)/g,'$1v');
+function matchesSearch(c,terms) {
+  if (!terms.length) return true;
+  const words=normalize([c.title,c.map,c.character,c.game,gameName(c),c.game==='r6'?'彩虹六号 围攻 彩六 R6S':'Apex 英雄',c.source,
+    c.character==='Axle'?'Overdrive':'',rankText(c).replace(/\s+/g,''),
+    c.path.split(/[\\/]/).pop(), c.kills==null?'':`${c.kills}杀 ${c.kills}击杀 ${c.kills}k`,date(c,true),
+    c.keywords,...(c.tags||[]),...(c.tagEdits==null ? c.weapons||[] : [])].join(' '));
+  return terms.every(t=>{
+    if (t==='apex' || t==='r6') return c.game===t;
+    const count=t.match(/^(\d+)(?:k|杀|击杀)$/);
+    if (count && c.kills!=null) return c.kills===Number(count[1]);
+    return words.includes(t);
   });
+}
+function draw() {
+  const weekly=section==='weekly';
+  const terms=normalize($('query').value).split(/[\s,，、]+/).filter(Boolean);
+  const filters=fields.map(k=>[k,$(k).value]).filter(([,v])=>v);
+  const base=clips.filter(c=>{
+    if (!matchesSection(c,section)) return false;
+    if (filters.some(([k,value])=>{
+      if (k==='kills') return value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number(value);
+      if (k==='rank') return c.game!=='apex' || (value==='__empty__' ? !!rankText(c) : tier(c)!==value);
+      return value!==c[k];
+    })) return false;
+    return matchesSearch(c,terms);
+  });
+  const selected=[...selectedTags];
+  const rows=selected.length?base.filter(c=>selected.every(t=>c.tags?.includes(t))):base;
+  tagBar(rows);
   const sorts = {
+    recent:(a,b)=>recorded(b)-recorded(a),
     rating:(a,b)=>(b.rating??-1)-(a.rating??-1),
-    oldest:(a,b)=>a.mtime-b.mtime, kills:(a,b)=>(b.kills??-1)-(a.kills??-1),
+    oldest:(a,b)=>recorded(a)-recorded(b), kills:(a,b)=>(b.kills??-1)-(a.kills??-1),
     longest:(a,b)=>b.duration-a.duration, shortest:(a,b)=>a.duration-b.duration, size:(a,b)=>b.size-a.size
   };
-  if (sorts[$('sort').value]) rows.sort(sorts[$('sort').value]);
+  if (!weekly && sorts[$('sort').value]) rows.sort(sorts[$('sort').value]);
   if (section==='duplicate') rows.sort((a,b)=>a.duplicate.localeCompare(b.duplicate));
-  const pages = Math.max(1,Math.ceil(rows.length/pageSize));
+  const entries=weekly?weeklyPicks(rows):rows;
+  const perPage=weekly?8:pageSize;
+  const pages = Math.max(1,Math.ceil(entries.length/perPage));
   page = Math.max(1,Math.min(page,pages));
   const n = fields.filter(k=>!$(k).disabled && $(k).value).length;
   $('filter').querySelector('span').textContent = n ? `筛选 · ${n}` : '筛选';
   $('filter').classList.toggle('highlight',!!n || !$('filters').hidden);
   document.querySelector('h1').textContent = sections[section];
-  $('count').textContent = num(rows.length);
+  $('count').textContent = num(weekly?pickCount(entries):rows.length);
+  $('weeklyNote').hidden=!weekly;
+  $('sortLabel').hidden=weekly;
   renderHero(rows);
-  $('cards').innerHTML = rows.slice((page-1)*pageSize,page*pageSize).map(card).join('');
+  $('cards').classList.toggle('weekly',weekly);
+  $('cards').innerHTML=entries.slice((page-1)*perPage,page*perPage).map(item=>weekly?weekBlock(item):card(item)).join('');
   $('empty').hidden = !!rows.length;
   if (!rows.length) {
-    const empty = !clips.length, filtered = n || terms.length;
+    const empty = !clips.length, filtered = n || terms.length || selected.length;
     const message = empty ? (scanning?'正在扫描录像…':'还没有找到录像') : filtered ? '没有匹配的片段' :
-      section==='favorite'?'还没有收藏的片段':section==='duplicate'?'没有发现完全相同的录像':'暂无片段';
+      weekly?'还没有可上榜的高光':section==='favorite'?'还没有收藏的片段':section==='duplicate'?'没有发现完全相同的录像':'暂无片段';
+    const hint=!empty && (terms.length || selected.length || weekly)?
+      `<p>${weekly?'每周榜仅收录有评分的录像。':''}可在播放器中分析画面，或手动补充战斗标签。</p>`:'';
     const action = empty?'<button class="outline" data-open-folders>选择录像目录</button>':
       filtered?'<button class="outline" data-clear>清空筛选与搜索</button>':'<button class="outline" data-back>浏览全部高光</button>';
-    $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${action}`;
+    $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${hint}${action}`;
   }
   document.querySelector('footer').hidden = pages===1;
   $('page').textContent = `${page} / ${pages}`;
@@ -187,6 +291,8 @@ function draw() {
   $('nextPage').disabled = page===pages;
 }
 function resetFilters() {
+  selectedTags.clear();
+  tagsExpanded=false;
   fields.forEach(k=>$(k).value='');
   $('query').value='';
   $('sort').value='recent';
@@ -211,6 +317,7 @@ function navigate(key) {
 }
 function layout(mode) {
   $('cards').className = mode;
+  $('cards').classList.toggle('weekly',section==='weekly');
   all('[data-layout]').forEach(b => b.classList.toggle('on',b.dataset.layout===mode));
   localStorage.setItem('layout',mode);
 }
@@ -237,6 +344,7 @@ document.addEventListener('click', event => {
   if (!b) return;
   const d = b.dataset;
   if ('nav' in d) navigate(d.nav);
+  if ('tag' in d) toggleTag(d.tag);
   if ('layout' in d) layout(d.layout);
   if ('back' in d) navigate('all');
   if ('clear' in d) resetFilters();
@@ -260,7 +368,7 @@ async function edit(c,fields) {
   const row = clips.find(v=>v.id===c.id);
   if (row) Object.assign(row,updated);
   updateSidebar();
-  if ('map' in fields || 'character' in fields) choices();
+  if ('map' in fields || 'character' in fields || 'rank' in fields) choices();
   draw();
 }
 async function favorite(key) {
@@ -279,13 +387,54 @@ function setHeart() {
 $('fav').onclick=()=>favorite(active.id).catch(handle);
 $('reveal').onclick=()=>api('reveal',{id:active.id}).catch(handle);
 $('openExports').onclick=()=>api('exports',{}).catch(handle);
+function updateTagMode() {
+  const dirty=$('editTags').value!==$('editTags').defaultValue;
+  const manual=active.tagEdits!=null;
+  $('tagLabel').textContent='战斗标签 · '+(dirty?'未保存':manual?'手动':'自动');
+  $('autoTags').hidden=!(dirty || manual);
+  $('tagHelp').textContent=dirty && !$('editTags').value.trim()?
+    '保存后清空战斗标签，可随时恢复自动识别。':'用空格或逗号分隔。修改后将替代自动标签。';
+}
+function combatInfo(c,reset=false) {
+  const stats=[];
+  if (c.game==='apex' && c.damage!=null) stats.push(`累计伤害 ${num(c.damage)}`);
+  if (c.health!=null) stats.push(`最低血量约 ${c.health}%`);
+  if (c.weapons?.length) stats.push('识别武器 '+c.weapons.join(' / '));
+  $('combatStats').hidden=!stats.length;
+  $('combatStats').textContent=stats.join('　·　');
+  const input=$('editTags');
+  const value=c.tagEdits??(c.tags||[]).join('，');
+  if (reset || input.value===input.defaultValue) input.value=value;
+  input.defaultValue=value;
+  updateTagMode();
+}
+$('editTags').oninput=updateTagMode;
+$('autoTags').onclick=async()=>{
+  const target=active;
+  $('autoTags').disabled=true;
+  try {
+    if (target.tagEdits!=null) await edit(target,{tagEdits:null});
+    if (active!==target) return;
+    combatInfo(target,true);
+    toast('已恢复自动标签');
+  } catch(error){handle(error);}
+  finally {$('autoTags').disabled=false;}
+};
 $('labels').onsubmit=async e=>{
   e.preventDefault();
+  const target=active;
   const fields = {title:$('title').value.trim(), map:$('editMap').value.trim(),
     character:$('editCharacter').value.trim(),kills:$('editKills').value===''?null:Number($('editKills').value)};
+  const rank=$('editRank');
+  if (active.game==='apex' && rank.value.trim()!==rank.defaultValue) fields.rank=rank.value.trim();
+  const tags=$('editTags');
+  if (tags.value.trim()!==tags.defaultValue) fields.tagEdits=tags.value.trim();
   for (const key of Object.keys(fields)) if (fields[key]===active[key]) delete fields[key];
   try {
-    if(Object.keys(fields).length) await edit(active,fields);
+    if(Object.keys(fields).length) await edit(target,fields);
+    if (active!==target) return;
+    if ('tagEdits' in fields) combatInfo(target,true);
+    if ('rank' in fields) rank.defaultValue=rankText(active);
     $('clipTitle').textContent=active.title;
     await loadCuts();
     toast('已保存到本地库');
@@ -302,6 +451,15 @@ function openClip(id, trim) {
   $('editMap').value=c.map;
   $('editCharacter').value=c.character;
   $('editKills').value=c.kills??'';
+  combatInfo(c,true);
+  const apex=c.game==='apex';
+  $('characterLabel').textContent=apex?'角色 · 左下角本人头像':'干员';
+  $('rankField').hidden=$('editRank').disabled=!apex;
+  $('editRank').value=$('editRank').defaultValue=rankText(c);
+  if (apex) {
+    const values=new Set([...rankTiers,...clips.map(rankText).filter(Boolean)]);
+    $('ranks').replaceChildren(...[...values].map(v=>new Option(v,v)));
+  }
   for (const key of ['map','character']) {
     const values=[...new Set(clips.filter(x=>x.game===c.game).map(x=>x[key]).filter(Boolean))];
     $(key+'s').replaceChildren(...values.map(v=>new Option(v,v)));
@@ -316,6 +474,7 @@ function openClip(id, trim) {
   player.src='/video/'+id;
   $('editor').showModal();
   $('editor').scrollTop=0;
+  $('clipDetails').scrollTop=0;
   resetTime();
   initCuts();
   if (!trim) player.play().catch(()=>{});
@@ -473,7 +632,8 @@ function showJob() {
   const output=job.state==='running'?`<span>正在导出　${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
     job.state==='done'?`<span>导出完成 · ${size(job.size)}</span><button class="subtle" data-result>查看文件 ${icon('external')}</button>`:
       `<span class="error">${esc(job.error)}</span>`;
-  host.innerHTML=`<section class="job"><b>${esc(job.title)}</b>${output}${job.state==='running'?'':`<button class="square" data-dismiss aria-label="收起导出结果">${icon('x')}</button>`}</section>`;
+  const name=job.state==='done' && job.path ? job.path.split(/[\\/]/).pop() : job.title;
+  host.innerHTML=`<section class="job"><b title="${esc(name)}">${esc(name)}</b>${output}${job.state==='running'?'':`<button class="square" data-dismiss aria-label="收起导出结果">${icon('x')}</button>`}</section>`;
   host.querySelector('[data-result]')?.addEventListener('click',()=>api('result',{}).catch(handle));
   host.querySelector('[data-dismiss]')?.addEventListener('click',()=>{dismissed=true;showJob();});
 }
@@ -559,8 +719,8 @@ async function poll() {
   }
 }
 let analysisState={state:'idle'}, waiting=null, cutRequest=0;
-const labelNames={character:'角色',map:'地图',kills:'击杀'};
-const inputs={character:'editCharacter',map:'editMap',kills:'editKills'};
+const labelNames={character:'角色',map:'地图',rank:'段位',kills:'击杀'};
+const inputs={character:'editCharacter',map:'editMap',rank:'editRank',kills:'editKills'};
 const seconds=n=>`${time(Math.round(n*100)/100)}.${two(Math.round(n*100)%100)}`;
 function activateMode(next) {
   mode=next;
@@ -611,13 +771,14 @@ function showLabels(data) {
   const holder=$('suggest');
   holder.replaceChildren();
   for (const [key,result] of Object.entries(data.labels)) {
+    if (key==='rank' && data.clip.game!=='apex') continue;
     const auto=key in (data.clip.vision||{});
     if (!(key in inputs) || (!auto && data.clip[key]!==null && data.clip[key]!=='')) continue;
     const row=document.createElement('div');
     row.className='row';
     const tag=document.createElement('span');
     tag.textContent=`${auto?'已补全':'待确认'} · ${labelNames[key]} ${result.value}`;
-    const detail=key==='kills'?'画面提示':`相似度 ${Math.round(100*result.score)}%`;
+    const detail=key==='kills'?'画面提示':key==='rank'?'右上角段位徽章':`相似度 ${Math.round(100*result.score)}%`;
     tag.title=`${detail} · ${result.reason}`;
     const action=document.createElement('button');
     action.className='subtle';
@@ -630,6 +791,7 @@ function showLabels(data) {
         await edit(target,{[key]:value});
         if(active?.id!==target.id) return;
         $(inputs[key]).value=value??'';
+        if (key==='rank') $('editRank').defaultValue=rankText(target);
         await loadCuts();
       } catch(error){handle(error);action.disabled=false;}
     };
@@ -643,9 +805,15 @@ async function loadCuts(pick=false) {
   const data=await api('cuts',{id:active.id,mode,before:Number($('before').value),after:Number($('after').value)});
   if(seq!==cutRequest || active?.id!==data.clip.id) return;
   for (const [key,field] of Object.entries(inputs)) {
-    if ($(field).value===String(active[key]??'')) $(field).value=data.clip[key]??'';
+    const input=$(field);
+    if (key==='rank') {
+      // Keep in-progress edits when analysis finishes and only save explicit changes.
+      if (input.value===input.defaultValue) input.value=rankText(data.clip);
+      input.defaultValue=rankText(data.clip);
+    } else if (input.value===String(active[key]??'')) input.value=data.clip[key]??'';
   }
   Object.assign(active,data.clip);
+  combatInfo(active);
   showLabels(data);
   $('cuts').replaceChildren();
   const ranges=data.cuts.filter(c=>c.end-c.start>=.1);
@@ -729,7 +897,7 @@ function displayAnalysis(s) {
   const pending=clips.filter(c=>c.pending).length;
   $('seePending').hidden=!pending;
   $('seePending').textContent=`查看 ${num(pending)} 条待确认片段`;
-  $('retryOption').hidden=busy;
+  $('combatOption').hidden=$('retryOption').hidden=busy;
   $('runBatch').textContent=busy?'暂停分析':s.state==='paused'?'继续补全':'补全缺失标签';
 }
 $('aiOpen').onclick=()=>{
@@ -743,7 +911,7 @@ $('runBatch').onclick=async()=>{
   $('runBatch').disabled=true;
   try {
     const busy=analysisState.state==='running';
-    displayAnalysis(await api(busy?'pause':'analyze',{batch:true,rematch:$('rematch').checked}));
+    displayAnalysis(await api(busy?'pause':'analyze',{batch:true,rematch:$('rematch').checked,indexAll:$('indexAll').checked}));
     $('rematch').checked=false;
     schedule(220);
   } catch(error){handle(error);}

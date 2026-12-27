@@ -2,6 +2,7 @@
 
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ from unittest.mock import patch
 import imageio_ffmpeg
 import numpy as np
 
-from media import Media
+from media import Media, export_stem
 
 
 def ffmpeg(*args):
@@ -32,6 +33,35 @@ def clip_for(path):
 def pcm(path):
     raw = ffmpeg("-i", str(path), "-vn", "-ac", "1", "-ar", "12000", "-f", "f32le", "-")
     return np.frombuffer(raw, dtype="<f4")
+
+
+class ExportNames(unittest.TestCase):
+    def test_recorder_dates_and_selection_override(self):
+        clip = dict(game="apex", title="Apex Legends · edited title", kills=5, export_kills=3,
+                    character="Axle", rank="钻石", mtime=datetime(2025, 8, 1, 9).timestamp(),
+                    path="Apex Legends_12-01-2024_08-58-38-0_1.mp4")
+        self.assertEqual(export_stem(clip), "Apex-3K-Axle-钻石-2024-12-01")
+        self.assertEqual(export_stem(dict(clip, export_kills=None)), "Apex-Axle-钻石-2024-12-01")
+        self.assertEqual(export_stem(dict(clip, export_kills=0)), "Apex-0K-Axle-钻石-2024-12-01")
+        r6 = dict(game="r6", kills=2, title="🔥 2K - Nøkk - Villa", character="Nøkk",
+                  rank="钻石", path="MedalTVRainbowSixSiege20240526182307000.mp4")
+        self.assertEqual(export_stem(r6), "R6-2K-Nøkk-2024-05-26")
+
+    def test_optional_fields_and_local_mtime(self):
+        clip = dict(game="r6", mtime=datetime(2024, 2, 29, 0, 1).timestamp(),
+                    path="R6.mp4", title="私人标题", character="unknown", kills=None)
+        self.assertEqual(export_stem(clip), "R6-2024-02-29")
+        bad_date = dict(clip, path="MedalTVRainbowSixSiege20240230182307000.mp4")
+        self.assertEqual(export_stem(bad_date), "R6-2024-02-29")
+        self.assertEqual(export_stem(dict(clip, kills=True, mtime=float("inf"))), "R6")
+        self.assertEqual(export_stem(dict(game="apex", rank="未识别", character="Mad Maggie")),
+                         "Apex-Mad Maggie")
+
+    def test_unsafe_or_long_fields(self):
+        clip = dict(game="apex", character='..\\/🔥Ash\x00:*?"<>|..', rank="💎  钻石   II ")
+        self.assertEqual(export_stem(clip), "Apex-Ash-钻石 II")
+        stem = export_stem(dict(clip, character="字" * 300, rank="名" * 300))
+        self.assertLess(len((stem + " (123).mp4").encode()), 255)
 
 
 class MediaTests(unittest.TestCase):
@@ -110,6 +140,21 @@ class MediaTests(unittest.TestCase):
         second = self.media.export(silent, 0, None, 25, lambda p: None)
         self.assertNotEqual(mute, second)
         self.assertEqual(self.media.tracks(clip_for(second)), [])
+
+    def test_concurrent_exports_never_replace_existing_cuts(self):
+        clip = dict(self.clip, character="Ash", kills=3, game="r6",
+                    mtime=datetime(2024, 3, 8, 10).timestamp())
+        original = self.media.exports / "R6-3K-Ash-2024-03-08.mp4"
+        original.write_bytes(b"keep")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(
+                lambda t: self.media.export(clip, t, t+.5, 10, lambda p: None, -1), [0, 1],
+            ))
+        self.assertEqual(original.read_bytes(), b"keep")
+        self.assertEqual({p.name for p in results},
+                         {"R6-3K-Ash-2024-03-08 (2).mp4", "R6-3K-Ash-2024-03-08 (3).mp4"})
+        self.assertNotEqual(results[0].read_bytes(), results[1].read_bytes())
+        self.assertCountEqual(self.media.exports.iterdir(), [original, *results])
 
     def test_validation(self):
         for start, end, limit, stream in (

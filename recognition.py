@@ -148,7 +148,7 @@ def _read_cache(path, refs):
     return found
 
 
-def _stable_icons(rows):
+def _stable_icons(rows, prune_outliers=False):
     """Discard spectating, menus and round changes from character references."""
     by_label = defaultdict(list)
     for row in rows:
@@ -163,8 +163,13 @@ def _stable_icons(rows):
         else:
             # A single reference may offer a candidate, never an auto-fill.
             np.fill_diagonal(similarities, 0)
-        for row, score in zip(examples, similarities.max(axis=1)):
-            if score >= .85:
+        # A repeated post-death screen can agree with another recording of
+        # the same legend. Discard minor clusters if most sources agree on
+        # a different, stable portrait. Count files rather than frames.
+        support = [len(set(groups[scores >= .85])) for scores in similarities]
+        peak = max(support)
+        for row, count in zip(examples, support):
+            if count and (not prune_outliers or count * 3 >= peak):
                 yield row
 
 
@@ -225,6 +230,76 @@ class _Bank:
                 "reason": f"{n} 帧{cue}与本地已标注录像相似"}
 
 
+def _portrait_vectors(patches):
+    """Normalize BGR channels independently to tolerate damage flashes/tint."""
+    pixels = np.asarray(patches, np.float32).reshape(-1, 21 * 25, 3)
+    centered = pixels - pixels.mean(axis=1, keepdims=True)
+    vectors = centered.reshape(len(pixels), -1)
+    return vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-6)
+
+
+def _portrait_queries(frame):
+    # Only the player's bottom row. Neither teammates above nor the player's
+    # name and shield to the right are needed to match this portrait.
+    if frame.shape[:2] != (540, 960):
+        frame = cv2.resize(frame, (960, 540), interpolation=cv2.INTER_LINEAR)
+    window = frame[493:518, 46:75]
+    if window.std(axis=(0, 1)).max() < 9:
+        return None
+    return _portrait_vectors([window[y:y+21, x:x+25] for y in range(5) for x in range(5)])
+
+
+class _PortraitBank(_Bank):
+    """Compare the local player's portrait across independent recordings."""
+
+    def __init__(self, rows):
+        super().__init__(rows)
+        # Existing cached features hold the centered BGR patch, so there is
+        # no need to decode old references again for channel normalization.
+        self.features = _portrait_vectors(self.features)
+
+    def match_frames(self, clip, frames):
+        group = clip.get("duplicate") or clip["id"]
+        eligible = self.groups != group
+        votes = []
+        for frame in frames:
+            queries = _portrait_queries(frame)
+            if queries is None:
+                continue
+            scores = np.einsum("ij,kj->ik", queries, self.features).max(axis=0)
+            scores[~eligible] = -1
+            peak = float(scores.max())
+            if peak < .85:
+                continue
+            # A recorder may retain the previous legend after a switch.
+            # Count distinct clips, not frames or duplicate files. Only an
+            # overwhelming consensus may resolve contradictory close matches.
+            support = defaultdict(set)
+            for i in np.flatnonzero(scores >= max(.85, peak - .085)):
+                support[str(self.labels[i])].add(self.groups[i])
+            label = max(support, key=lambda k: len(support[k]))
+            sources = len(support[label])
+            same = self.labels == label
+            score = float(scores[same].max())
+            margin = score - float(scores[~same].max(initial=0))
+            others = sum(len(s) for k, s in support.items() if k != label)
+            consensus = score >= .93 and others and sources >= 4 * others
+            if margin >= .10 or consensus:
+                votes.append((label, score, sources))
+        if not votes:
+            return None
+        label, n = Counter(v[0] for v in votes).most_common(1)[0]
+        if n * 2 <= len(votes):
+            return None
+        matches = [v for v in votes if v[0] == label]
+        score = sum(v[1] for v in matches) / n
+        confirmed = sum(v[1] >= .92 and v[2] >= 2 for v in matches)
+        auto = (confirmed >= 2 and n == len(votes) and n * 2 >= len(frames)
+                and np.any(eligible & (self.labels != label)))
+        return {"value": label, "score": round(min(1., score), 3), "auto": bool(auto),
+                "reason": f"{n} 帧左下角本人头像与本地已标注录像相似"}
+
+
 class Recognizer:
     def __init__(self, data_dir: Path):
         self.cache = Path(data_dir) / "recognition.npz"
@@ -259,10 +334,11 @@ class Recognizer:
                         rows[game, field].append((label, clip.get("duplicate") or clip["id"], v))
         banks = {}
         for key, values in rows.items():
+            portrait = key == ("apex", "character")
             if key[1] == "character":
-                values = list(_stable_icons(values))
+                values = list(_stable_icons(values, prune_outliers=portrait))
             if values:
-                banks[key] = _Bank(values)
+                banks[key] = _PortraitBank(values) if portrait else _Bank(values)
         progress(1.0)
         if missing:
             temporary = self.cache.with_name(f"{uuid4().hex}.npz")
@@ -291,7 +367,10 @@ class Recognizer:
             bank = banks.get((game, field))
             if bank is None or _label(clip, field):
                 continue
-            suggestion = bank.match(clip, [row[i] for row in samples], field)
+            if isinstance(bank, _PortraitBank):
+                suggestion = bank.match_frames(clip, unique)
+            else:
+                suggestion = bank.match(clip, [row[i] for row in samples], field)
             if suggestion:
                 result[field] = suggestion
         return result

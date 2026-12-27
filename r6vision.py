@@ -1,7 +1,7 @@
 """Read a player's own Siege score notifications from 960×540 BGR samples.
 
-The shared combat log also contains teammates' kills and the player's deaths.
-It is deliberately ignored. No player names, screenshots or OCR are needed.
+The shared log can only corroborate a finishing blow when the player's
+operator icon is on the attacking side. No player names are retained.
 """
 from __future__ import annotations
 
@@ -68,6 +68,21 @@ def _banner(frame):
     return 0.28 < middle < 0.82 and middle - edges > 0.18
 
 
+def _own_credit(frame, icon):
+    """Match the player's operator on the left of the newest blue-on-red row."""
+    strip = frame[166:180, 586:702]
+    match = cv2.matchTemplate(strip, icon, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (x, y) = cv2.minMaxLoc(match)
+    if score < .73:
+        return False
+    x += 586
+    y += 166
+    left = frame[y+1:y+9, x+16:x+45].astype(np.float32)
+    right = frame[y+1:y+9, 786:806].astype(np.float32)
+    return (left[:, :, 0] - left[:, :, 2]).mean() > 22 and (
+        right[:, :, 2] - right[:, :, 0]).mean() > 30
+
+
 def _rows(frame):
     """Check the points, colored score bar, and label width below each score."""
     panel = frame[160:322, 680:960]
@@ -115,12 +130,34 @@ class R6Detector:
         self._notices: list[_Notice] = []
         self._active = {"kill": [], "assist": [], "victory": []}
         self._markers: list[float] = []
+        self._icon = None
+        self._icon_time = -10
+        self._last_credit = -10
+        self._finishes = []
 
     def feed(self, t: float, frame: np.ndarray) -> None:
         if self._first is None:
             self._first = t
         if _red_cross(frame):
             self._markers.append(t)
+        # A teammate can down an enemy before the player's finishing blow.
+        # In that case the personal score can be +75 despite a kill-feed
+        # credit. Require a NEW row, not one lingering from a previous kill.
+        banner = _banner(frame)
+        if not banner:
+            b, _, r, _ = cv2.mean(frame[75:81, 377:390])
+            if b > 110 and b - r > 28:
+                icon = frame[59:73, 374:393]
+                if icon.std(axis=(0, 1)).max() > 24:
+                    self._icon = cv2.resize(icon, (14, 10), interpolation=cv2.INTER_AREA)
+                    self._icon_time = t
+        if self._icon is not None and t - self._icon_time <= 2.2 and _own_credit(frame, self._icon):
+            if banner:
+                if t - self._last_credit > 1.25:
+                    self._finishes.append([t, 1])
+                elif self._finishes and t - self._finishes[-1][0] <= 1.5:
+                    self._finishes[-1][1] += 1
+            self._last_credit = t
         rows = {kind: [] for kind in self._active}
         for kind, score in _rows(frame):
             rows[kind].append(score)
@@ -168,4 +205,9 @@ class R6Detector:
             else:
                 confidence = 0.86 if notice.hits > 1 else 0.68
             events.append(dict(kind=kind, t=round(t, 3), score=confidence, reason=reason))
+        for stamp, votes in self._finishes:
+            nearby = {e["kind"] for e in events if e["score"] >= .82 and abs(e["t"] - stamp) <= 1.5}
+            if votes >= 3 and {"assist", "victory"} <= nearby and "kill" not in nearby:
+                events.append(dict(kind="kill", t=round(max(self._first, stamp - .25), 3),
+                                   score=.89, reason="胜利时击杀栏出现本方当前干员，个人得分为助攻，请核对补枪"))
         return sorted(events, key=lambda event: event["t"])

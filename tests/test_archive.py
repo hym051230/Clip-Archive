@@ -106,7 +106,7 @@ class TestArchive(unittest.TestCase):
             self.assertIsNone(reopened.get(clip["id"]))
             reopened.set_roots([str(self.folder)])
             reopened.scan()
-            self.assertEqual(reopened.get(clip["id"]), {**clip, **changes})
+        self.assertEqual(reopened.get(clip["id"]), {**clip, **changes, "killsEdited": True, "keywords": ""})
 
     def test_exact_duplicates_and_changes(self):
         self.write("Apex/a.mp4")
@@ -139,7 +139,8 @@ class TestArchive(unittest.TestCase):
             ]
             for task in tasks:
                 task.result()
-        self.assertEqual(self.archive.get(clip["id"]), {**clip, "favorite": True, "kills": 0})
+        self.assertEqual(self.archive.get(clip["id"]), {**clip, "favorite": True, "kills": 0,
+                                                       "killsEdited": True, "keywords": "0杀 0K 0击杀 零杀"})
 
     def test_validation(self):
         self.write("R6/one.mp4")

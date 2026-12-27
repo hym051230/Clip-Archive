@@ -18,14 +18,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from archive import Archive
-from autoclip import AnalysisQueue, suggestions
+from autoclip import AnalysisQueue, selected_kills, suggestions
 from media import Media
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.2.0"
-PORT = 17868
+VERSION = "0.3.0"
+PORT = 17869
 
 
 def reveal(path: Path):
@@ -171,7 +171,9 @@ class Server(ThreadingHTTPServer):
             with self.lock:
                 self.job["progress"] = value
         try:
-            path = self.media.export(clip, options["start"], options["end"], options["limit"],
+            kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
+                                   options["end"], options.get("ranges"))
+            path = self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
                                      progress, options["audio"], normalize=options.get("normalize", False),
                                      ranges=options.get("ranges"))
             with self.lock:
@@ -288,7 +290,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("batch") is True:
                 if server.scanning:
                     raise ValueError("请等待目录扫描结束。")
-                return server.analysis.start(rematch=body.get("rematch") is True)
+                return server.analysis.start(rematch=body.get("rematch") is True,
+                                             index_all=body.get("indexAll") is True)
             return server.analysis.start(self.clip(body.get("id"))["id"])
         if path == "/api/pause":
             return server.analysis.pause()

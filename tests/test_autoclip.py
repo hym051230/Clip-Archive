@@ -24,6 +24,44 @@ def result(complete=True, **labels):
     return {"complete": complete, "labels": labels, "events": []}
 
 
+class TestSelectedKills(unittest.TestCase):
+    def test_half_open_montage_omits_gaps_but_keeps_simultaneous_credits(self):
+        clip = dict(game="apex", source="Outplayed", duration=30, kills=5,
+                    events=[event("kill", t) for t in (3, 3, 8, 14, 21)])
+        analysis = {"events": [event("kill", 3.1), event("knockdown", 19)]}
+        parts = [{"start": 3, "end": 8}, {"start": 14, "end": 21}]
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 3, 21, parts), 3)
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 8, 14), 1)
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 0, 3), 0)
+
+    def test_recorder_total_keeps_last_kill_beside_victory(self):
+        clip = dict(game="r6", source="Medal", duration=30, kills=3,
+                    events=[event("kill", t) for t in (9, 12, 19)])
+        analysis = {"events": [event("kill", 9.2), event("kill", 12.1), event("victory", 19.3)]}
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 5, 21), 3)
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 5, 19), 2)
+        self.assertIsNone(autoclip.selected_kills(clip, analysis, 3, 21, [
+            {"start": 3, "end": 5}, {"start": 18, "end": 21}]))
+
+    def test_no_timeline_uses_total_only_for_entire_video(self):
+        clip = dict(game="r6", source="Medal", duration=30.004, kills=4, killsEdited=True)
+        self.assertEqual(autoclip.selected_kills(clip, None, 0, 30), 4)
+        self.assertIsNone(autoclip.selected_kills(clip, None, 3, 30))
+        self.assertIsNone(autoclip.selected_kills(clip, None, 0, 30.004, [
+            {"start": 0, "end": 1}, {"start": 25, "end": 30.004}]))
+        self.assertEqual(autoclip.selected_kills(dict(clip, kills=0), None, 3, 30), 0)
+
+    def test_vision_only_and_explicit_edits(self):
+        clip = dict(game="r6", source="Medal", duration=20, kills=None)
+        analysis = {"events": [event("kill", 3), event("kill", 6), event("assist", 7)]}
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 2, 8), 2)
+        clip["killsEdited"] = True
+        self.assertIsNone(autoclip.selected_kills(clip, analysis, 2, 8))
+        clip["kills"] = 1
+        self.assertEqual(autoclip.selected_kills(clip, analysis, 0, 20), 1)
+        self.assertIsNone(autoclip.selected_kills(clip, analysis, 2, 8))
+
+
 class TestSuggestions(unittest.TestCase):
     def test_apex_credits_are_not_doubled_and_damage_changes_the_lead(self):
         marks = [event("kill", 30), event("kill", 30)]
@@ -189,7 +227,7 @@ class TestAnalysisStore(unittest.TestCase):
     def test_batch_priority_runs_once_then_skips_cached_work(self):
         pending = self.add("pending")
         requested = self.add("requested")
-        self.add("ready", character="Loba", map="A", kills=0)
+        self.add("ready", character="Loba", map="A", rank="黄金", kills=0)
         queue = self.queue()
         with patch("autoclip.keyframes", return_value=[object()]) as quick, patch(
             "autoclip.analyze", side_effect=lambda *_: result(kills=label(2))
@@ -262,8 +300,8 @@ class TestAnalysisStore(unittest.TestCase):
         self.assertFalse(candidate["auto"])
 
     def test_priority_during_long_analysis_resumes_at_next_frame(self):
-        slow = self.add("slow", character="Loba", map="A")
-        fast = self.add("fast", character="Loba", map="A", kills=0)
+        slow = self.add("slow", character="Loba", map="A", rank="黄金")
+        fast = self.add("fast", character="Loba", map="A", rank="黄金", kills=0)
         queue = self.queue()
         order = []
 
@@ -284,7 +322,7 @@ class TestAnalysisStore(unittest.TestCase):
         self.assertEqual(queue.status()["failed"], 0)
 
     def test_priority_added_while_draining_the_last_request(self):
-        a, b = [self.add(name, character="Loba", map="A", kills=0) for name in ("a", "b")]
+        a, b = [self.add(name, character="Loba", map="A", rank="黄金", kills=0) for name in ("a", "b")]
         queue = self.queue()
 
         def concurrent_request(clip, *_):

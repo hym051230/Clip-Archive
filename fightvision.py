@@ -106,8 +106,11 @@ class FightDetector:
             if t - last > 0.55:
                 self._pending[kind] = start
                 return
-            self._events.append({"kind": kind, "t": round(self._pending.pop(kind), 3),
-                                 "score": score, "reason": reason})
+            event = {"kind": kind, "t": round(self._pending.pop(kind), 3),
+                     "score": score, "reason": reason}
+            if reason == "地图面板":
+                event["panel"] = "map"
+            self._events.append(event)
 
     def feed(self, t, frame):
         if self.game != "apex":

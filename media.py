@@ -1,22 +1,79 @@
 """Local thumbnail and MP4 export operations. Source recordings are read-only."""
 
+from datetime import datetime
 from functools import lru_cache
 import hashlib
+from itertools import count
+import os
 from pathlib import Path
 import re
 import subprocess
 import threading
 import time
 from typing import Callable, Optional
+import unicodedata
 from uuid import uuid4
 
 import av
 import imageio_ffmpeg
 import numpy as np
 
+import archive
+
 
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _LIMITS = (10, 25, 50, 100, 500)
+
+
+def _name_label(value):
+    """Keep readable metadata, never paths, control characters or emojis."""
+    if not isinstance(value, str) or value.strip().casefold() in {
+        "unknown", "none", "null", "n/a", "未知", "未识别", "未知角色", "未知段位",
+    }:
+        return ""
+    text = unicodedata.normalize("NFC", value)
+    text = re.sub(r"[^\w'’-]+|_+", " ", text)
+    return " ".join(text.split())[:24].strip(" -'’")
+
+
+def export_stem(clip: dict) -> str:
+    """Build a deterministic display name from the recording and selected cut."""
+    game = clip.get("game")
+    parts = [{"apex": "Apex", "r6": "R6"}.get(game, "Clip")]
+    # Explicit None means that the selected interval's kill count is unknown.
+    kills = clip.get("export_kills", clip.get("kills"))
+    if type(kills) is int and 0 <= kills <= 999:
+        parts.append(f"{kills}K")
+    parts.append(_name_label(clip.get("character")))
+    if game == "apex":
+        parts.append(_name_label(clip.get("rank")))
+    stamp = archive.recording_time(clip["path"]) if clip.get("path") else None
+    mtime = clip.get("mtime")
+    if not stamp and type(mtime) in (int, float) and mtime > 0:
+        try:
+            stamp = datetime.fromtimestamp(mtime)
+        except (ValueError, OverflowError, OSError):
+            pass
+    if stamp:
+        parts.append(stamp.date().isoformat())
+    return "-".join(part for part in parts if part)
+
+
+def _publish_export(temporary: Path, stem: str) -> Path:
+    """Publish a complete MP4 exclusively, including across concurrent exports."""
+    for number in count(1):
+        suffix = "" if number == 1 else f" ({number})"
+        target = temporary.with_name(f"{stem}{suffix}.mp4")
+        try:
+            if os.name == "nt":
+                temporary.rename(target)  # Windows rejects an existing destination.
+            else:
+                # POSIX rename would silently replace an existing file. The
+                # caller unlinks the temporary name in its finally block.
+                os.link(temporary, target)
+            return target
+        except FileExistsError:
+            continue
 
 
 def _command(loglevel="error"):
@@ -340,11 +397,8 @@ class Media:
         if video < 100:
             raise ValueError("当前时长下码率太低，请缩短片段或提高文件大小上限。")
 
-        title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", clip.get("title", ""))[:60].strip(" .")
-        prefix = "R6" if clip.get("game") == "r6" else "Apex"
-        token = uuid4().hex
-        output = self.exports / f"{prefix}-{title or 'Clip'}-{token[:12]}.mp4"
-        temporary = self.exports / f".{token}.part"
+        stem = export_stem(clip)
+        temporary = self.exports / f".{uuid4().hex}.part"
         progress(0.0)
         try:
             for attempt in range(2):
@@ -365,7 +419,7 @@ class Media:
                 _encode(command, seconds, lambda p: progress(0.92 + 0.07*p if attempt else 0.92*p))
                 actual = temporary.stat().st_size
                 if 0 < actual <= max_bytes:
-                    temporary.replace(output)
+                    output = _publish_export(temporary, stem)
                     progress(1.0)
                     return output
                 video = max(80, int(video * max_bytes / max(actual, 1) * 0.85))

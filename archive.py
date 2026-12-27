@@ -15,6 +15,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from cuts import plan
+from highlights import enrich
 
 try:
     import metadata
@@ -74,6 +75,19 @@ def _recordings(root):
             continue
 
 
+def recording_time(path):
+    """Return the recorder's local timestamp, or None for an unrecognized filename."""
+    stem = Path(path).stem
+    try:
+        if medal := _MEDAL.fullmatch(stem):
+            return datetime.strptime(medal[1], "%Y%m%d%H%M%S")
+        if outplayed := _OUTPLAYED.fullmatch(stem):
+            return datetime.strptime(f"{outplayed[1]} {outplayed[2]}", "%m-%d-%Y %H-%M-%S")
+    except ValueError:
+        pass
+    return None
+
+
 def _classify(path):
     # Prefer the recorder's game directory over words in a user-supplied filename.
     game = next((key for part in (*reversed(path.parts[:-1]), path.stem)
@@ -90,18 +104,12 @@ def _classify(path):
     else:
         source = "本地"
     title = path.stem
-    try:
-        if medal or outplayed:
-            if medal:
-                stamp = datetime.strptime(medal[1], "%Y%m%d%H%M%S")
-            else:
-                stamp = datetime.strptime(f"{outplayed[1]} {outplayed[2]}", "%m-%d-%Y %H-%M-%S")
-            label = "Apex Legends" if game == "apex" else "Rainbow Six Siege"
-            title = f"{label} · {stamp:%m.%d %H:%M:%S}"
-            if outplayed and outplayed[3] is not None:
-                title += f" #{int(outplayed[3]) + 1}"
-    except ValueError:
-        pass
+    stamp = recording_time(path)
+    if stamp:
+        label = "Apex Legends" if game == "apex" else "Rainbow Six Siege"
+        title = f"{label} · {stamp:%m.%d %H:%M:%S}"
+        if outplayed and outplayed[3] is not None:
+            title += f" #{int(outplayed[3]) + 1}"
     return game, source, title
 
 
@@ -149,9 +157,14 @@ def _validate(fields):
     if not isinstance(fields, dict):
         raise ValueError("请提交剪辑信息")
     result = {}
-    limits = {"title": 240, "map": 80, "character": 80}
+    limits = {"title": 240, "map": 80, "character": 80, "rank": 16}
     for key, value in fields.items():
-        if key in limits:
+        if key == "tagEdits":
+            if value is not None and (not isinstance(value, str) or len(value) > 240):
+                raise ValueError("自定义标签最多 240 个字符")
+            if value is not None:
+                value = value.strip()
+        elif key in limits:
             if not isinstance(value, str) or len(value) > limits[key]:
                 raise ValueError(f"文字长度上限为 {limits[key]} 个字符")
             value = value.strip()
@@ -181,6 +194,15 @@ _SELECT = f"""
 """
 
 
+def _read_analysis(row):
+    data = json.loads(row["analysis"])
+    # Older launchers only know map, character and kills in labels. Keep the
+    # badge separate on disk so opening a previous version remains safe.
+    if row["game"] == "apex" and "rankLabel" in data:
+        data["labels"]["rank"] = data.pop("rankLabel")
+    return data
+
+
 def _clip(row):
     imported = json.loads(row["imported"])
     edits = json.loads(row["edits"])
@@ -188,18 +210,26 @@ def _clip(row):
         "id": row["id"], "game": row["game"], "source": row["source"],
         "duration": row["duration"], "size": row["size"], "mtime": row["modified"] / 1e9,
         "path": row["path"], "duplicate": row["duplicate"], "favorite": False,
-        "map": "", "character": "", "kills": None,
+        "map": "", "character": "", "rank": "", "kills": None, "tagEdits": None,
         **imported, **edits,
     }
     result["events"] = [event for event in imported.get("events", [])
                         if 0 <= event["t"] < result["duration"]]
+    result["killsEdited"] = "kills" in edits
+    stamp = recording_time(row["path"])
+    result["recordedAt"] = stamp.timestamp() if stamp and stamp.year >= 1971 else result["mtime"]
     result["analyzed"] = False
     result["sampled"] = bool(row["analysis"])
+    result["hudChecked"] = False
+    result["indexedCombat"] = False
     result["vision"] = {}
     result["rating"] = None
     result["pending"] = False
+    analysis = {}
     if row["analysis"]:
-        analysis = json.loads(row["analysis"])
+        analysis = _read_analysis(row)
+        result["hudChecked"] = bool(analysis.get("hudVersion"))
+        result["indexedCombat"] = analysis.get("editVersion", 0) >= 3 and analysis.get("complete", False)
         result["analyzed"] = analysis.get("complete", False)
         result["rating"] = analysis.get("rating")
         for key, label in analysis["labels"].items():
@@ -212,6 +242,7 @@ def _clip(row):
     if result["events"] and not result["analyzed"]:
         suggestions = plan(result["game"], result["duration"], result["events"])
         result["rating"] = max((cut["rating"] for cut in suggestions), default=None)
+    enrich(result, analysis)
     return result
 
 
@@ -346,7 +377,7 @@ class Archive:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
             if not row or not row["analysis"]:
                 return None
-            analysis = json.loads(row["analysis"])
+            analysis = _read_analysis(row)
             manual = json.loads(row["edits"])
             for key in manual:
                 analysis["labels"].pop(key, None)
@@ -357,6 +388,11 @@ class Archive:
         info = Path(clip["path"]).stat()
         if (info.st_size, info.st_mtime_ns / 1e9) != (clip["size"], clip["mtime"]):
             raise ValueError("录像已更改，请重新扫描。")
+        if "rank" in result["labels"]:
+            result = dict(result, labels=dict(result["labels"]))
+            badge = result["labels"].pop("rank")
+            if clip["game"] == "apex":
+                result["rankLabel"] = badge
         payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
         with closing(self._connect()) as db, db:
             cur = db.execute("""
@@ -371,9 +407,11 @@ class Archive:
         changes = _validate(fields)
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT edits FROM clips WHERE active=1 AND id=?", (clip_id,)).fetchone()
+            row = db.execute("SELECT edits,game FROM clips WHERE active=1 AND id=?", (clip_id,)).fetchone()
             if not row:
                 return None
+            if "rank" in changes and row["game"] != "apex":
+                raise ValueError("段位仅适用于 Apex 录像")
             edits = json.loads(row[0])
             edits.update(changes)
             db.execute("UPDATE clips SET edits=? WHERE id=?", (json.dumps(edits), clip_id))

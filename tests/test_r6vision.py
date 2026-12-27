@@ -91,6 +91,38 @@ class SiegeTests(unittest.TestCase):
         self.feed(image, 7)
         self.assertEqual(self.detector.events(), [])
 
+    def test_assist_and_win_need_fresh_personal_feed_credit(self):
+        # A teammate can down an enemy before the player finishes them.
+        playing = frame()
+        playing[75:81, 377:390] = (180, 150, 75)
+        icon = playing[59:73, 374:393]
+        icon[:, :9] = (75, 190, 35)
+        icon[:6, 9:] = (20, 60, 85)
+        icon[6:, 9:] = (60, 80, 220)
+        result = frame()
+        result[230:251, 400:560:2] = 255
+        notice(result, points=75, width=39, y=247)
+        notice(result, width=39)
+        result[168:178, 620:634] = cv2.resize(icon, (14, 10), interpolation=cv2.INTER_AREA)
+        result[168:178, 636:665] = (145, 130, 90)
+        result[168:178, 786:806] = (70, 70, 160)
+        self.feed(playing, 6)
+        self.feed(result, 8)
+        events = self.detector.events()
+        self.assertCountEqual([e["kind"] for e in events], ["assist", "victory", "kill"])
+        self.assertLess(next(e["score"] for e in events if e["kind"] == "kill"), .92)
+
+        for stale in (True, False):
+            self.setUp()
+            if stale:
+                playing[166:180] = result[166:180]
+            else:
+                playing[166:180] = 55
+                result[168:178, 636:665] = (70, 70, 160)
+            self.feed(playing, 6)
+            self.feed(result, 8)
+            self.assertNotIn("kill", {e["kind"] for e in self.detector.events()})
+
     def test_stale_and_single_frame_awards_need_review(self):
         image = frame()
         notice(image)

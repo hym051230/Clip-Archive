@@ -8,11 +8,54 @@ import threading
 import time
 
 from apexvision import ApexDetector
+from apexrank import rank_label
+from apexstats import ApexStats
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
 from r6vision import R6Detector
 from recognition import Recognizer
+from siegeintel import SiegeIntel
+from weaponvision import WeaponDetector
+
+
+def selected_kills(clip, analysis, start, end, ranges=None):
+    """Count only kills retained by the export. None omits an uncertain label."""
+    total = clip.get("kills")
+    if total == 0 or (clip.get("killsEdited") and total is None):
+        return total
+    duration = clip["duration"]
+    end = duration if end is None else end
+    parts = ([(start, end)] if ranges is None else
+             [(part["start"], part["end"]) for part in ranges])
+
+    def kept(t):
+        # Count each credit once, even when two credits share a timestamp.
+        return any(a <= t < b for a, b in parts)
+
+    # Export intervals are ordered and validated by the caller. A gap in a
+    # montage means a whole-clip count may include discarded action.
+    covered = 0
+    for a, b in parts:
+        if a > covered:
+            break
+        covered = max(covered, b)
+    if total is not None and 0 < duration <= covered:
+        return total
+
+    recorded = [m["t"] for m in clip.get("events", []) if m["kind"] == "kill"]
+    if len(recorded) == total and all(kept(t) for t in recorded):
+        # A final Medal credit may be obscured by the round victory banner.
+        return total
+    events, _ = reconcile(clip, (analysis or {}).get("events", []))
+    kills = [e["t"] for e in events if e["kind"] == "kill"]
+    if not kills:
+        # The editor rounds the full duration to hundredths of a second.
+        return total if not recorded and covered > 0 and 0 < duration <= covered + .005 else None
+    count = sum(kept(t) for t in kills)
+    if total is not None and count > total:
+        return None
+    return count if count or total == len(kills) else None
 
 
 def reconcile(clip, visual):
@@ -41,7 +84,9 @@ def reconcile(clip, visual):
             near = min(hits, key=lambda e: abs(e["t"]-mark["t"]), default=None)
             if near and abs(near["t"]-mark["t"]) <= 2:
                 hits.remove(near)
-                mark.update(origin="both", reason="录制标记和个人得分提示相符")
+                mark.update(origin="both", reason="录制标记与击杀画面相符")
+                if near.get("headshot"):
+                    mark["headshot"] = True
             elif any(abs(e["t"]-mark["t"]) <= 1.8 for e in other):
                 warnings.append("录制标记附近出现助攻或回合胜利提示，已排除此处疑似击杀。")
                 continue
@@ -56,27 +101,60 @@ def reconcile(clip, visual):
     return sorted(merged, key=lambda e: e["t"]), list(dict.fromkeys(warnings))
 
 
+def hud_labels(clip, recognizer, frames):
+    labels = recognizer.predict(clip, frames)
+    badge = rank_label(clip, frames)
+    if badge:
+        labels["rank"] = badge
+    return labels
+
+
+def _needs_hud(clip, rematch):
+    # Old analyses predate the badge reader. Refresh the HUD once without
+    # throwing away costly combat detections, even if map and legend are known.
+    if clip["game"] == "apex" and not clip.get("rank") and (rematch or not clip.get("hudChecked")):
+        return True
+    return (rematch or not clip["sampled"]) and (not clip["character"] or not clip["map"])
+
+
 def analyze(clip, recognizer, progress):
     detector = R6Detector() if clip["game"] == "r6" else ApexDetector()
+    apex = clip["game"] == "apex"
+    stats = ApexStats() if apex else None
+    intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
     frames = []
-    with closing(samples(clip)) as stream:
+    source = samples(clip, observe=stats.observe) if apex else samples(clip)
+    with closing(source) as stream:
         for stamp, frame in stream:
             progress(min(1., stamp / clip["duration"]))
             detector.feed(stamp, frame)
             context.feed(stamp, frame)
+            if hasattr(frame, "shape"):
+                intel.feed(stamp, frame)
+                if stats:
+                    stats.feed(frame)
             # Spread HUD votes across the video instead of using adjacent frames.
             if len(frames) < 7 and stamp >= clip["duration"] * (.07 + len(frames) * .14):
                 frames.append(frame)
     events = sorted(detector.events() + context.events(), key=lambda e: e["t"])
-    labels = recognizer.predict(clip, frames)
+    evidence = intel.events()
+    if not apex:
+        for cue in evidence:
+            if cue["kind"] == "headshot":
+                hit = next((e for e in reversed(events) if e["kind"] == "kill"
+                            and 0 <= cue["t"] - e["t"] <= 1.8), None)
+                if hit is not None:
+                    hit["headshot"] = True
+    labels = hud_labels(clip, recognizer, frames)
     observed = [e for e in events if e["kind"] == "kill" and not (
         clip["game"] == "apex" and clip.get("events") and e["score"] < .92)]
     if observed and (clip["kills"] is None or "kills" in clip.get("vision", {})):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 2, "labels": labels, "events": events}
+    return {"complete": True, "editVersion": 3, "labels": labels, "events": events,
+            "intel": evidence, **(stats.summary() if stats else {})}
 
 
 def suggestions(clip, analysis, before=4, after=1.5, mode="full"):
@@ -84,8 +162,8 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full"):
     events, warnings = reconcile(clip, analysis.get("events", []))
     if not analysis.get("complete") and events:
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
-    if analysis.get("complete") and not analysis.get("editVersion"):
-        warnings.append("旧版结果已保留，重新分析可检测新画面特征。")
+    if analysis.get("complete") and analysis.get("editVersion", 0) < 3:
+        warnings.append("旧版结果已保留，重新分析可检测战斗标签和新版画面特征。")
     if clip["game"] == "apex" and mode == "full" and not any(e["kind"] == "damage" for e in events):
         warnings.append("未识别到起手伤害，按战斗事件向前保留 9 秒。")
     cuts = plan(clip["game"], clip["duration"], events, before, after, mode)
@@ -119,7 +197,7 @@ class AnalysisQueue:
         with self.lock:
             return self.state.copy()
 
-    def start(self, clip_id=None, rematch=False):
+    def start(self, clip_id=None, rematch=False, index_all=False):
         with self.lock:
             if self.state["state"] == "running":
                 if clip_id and self.state.get("batch") and (
@@ -134,7 +212,7 @@ class AnalysisQueue:
             self.state = dict(state="running", id=clip_id, batch=clip_id is None,
                               phase="学习已标注录像", progress=0, done=0, total=0,
                               failed=0, filled=0, error="", last=None, priority=None)
-            threading.Thread(target=self._run, args=(clip_id, rematch), daemon=True).start()
+            threading.Thread(target=self._run, args=(clip_id, rematch, index_all), daemon=True).start()
             return self.status()
 
     def pause(self):
@@ -163,7 +241,7 @@ class AnalysisQueue:
     def _one(self, key, quick, urgent=False, rematch=False):
         self._progress(0)
         clip = self.archive.get(key)
-        if not clip or (quick and clip["sampled"] and not rematch):
+        if not clip or (quick and not _needs_hud(clip, rematch)):
             return
         with self.lock:
             self.state.update(id=key, title=clip["title"], phase="匹配角色和地图" if quick else "分析战斗画面")
@@ -173,9 +251,15 @@ class AnalysisQueue:
                 if not views:
                     return
                 result = self.archive.analysis(key) or {"complete": False, "labels": {}, "events": []}
-                for field, label in self.recognizer.predict(clip, views).items():
+                for field, label in hud_labels(clip, self.recognizer, views).items():
                     if not clip[field]:
                         result["labels"][field] = label
+                if clip["game"] == "apex" and result.get("editVersion", 0) < 3:
+                    guns = WeaponDetector("apex", quick=True)
+                    for index, view in enumerate(views):
+                        if hasattr(view, "shape"):
+                            guns.feed(index * clip["duration"] / len(views), view)
+                    result["intel"] = guns.events()
             else:
                 result = analyze(clip, self.recognizer, self._progress if urgent else self._checkpoint)
                 # Retain high-confidence quick labels when later gameplay hides the HUD.
@@ -192,6 +276,8 @@ class AnalysisQueue:
                 matched, _ = reconcile(clip, result["events"])
                 planned = plan(clip["game"], clip["duration"], matched)
                 result["rating"] = max((c["rating"] for c in planned), default=None)
+            if clip["game"] == "apex":
+                result["hudVersion"] = 1
             self._progress(1)
             self.archive.save_analysis(clip, result)
             saved = self.archive.get(key)
@@ -211,7 +297,7 @@ class AnalysisQueue:
                 self.state["failedId"] = key
                 self.state["error"] = str(exc) if isinstance(exc, ValueError) else "无法分析该原片，请检查文件。"
 
-    def _run(self, key, rematch=False):
+    def _run(self, key, rematch=False, index_all=False):
         outcome = None
         try:
             library = self.archive.clips()
@@ -219,20 +305,23 @@ class AnalysisQueue:
             if key:
                 tasks = [(key, False)]
             else:
-                quick = [(c["id"], True) for c in library if c["duration"] and (rematch or not c["sampled"])
-                         and (not c["character"] or not c["map"])]
+                quick = [(c["id"], True) for c in library if c["duration"] and _needs_hud(c, rematch)]
                 # Finish ordinary clips before very long full-match recordings.
-                ordered = sorted(library, key=lambda c: (c["duration"] > 120, c["duration"] > 600))
-                full = [(c["id"], False) for c in ordered if c["duration"] and not c["analyzed"]
-                        and c["kills"] is None]
-                tasks = quick + full
+                ordered = sorted(library, key=lambda c: (not c["favorite"], c["duration"] > 120,
+                                                          c["duration"] > 600))
+                full = [(c["id"], False) for c in ordered if c["duration"] and (
+                    not c["indexedCombat"] if index_all else not c["analyzed"] and c["kills"] is None)]
+                favorites = {c["id"] for c in library if c["favorite"]} if index_all else set()
+                tasks = ([t for t in full if t[0] in favorites] + quick +
+                         [t for t in full if t[0] not in favorites])
             with self.lock:
                 self.state["total"] = len(tasks)
             for target, quick in tasks:
                 self._priority()
                 if not key and not quick:
                     current = self.archive.get(target)
-                    if not current or current["analyzed"] or current["kills"] is not None:
+                    if not current or (current["indexedCombat"] if index_all else
+                                       current["analyzed"] or current["kills"] is not None):
                         with self.lock:
                             self.state["done"] += 1
                         continue
