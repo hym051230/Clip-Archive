@@ -1,0 +1,297 @@
+"""Compare fixed HUD regions against labeled recordings on this machine.
+
+No model downloads, OCR dictionary, or class-specific assets. Scores are visual
+similarities, not probabilities. Unsupported HUD layouts can yield no result.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import logging
+from pathlib import Path
+import subprocess
+from typing import Callable
+from uuid import uuid4
+from zipfile import BadZipFile
+
+import cv2
+import imageio_ffmpeg
+import numpy as np
+
+
+_FIELDS = ("character", "map")
+# Desired clips per class, plus a hard bound in case of many one-off labels.
+_BUDGET = {"apex": (4, 13, 88), "r6": (3, 9, 172)}
+_CACHE_VERSION = "hud-v1"
+
+
+def _label(clip, field):
+    if field in (clip.get("vision") or {}):
+        return ""
+    value = clip.get(field)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _references(clips):
+    """Stratify each game. A selected clip can provide both labels."""
+    for game, (operators, maps, maximum) in _BUDGET.items():
+        pools = {field: defaultdict(list) for field in _FIELDS}
+        seen = set()
+        for clip in sorted(clips, key=lambda c: c["id"]):
+            if clip["game"] != game or clip.get("duration", 0) < 2:
+                continue
+            group = clip.get("duplicate") or clip["id"]
+            labels = [_label(clip, field) for field in _FIELDS]
+            if group in seen or not any(labels):
+                continue
+            seen.add(group)
+            for field, label in zip(_FIELDS, labels):
+                if label:
+                    pools[field][label].append(clip)
+        counts = Counter()
+        selected = set()
+        for field, target in zip(_FIELDS, (operators, maps)):
+            groups = sorted(pools[field].items(), key=lambda item: -len(item[1]))
+            for n in range(1, target + 1):
+                for label, pool in groups:
+                    if counts[field, label] >= n or len(selected) >= maximum:
+                        continue
+                    clip = next((c for c in pool if c["id"] not in selected), None)
+                    if clip:
+                        selected.add(clip["id"])
+                        for key in _FIELDS:
+                            counts[key, _label(clip, key)] += 1
+                        yield clip
+
+
+def _unit(values, center=True):
+    v = values.ravel().astype(np.float32)
+    if center:
+        v -= v.mean()
+    norm = np.linalg.norm(v)
+    if norm < 1:
+        return np.zeros_like(v)
+    return v / norm
+
+
+def _features(game, frame):
+    if frame.shape[:2] != (540, 960):
+        frame = cv2.resize(frame, (960, 540), interpolation=cv2.INTER_LINEAR)
+    if game == "r6":
+        # Player's own operator, immediately left of the round/side indicator.
+        icon = frame[59:73, 374:393]
+        # The location caption above the compass. Remove the underlying scene
+        # and compare letter shapes. Different maps can share a room name.
+        region = cv2.cvtColor(frame[379:402, 411:550], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        caption = (region - cv2.GaussianBlur(region, (5, 5), 1.0))[7:16]
+        return _unit(icon), _unit(caption)
+
+    # Only the player's portrait, excluding the adjacent health/name panel.
+    portrait = frame[495:516, 48:73]
+    # A normalized palette histogram tolerates rotation and the player's
+    # changing position. Include lightness to distinguish similar terrain.
+    minimap = cv2.cvtColor(frame[20:106, 28:142], cv2.COLOR_BGR2Lab)
+    bins = cv2.calcHist([minimap], [0, 1, 2], None, [8, 20, 20],
+                        [0, 256, 88, 168, 88, 168])
+    return _unit(portrait), _unit(np.sqrt(bins), center=False)
+
+
+def _key(clip):
+    signature = (_CACHE_VERSION, clip["game"], clip["id"], clip.get("mtime"), clip.get("size"))
+    return sha256(repr(signature).encode()).hexdigest()
+
+
+def _extract(clip):
+    """Decode isolated keyframes. Keep only the two HUD feature vectors."""
+    rows = []
+    for fraction in (0.18, 0.78):
+        command = [
+            imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
+            "-protocol_whitelist", "file", "-ss", str(clip["duration"] * fraction),
+            "-noaccurate_seek", "-threads", "2", "-filter_threads", "1",
+            "-i", clip["path"], "-map", "0:v:0", "-frames:v", "1",
+            "-vf", "scale=960:540:flags=bilinear", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+        try:
+            output = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if len(output) == 960 * 540 * 3:
+            frame = np.frombuffer(output, np.uint8).reshape(540, 960, 3)
+            rows.append(np.concatenate(_features(clip["game"], frame)))
+    return np.stack(rows) if rows else None
+
+
+def _widths(game):
+    return (14 * 19 * 3, 9 * 139) if game == "r6" else (21 * 25 * 3, 8 * 20 * 20)
+
+
+def _read_cache(path, refs):
+    found = {}
+    try:
+        with np.load(path, allow_pickle=False) as cache:
+            for clip in refs:
+                key = _key(clip)
+                if key not in cache:
+                    continue
+                rows = cache[key]
+                if (rows.dtype == np.float32 and rows.ndim == 2 and 1 <= len(rows) <= 2
+                        and rows.shape[1] == sum(_widths(clip["game"])) and np.isfinite(rows).all()):
+                    found[key] = rows
+    except (OSError, TypeError, ValueError, EOFError, BadZipFile):
+        pass
+    return found
+
+
+def _stable_icons(rows):
+    """Discard spectating, menus and round changes from character references."""
+    by_label = defaultdict(list)
+    for row in rows:
+        by_label[row[0]].append(row)
+    for examples in by_label.values():
+        groups = np.array([r[1] for r in examples])
+        images = np.stack([r[2] for r in examples])
+        similarities = np.einsum("ij,kj->ik", images, images)
+        if len(set(groups)) > 1:
+            # Require agreement across separate recordings whenever possible.
+            similarities[groups[:, None] == groups[None, :]] = 0
+        else:
+            # A single reference may offer a candidate, never an auto-fill.
+            np.fill_diagonal(similarities, 0)
+        for row, score in zip(examples, similarities.max(axis=1)):
+            if score >= .85:
+                yield row
+
+
+class _Bank:
+    def __init__(self, rows):
+        self.labels = np.array([r[0] for r in rows])
+        self.groups = np.array([r[1] for r in rows])
+        self.features = np.stack([r[2] for r in rows])
+
+    def match(self, clip, vectors, field):
+        game = clip["game"]
+        character = field == "character"
+        # Suppress self-matches, including byte-identical copies.
+        group = clip.get("duplicate") or clip["id"]
+        similarities = np.einsum("ij,kj->ik", np.stack(vectors), self.features)
+        similarities[:, self.groups == group] = -1
+        minimum, separation = ((.83, .11) if character else
+                               (.77, .08) if game == "r6" else (.76, .055))
+        hits = []
+        for i, row in enumerate(similarities):
+            idx = row.argmax()
+            label, score = self.labels[idx], float(row[idx])
+            if score < minimum:
+                continue
+            same = self.labels == label
+            runner_up = row[~same].max(initial=0)
+            gap = score - float(runner_up)
+            if gap >= separation:
+                hits.append((str(label), score, gap, i, self.groups[idx]))
+        if not hits:
+            return None
+        votes = Counter(h[0] for h in hits)
+        label, n = votes.most_common(1)[0]
+        if n * 2 <= len(hits):
+            return None
+        best = sorted((h for h in hits if h[0] == label), key=lambda h: -h[1])
+        score = sum(h[1] for h in best) / n
+        unanimous = n == len(hits)
+        if character:
+            cue = "干员图标" if game == "r6" else "角色头像"
+            sources = set(self.groups[self.labels == label]) - {group}
+            auto = unanimous and n >= 2 and score >= .92 and len(sources) >= 2
+        elif game == "r6":
+            cue = "罗盘上方的房间名"
+            # Require distinct captions. A repeated generic room such as
+            # Hallway on its own is ambiguous even if the text matches exactly.
+            strong = [h for h in best if h[1] >= .82 and h[2] >= .10]
+            auto = unanimous and any(
+                np.dot(vectors[a[3]], vectors[b[3]]) < .55
+                for j, a in enumerate(strong) for b in strong[j + 1:]
+            )
+        else:
+            cue = "小地图地形配色"
+            strong = [h for h in best if h[1] >= .82 and h[2] >= .08]
+            auto = unanimous and len({h[4] for h in strong}) >= 2
+        auto = auto and np.any((self.labels != label) & (self.groups != group))
+        return {"value": label, "score": round(min(1., score), 3), "auto": bool(auto),
+                "reason": f"{n} 帧{cue}与本地已标注录像相似"}
+
+
+class Recognizer:
+    def __init__(self, data_dir: Path):
+        self.cache = Path(data_dir) / "recognition.npz"
+        self.banks = {}
+
+    def train(self, clips: list[dict], progress: Callable[[float], None]):
+        """Refresh cached references. A raising callback cancels the update."""
+        progress(0.0)
+        refs = list(_references(clips))
+        features = _read_cache(self.cache, refs)
+        missing = [c for c in refs if _key(c) not in features]
+        # Bounded batches let cancellation stop before the next pair of files.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for start in range(0, len(missing), 2):
+                batch = missing[start:start + 2]
+                for i, (clip, vectors) in enumerate(zip(batch, pool.map(_extract, batch))):
+                    if vectors is not None:
+                        features[_key(clip)] = vectors
+                    progress(.98 * (start + i + 1) / len(missing))
+
+        rows = defaultdict(list)
+        for clip in refs:
+            samples = features.get(_key(clip))
+            if samples is None:
+                continue
+            game = clip["game"]
+            split = _widths(game)[0]
+            for field, vectors in zip(_FIELDS, (samples[:, :split], samples[:, split:])):
+                label = _label(clip, field)
+                if label:
+                    for v in vectors:
+                        rows[game, field].append((label, clip.get("duplicate") or clip["id"], v))
+        banks = {}
+        for key, values in rows.items():
+            if key[1] == "character":
+                values = list(_stable_icons(values))
+            if values:
+                banks[key] = _Bank(values)
+        progress(1.0)
+        if missing:
+            temporary = self.cache.with_name(f"{uuid4().hex}.npz")
+            try:
+                self.cache.parent.mkdir(parents=True, exist_ok=True)
+                np.savez(temporary, **features)
+                temporary.replace(self.cache)
+            except OSError:
+                logging.warning("HUD reference cache could not be saved.")
+            finally:
+                temporary.unlink(missing_ok=True)
+        self.banks = banks
+
+    def predict(self, clip: dict, frames: list[np.ndarray]) -> dict:
+        game = clip["game"]
+        if game not in _BUDGET or not frames:
+            return {}
+        unique = []
+        for frame in frames:
+            if not any(np.array_equal(frame, seen) for seen in unique):
+                unique.append(frame)
+        samples = [_features(game, frame) for frame in unique]
+        banks = self.banks
+        result = {}
+        for i, field in enumerate(_FIELDS):
+            bank = banks.get((game, field))
+            if bank is None or _label(clip, field):
+                continue
+            suggestion = bank.match(clip, [row[i] for row in samples], field)
+            if suggestion:
+                result[field] = suggestion
+        return result

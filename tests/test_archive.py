@@ -1,0 +1,155 @@
+import struct
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from archive import Archive
+
+
+def box(kind, content):
+    return struct.pack(">I4s", len(content) + 8, kind) + content
+
+
+def movie(ticks=14500, version=0):
+    # Extended-size mdat followed by moov, as used in long recordings.
+    mdat = struct.pack(">I4sQ", 1, b"mdat", 20) + b"data"
+    if version == 1:
+        header = b"\1" + bytes(19) + struct.pack(">IQ", 1000, ticks)
+    else:
+        header = bytes(12) + struct.pack(">II", 1000, ticks)
+    return mdat + box(b"moov", box(b"free", b"") + box(b"mvhd", header))
+
+
+class TestArchive(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.folder = self.base / "videos"
+        self.folder.mkdir()
+        self.archive = Archive(self.base / "db")
+        self.archive.set_roots([str(self.folder)])
+
+    def write(self, name, content=None):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if content is not None else movie())
+        return path
+
+    def test_discovery(self):
+        relative = ["Videos/Overwolf/Outplayed", "Medal/Clips", "Outplayed/Outplayed"]
+        expected = [self.base / name for name in relative]
+        for path in expected:
+            path.mkdir(parents=True)
+        with patch("archive._fixed_drives", return_value=[self.base]), patch.object(Path, "home", return_value=self.base):
+            self.assertEqual(self.archive.discover(), list(map(str, expected)))
+
+    def test_scan_realistic_names_and_overlapping_roots(self):
+        self.write("Medal/Clips/Tom Clancys Rainbow Six Siege/MedalTVTomClancysRainbowSixSiege20200101090000000.mp4")
+        self.write("Outplayed/Apex Legends/session/Apex Legends_01-02-2020_09-00-3-0.MP4", movie(1234, 1))
+        self.write("Outplayed/Rainbow 6 Siege/round.mp4")
+        self.write("Apex/精选.mov")
+        self.write("Medal/Clips/Valorant/MedalTVValorant20200102101010000.mp4")
+        self.write("Outplayed/Recently Deleted/Apex Legends.mp4")
+        self.write("Outplayed/Temp/R6.mp4")
+        self.write("R6/empty.mp4", b"")
+        self.write("R6/cover.png")
+        self.archive.set_roots([str(self.folder), str(self.folder / "Outplayed")])
+        self.archive.scan()
+        clips = self.archive.clips()
+        self.assertEqual(len(clips), 4)
+        self.assertCountEqual(
+            [(c["game"], c["source"], c["duration"]) for c in clips],
+            [("apex", "Outplayed", 1.234), ("apex", "本地", 14.5),
+             ("r6", "Medal", 14.5), ("r6", "Outplayed", 14.5)],
+        )
+        self.assertIn("Apex Legends · 01.02 09:00:03", [c["title"] for c in clips])
+
+    def test_invalid_video_never_blocks_scan(self):
+        self.write("Apex/truncated.mp4", movie()[:-3])
+        self.write("Apex/invalid.mp4", struct.pack(">I4s", 2, b"ftyp"))
+        self.archive.scan()
+        self.assertEqual([c["duration"] for c in self.archive.clips()], [0, 0])
+
+    def test_split_outplayed_segments_have_distinct_titles(self):
+        for segment in range(2):
+            self.write(f"Outplayed/Apex Legends 01-03-2020 10-00-00-100_{segment}.mp4")
+        self.archive.scan()
+        self.assertCountEqual([c["title"] for c in self.archive.clips()],
+                              ["Apex Legends · 01.03 10:00:00 #1", "Apex Legends · 01.03 10:00:00 #2"])
+
+    def test_edits_persist_across_rescan_and_disconnect(self):
+        path = self.write("R6/clip.mp4")
+        recorder = Mock()
+        recorder.parse_filename.return_value = {"kills": 1}
+        recorder.load_metadata.return_value = {
+            str(path).casefold(): {"map": "Clubhouse", "kills": 4, "favorite": True}
+        }
+        with patch("archive.metadata", recorder):
+            self.archive.scan()
+            clip = self.archive.clips()[0]
+            self.assertEqual(clip["kills"], 4)
+            self.assertEqual(clip["map"], "Clubhouse")
+            self.assertTrue(clip["favorite"])
+            recorder.load_metadata.return_value = {}
+            with patch("archive._duration", side_effect=AssertionError("unexpected video read")):
+                self.archive.scan()
+            self.assertEqual(self.archive.get(clip["id"]), clip)
+            changes = {"title": "一打四", "favorite": False, "map": "", "kills": None, "character": "Ash"}
+            self.archive.update(clip["id"], changes)
+            reopened = Archive(self.base / "db")
+            self.assertEqual(reopened.roots(), [str(self.folder)])
+            reopened.set_roots([])
+            reopened.scan()
+            self.assertIsNone(reopened.get(clip["id"]))
+            reopened.set_roots([str(self.folder)])
+            reopened.scan()
+            self.assertEqual(reopened.get(clip["id"]), {**clip, **changes})
+
+    def test_exact_duplicates_and_changes(self):
+        self.write("Apex/a.mp4")
+        second = self.write("R6/b.mp4")
+        self.write("R6/c.mp4", movie(15000))
+        self.archive.scan()
+        self.archive.dedupe()
+        clips = {c["title"]: c for c in self.archive.clips()}
+        self.assertTrue(clips["a"]["duplicate"])
+        self.assertEqual(clips["a"]["duplicate"], clips["b"]["duplicate"])
+        self.assertEqual(clips["c"]["duplicate"], "")
+        second.write_bytes(movie(32123, 1))
+        self.archive.scan()
+        self.archive.dedupe()
+        self.assertEqual(self.archive.get(clips["b"]["id"])["duration"], 32.123)
+        self.assertFalse(any(c["duplicate"] for c in self.archive.clips()))
+        second.unlink()
+        self.archive.scan()
+        self.assertIsNone(self.archive.get(clips["b"]["id"]))
+
+    def test_concurrent_writes_and_scan(self):
+        self.write("Apex/a.mp4")
+        self.archive.scan()
+        clip = self.archive.clips()[0]
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            tasks = [
+                workers.submit(self.archive.update, clip["id"], {"favorite": True}),
+                workers.submit(self.archive.update, clip["id"], {"kills": 0}),
+                workers.submit(self.archive.scan),
+            ]
+            for task in tasks:
+                task.result()
+        self.assertEqual(self.archive.get(clip["id"]), {**clip, "favorite": True, "kills": 0})
+
+    def test_validation(self):
+        self.write("R6/one.mp4")
+        self.archive.scan()
+        clip = self.archive.clips()[0]
+        self.assertIsNone(self.archive.update("missing", {"kills": 0}))
+        for changes in [{"kills": -1}, {"kills": True}, {"favorite": 1}, {"title": " "}, {"path": "x"}]:
+            with self.assertRaises(ValueError):
+                self.archive.update(clip["id"], changes)
+        self.assertEqual(self.archive.get(clip["id"]), clip)
+        for roots in [["relative"], [str(self.base / "missing")], [None]]:
+            with self.assertRaises(ValueError):
+                self.archive.set_roots(roots)

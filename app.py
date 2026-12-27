@@ -1,0 +1,396 @@
+"""Clip Archive | Local video library for Apex Legends and Rainbow Six Siege."""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import http.client
+import json
+import logging
+import os
+import re
+import subprocess
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from archive import Archive
+from autoclip import AnalysisQueue, suggestions
+from media import Media
+
+
+STATIC = Path(__file__).resolve().parent / "web"
+DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
+PORT = 17867
+
+
+def reveal(path: Path):
+    if not path.exists():
+        raise FileNotFoundError
+    if os.name != "nt":
+        raise ValueError("仅 Windows 支持在资源管理器中定位。")
+    if path.is_dir():
+        os.startfile(str(path))
+    else:
+        subprocess.Popen(["explorer.exe", "/select,", str(path)])
+
+
+def choose_folder():
+    # A separate interpreter keeps Tk's event loop on its main thread.
+    import sys
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as tmp:
+        result = Path(tmp) / "folder.txt"
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--choose", str(result)],
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=300)
+        if not result.exists():
+            raise ValueError("无法启动选择器，请直接粘贴文件夹路径。")
+        return result.read_text(encoding="utf-8")
+
+
+def byte_range(value, size):
+    """Support one byte range, including open-ended and suffix requests."""
+    pair = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", value.strip(), re.I)
+    if not pair or not any(pair.groups()):
+        raise ValueError
+    start, end = pair.groups()
+    if not start:
+        start, end = max(0, size - int(end)), size - 1
+    else:
+        start, end = int(start), min(size - 1, int(end)) if end else size - 1
+    if not 0 <= start <= end < size:
+        raise ValueError
+    return start, end
+
+
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64
+    allow_reuse_address = False
+
+    def __init__(self, data_dir: Path, port: int = PORT):
+        self.archive = Archive(data_dir)
+        self.media = Media(data_dir)
+        self.lock = threading.RLock()
+        self.job = {}
+        self.scanning = False
+        self.error = ""
+        self.revision = 0
+        self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
+        self.last_access = time.monotonic()
+        self.last_scan = 0
+        super().__init__(("127.0.0.1", port), Handler)
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.url = "http://" + self.host
+
+    def refresh(self):
+        with self.lock:
+            self.revision += 1
+            self.last_access = time.monotonic()
+
+    def status(self):
+        with self.lock:
+            return {"app": "Clip Archive", "scanning": self.scanning, "error": self.error,
+                    "revision": self.revision, "job": self.job.copy(),
+                    "analysis": self.analysis.status()}
+
+    def rescan(self, roots=None):
+        with self.lock:
+            if self.scanning:
+                if roots is not None:
+                    raise ValueError("扫描完成后再更改目录。")
+                return self.status()
+            if roots is not None:
+                self.archive.set_roots(roots)
+            self.scanning, self.error = True, ""
+            threading.Thread(target=self._scan, daemon=True).start()
+            return self.status()
+
+    def _scan(self):
+        try:
+            self.archive.scan()
+            with self.lock:
+                self.revision += 1
+            self.archive.dedupe()
+        except Exception:
+            logging.exception("Scan failed")
+            self.error = "扫描未能完成，请检查目录和磁盘。"
+        finally:
+            with self.lock:
+                self.last_scan = time.monotonic()
+                self.scanning = False
+                self.revision += 1
+
+    def export(self, clip, options):
+        with self.lock:
+            if self.job.get("state") == "running":
+                raise ValueError("正在导出上一个片段，请稍候。")
+            for key in ("start", "end", "limit", "audio"):
+                if type(options.get(key)) not in (int, float):
+                    raise ValueError("导出参数无效。")
+            if type(options["audio"]) is not int or type(options["limit"]) is not int:
+                raise ValueError("音轨或文件大小无效。")
+            self.job = {"id": clip["id"], "title": clip["title"], "progress": 0, "state": "running"}
+            threading.Thread(target=self._export, args=(clip, options), daemon=False).start()
+            return self.job.copy()
+
+    def _export(self, clip, options):
+        def progress(value):
+            with self.lock:
+                self.job["progress"] = value
+        try:
+            path = self.media.export(clip, options["start"], options["end"], options["limit"],
+                                     progress, options["audio"])
+            with self.lock:
+                self.job.update(state="done", path=str(path), size=path.stat().st_size, progress=1)
+        except Exception as exc:
+            logging.exception("Export failed")
+            message = str(exc) if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError)) else ""
+            with self.lock:
+                self.job.update(state="error", error=message or "导出失败，请检查源文件及可用空间。")
+        finally:
+            self.last_access = time.monotonic()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Server
+    server_version = "ClipArchive"
+    timeout = 30
+
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def send_file(self, path: Path, mime: str):
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            request = self.headers.get("Range") if mime == "video/mp4" else None
+            start, end = 0, size - 1
+            if request:
+                try:
+                    start, end = byte_range(request, size)
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            self.send_response(206 if request else 200)
+            if request:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            if mime == "video/mp4":
+                self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", mime)
+            cache = "private, max-age=86400" if mime == "image/jpeg" else "no-store"
+            self.send_header("Cache-Control", cache)
+            remaining = end - start + 1
+            self.send_header("Content-Length", str(remaining))
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            stream.seek(start)
+            while remaining:
+                chunk = stream.read(min(remaining, 256 * 1024))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+    def clip(self, key):
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{24}", key):
+            raise FileNotFoundError
+        clip = self.server.archive.get(key)
+        if not clip:
+            raise FileNotFoundError
+        return clip
+
+    def read(self, path):
+        server = self.server
+        static = {"/": ("index.html", "text/html; charset=utf-8"),
+                  "/style.css": ("style.css", "text/css; charset=utf-8"),
+                  "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                  "/mark.svg": ("mark.svg", "image/svg+xml")}
+        if path in static:
+            file, mime = static[path]
+            return self.send_file(STATIC / file, mime)
+        if path == "/api/status":
+            return self.send_json(server.status())
+        if path == "/api/library":
+            return self.send_json(dict(server.status(), clips=server.archive.clips(),
+                                       roots=server.archive.roots(), exports=str(server.media.exports)))
+        match = re.fullmatch(r"/(video|poster|thumb|tracks)/([^/]+)", path)
+        if match:
+            kind, key = match.groups()
+            clip = self.clip(key)
+            if kind == "video":
+                return self.send_file(Path(clip["path"]), "video/mp4")
+            if kind == "tracks":
+                return self.send_json(server.media.tracks(clip))
+            method = server.media.poster if kind == "poster" else server.media.thumbnail
+            return self.send_file(method(clip), "image/jpeg")
+        raise FileNotFoundError
+
+    def write(self, path, body):
+        server = self.server
+        if path == "/api/analyze":
+            if body.get("batch") is True:
+                if server.scanning:
+                    raise ValueError("请等待目录扫描结束。")
+                return server.analysis.start(rematch=body.get("rematch") is True)
+            return server.analysis.start(self.clip(body.get("id"))["id"])
+        if path == "/api/pause":
+            return server.analysis.pause()
+        if path == "/api/scan":
+            return server.rescan()
+        if path == "/api/discover":
+            return server.archive.discover()
+        if path == "/api/choose":
+            return {"path": choose_folder()}
+        if path == "/api/roots":
+            if not isinstance(body.get("roots"), list):
+                raise ValueError("无效的目录列表。")
+            return server.rescan(body["roots"])
+        if path == "/api/exports":
+            reveal(server.media.exports)
+            return {}
+        if path == "/api/result":
+            job = server.status()["job"]
+            if job.get("state") != "done":
+                raise FileNotFoundError
+            reveal(Path(job["path"]))
+            return {}
+        clip = self.clip(body.get("id"))
+        if path == "/api/cuts":
+            return suggestions(clip, server.archive.analysis(clip["id"]),
+                               body.get("before", 4), body.get("after", 1.5))
+        if path == "/api/edit":
+            result = server.archive.update(clip["id"], body.get("fields"))
+            if result is None:
+                raise FileNotFoundError
+            with server.lock:
+                server.revision += 1
+            return result
+        if path == "/api/export":
+            return server.export(clip, body)
+        if path == "/api/reveal":
+            reveal(Path(clip["path"]))
+            return {}
+        raise FileNotFoundError
+
+    def handle_request(self):
+        try:
+            origin = self.headers.get("Origin")
+            if (self.headers.get("Host") != self.server.host or
+                    (origin and origin != self.server.url) or
+                    self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")):
+                return self.send_json({"error": "仅限本机访问。"}, 403)
+            path = urlsplit(self.path).path
+            self.server.last_access = time.monotonic()
+            if self.command != "POST":
+                return self.read(path)
+            if origin != self.server.url or self.headers.get_content_type() != "application/json":
+                return self.send_json({"error": "拒绝跨站操作。"}, 403)
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 65536:
+                raise ValueError("请求长度无效。")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("请求体无效。")
+            self.send_json(self.write(path, body))
+        except (ConnectionError, TimeoutError):
+            return
+        except FileNotFoundError:
+            self.send_json({"error": "找不到文件，请重新扫描。"}, 404)
+        except (ValueError, RuntimeError) as exc:
+            self.send_json({"error": str(exc)}, 400)
+        except Exception:
+            logging.exception("Request failed")
+            self.send_json({"error": "暂时无法处理，请检查源文件是否可用。"}, 500)
+
+    do_GET = do_HEAD = do_POST = handle_request
+
+
+def existing_library(port):
+    """Only reuse a listener that identifies itself as this app."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", "/api/status")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        status = json.loads(response.read(16384))
+        return isinstance(status, dict) and status.get("app") == "Clip Archive"
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--port", type=int, default=PORT)
+    args.add_argument("--no-browser", action="store_true", help="Start without opening a tab")
+    args.add_argument("--stay-open", action="store_true", help="Keep serving after all tabs are closed")
+    args.add_argument("--data", type=Path, default=DATA)
+    args.add_argument("--choose", type=Path, help=argparse.SUPPRESS)
+    opts = args.parse_args()
+    if opts.choose:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        selected = filedialog.askdirectory(parent=root, title="选择录像目录", mustexist=True)
+        root.destroy()
+        opts.choose.write_text(selected or "", encoding="utf-8")
+        return
+    opts.data.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=opts.data / "app.log", encoding="utf-8", level=logging.WARNING)
+    try:
+        server = Server(opts.data, opts.port)
+    except OSError as exc:
+        if exc.errno not in (errno.EADDRINUSE, 10048) or opts.no_browser:
+            raise
+        # Repeated double-clicks should reopen the running library.
+        if existing_library(opts.port):
+            webbrowser.open(f"http://127.0.0.1:{opts.port}/")
+            return
+        server = Server(opts.data, 0)
+    with server:
+        server.rescan()
+        if not opts.no_browser:
+            webbrowser.open(server.url + "/")
+        server.timeout = 1
+        while True:
+            server.handle_request()
+            now = time.monotonic()
+            if (not opts.stay_open and now - server.last_access > 600
+                    and server.job.get("state") != "running"
+                    and server.analysis.status()["state"] != "running"):
+                break
+            if not server.scanning and now - server.last_scan > 120 and now - server.last_access < 120:
+                server.rescan()
+
+
+if __name__ == "__main__":
+    main()

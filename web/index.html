@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip Archive · 高光库</title>
+<link rel="icon" href="/mark.svg">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<aside>
+  <div class="brand"><img src="/mark.svg" alt=""><b>Clip Archive</b></div>
+  <nav>
+    <h3>片段库</h3>
+    <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
+    <button data-nav="favorite"><i data-icon="heart"></i>我的收藏<small></small></button>
+    <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
+    <button data-nav="duplicate"><i data-icon="layers"></i>重复片段<small></small></button>
+    <h3>游戏</h3>
+    <button data-nav="apex"><span class="game apex"><i data-icon="apex"></i></span>Apex Legends<small></small></button>
+    <button data-nav="r6" title="Rainbow Six Siege"><span class="game r6" aria-hidden="true">6</span>R6 Siege<small></small></button>
+    <h3>录制来源</h3>
+    <button data-nav="Medal"><i data-icon="medal"></i>Medal<small></small></button>
+    <button data-nav="Outplayed"><i data-icon="outplayed"></i>Outplayed<small></small></button>
+  </nav>
+  <section class="storage">
+    <div><i data-icon="drive"></i>本地录像<span id="totalSize"></span></div>
+    <div class="meter"><span id="used"></span></div>
+    <p id="storageLabel"></p>
+  </section>
+  <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
+  <div class="credit">开发者 <b>往事却寻</b></div>
+</aside>
+<main>
+  <header>
+    <div class="mobile-brand"><img src="/mark.svg" alt="">Clip Archive</div>
+    <label class="search"><i data-icon="search"></i><input id="query" type="search" autocomplete="off" aria-label="搜索高光" placeholder="搜索片段、游戏、地图或角色…"><kbd>Ctrl K</kbd></label>
+    <div class="spacer"></div>
+    <span id="sync">正在连接</span>
+    <button class="square" id="rescan" title="重新扫描" aria-label="重新扫描"><i data-icon="refresh"></i></button>
+    <button class="outline" id="aiOpen" aria-label="画面分析" title="本地画面分析"><i data-icon="bolt"></i><span>画面分析</span></button>
+    <button class="outline" id="folders"><i data-icon="folderPlus"></i>录像目录</button>
+  </header>
+  <div class="content">
+    <section id="spotlight" hidden aria-label="高光回放"></section>
+    <div class="library-head">
+      <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
+      <div class="spacer"></div>
+      <button class="outline" id="filter"><i data-icon="filter"></i><span>筛选</span></button>
+      <label class="outline sort"><i data-icon="sort"></i>
+        <select id="sort" aria-label="排序">
+          <option value="recent">最新录制</option><option value="oldest">最早录制</option>
+          <option value="kills">击杀最多</option><option value="longest">时长最长</option>
+          <option value="shortest">时长最短</option><option value="size">体积最大</option>
+        </select><i data-icon="down"></i>
+      </label>
+      <div class="views">
+        <button class="on" data-layout="grid" title="网格视图" aria-label="网格视图"><i data-icon="grid"></i></button>
+        <button data-layout="list" title="列表视图" aria-label="列表视图"><i data-icon="list"></i></button>
+      </div>
+    </div>
+    <div id="filters" hidden>
+      <label>游戏<select id="game"><option value="">全部游戏</option><option value="apex">Apex Legends</option><option value="r6">Rainbow Six Siege</option></select></label>
+      <label>录制来源<select id="source"><option value="">全部来源</option><option>Medal</option><option>Outplayed</option><option>本地</option></select></label>
+      <label>地图<select id="map"></select></label>
+      <label>角色 / 干员<select id="character"></select></label>
+      <label>击杀数<select id="kills"><option value="">不限</option><option value="1">至少 1 杀</option><option value="2">至少 2 杀</option><option value="3">至少 3 杀</option><option value="4">至少 4 杀</option><option value="5">至少 5 杀</option><option value="unknown">未标注</option></select></label>
+      <button id="reset" class="outline">重置</button>
+    </div>
+    <div id="cards"></div>
+    <section id="empty"><i data-icon="library"></i><h2>正在读取高光库…</h2></section>
+    <footer hidden><button id="prevPage" class="outline"><i data-icon="left"></i>上一页</button><span id="page"></span><button id="nextPage" class="outline">下一页<i data-icon="right"></i></button></footer>
+  </div>
+</main>
+<dialog id="editor" aria-label="查看与编辑片段">
+  <div class="dialog-head"><b id="clipTitle"></b><button id="fav" class="square" title="收藏"></button><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <div class="workspace">
+    <div class="screen">
+      <video id="player" controls playsinline preload="metadata"></video>
+      <p id="videoError" hidden>当前浏览器无法播放此视频。可在资源管理器中打开原片，或导出为 H.264 格式。</p>
+      <section class="auto">
+        <div class="row">
+          <strong><i data-icon="bolt"></i>自动剪辑</strong>
+          <span id="cutStatus"></span>
+          <span class="spacer"></span>
+          <div class="row" id="padding">
+            <label>击杀前<select id="before"><option value="3">3 秒</option><option value="4" selected>4 秒</option><option value="5">5 秒</option></select></label>
+            <label>击杀后<select id="after"><option value="1">1 秒</option><option value="1.5" selected>1.5 秒</option><option value="2">2 秒</option></select></label>
+          </div>
+          <button id="analyze" class="outline">分析画面</button>
+        </div>
+        <div id="cuts"></div>
+        <p id="cutHint"></p>
+      </section>
+      <div class="trim-head"><strong><i data-icon="cut"></i>裁剪片段</strong><span id="length"></span><button id="allTime">重置</button></div>
+      <div id="timeline">
+        <div class="trail"><div id="selection"></div><div id="needle"></div></div>
+        <input type="range" id="inPoint" min="0" step="0.01" aria-label="片段起点">
+        <input type="range" id="outPoint" min="0" step="0.01" aria-label="片段终点">
+      </div>
+      <div class="trim-actions">
+        <button id="markIn" title="将当前位置设为起点">设起点</button>
+        <input type="number" id="start" step="0.01" min="0" aria-label="开始秒数"><span>秒</span>
+        <span>—</span>
+        <input type="number" id="end" step="0.01" min="0" aria-label="结束秒数"><span>秒</span>
+        <button id="markOut" title="将当前位置设为终点">设终点</button>
+        <div class="spacer"></div><button id="preview" class="outline"><i data-icon="play"></i>预览选段</button>
+      </div>
+    </div>
+    <div class="detail">
+      <div id="info"></div>
+      <div id="suggest" hidden></div>
+      <form id="labels">
+        <label>标题<input id="title" required maxlength="240"></label>
+        <label>地图<input id="editMap" maxlength="80" placeholder="未标注" list="maps"></label><datalist id="maps"></datalist>
+        <div class="pair">
+          <label>角色 / 干员<input id="editCharacter" maxlength="80" placeholder="未标注" list="characters"></label><datalist id="characters"></datalist>
+          <label>击杀数<input id="editKills" type="number" min="0" max="999" placeholder="—"></label>
+        </div>
+        <div class="row"><button type="button" id="reveal" class="subtle"><i data-icon="folder"></i>原文件</button><div class="spacer"></div><button class="outline" type="submit" id="save">保存信息</button></div>
+      </form>
+      <section class="export-form">
+        <h2>导出到本机</h2>
+        <div class="pair">
+          <label>音频<select id="audio"><option value="0">默认音轨</option></select></label>
+          <label>大小上限<select id="limit"><option value="10">10 MB</option><option value="25">25 MB</option><option value="50">50 MB</option><option value="100">100 MB</option><option value="500">500 MB</option></select></label>
+        </div>
+        <button id="export" class="solid"><i data-icon="download"></i>导出 Discord 版</button>
+        <p>MP4 · H.264　保留原片，不会自动发送</p>
+      </section>
+      <div id="insideJob"></div>
+    </div>
+  </div>
+</dialog>
+<dialog id="analysisDialog" aria-label="本地画面分析">
+  <div class="dialog-head"><b>本地画面分析</b><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <section class="panel">
+    <div class="row"><strong id="phase"></strong><span class="spacer"></span><span id="totalProgress"></span></div>
+    <progress id="taskProgress" value="0" max="1"></progress>
+    <p id="taskName"></p>
+    <div id="figures"></div>
+    <button id="seePending" class="outline" hidden></button>
+    <p id="aiInfo">先从有标签的本地录像学习头像、干员图标和地图特征，再分两轮匹配关键帧、检查缺失的击杀数。同一录像可能参与两轮。大库可能需要数小时，可随时暂停并从已完成的任务继续。</p>
+    <p>高可信结果只填空缺，候选项可在播放器确认。用户手动保存的信息始终优先。没有可用参考或画面证据时会留空。</p>
+    <label id="retryOption"><input type="checkbox" id="rematch">添加新标注后，重新匹配仍缺失的地图和角色</label>
+    <p class="error" id="aiError"></p>
+    <div class="row"><button class="subtle" id="seeLabels">查看已补全片段</button><div class="spacer"></div><button class="solid" id="runBatch">补全缺失标签</button></div>
+    <div class="credit">Clip Archive　·　开发者 <b>往事却寻</b></div>
+  </section>
+</dialog>
+<dialog id="settings" aria-label="录像目录">
+  <div class="dialog-head"><b>录像目录</b><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <section>
+    <p>启动时和使用期间每两分钟自动扫描 Apex 与 R6 录像。移除目录会隐藏对应片段，原文件保留。</p>
+    <div id="rootList"></div>
+    <div class="row"><input id="rootInput" placeholder="粘贴本地文件夹路径" aria-label="录像目录路径"><button id="add" class="outline">添加</button><button id="browse" class="outline">浏览…</button></div>
+    <div class="row"><button class="subtle" id="detect"><i data-icon="refresh"></i>自动查找</button><div class="spacer"></div><button class="solid" id="saveRoots">保存并扫描</button></div>
+    <p class="error" id="rootError" role="alert"></p>
+  </section>
+</dialog>
+<div id="outsideJob"></div><div id="message" role="status" hidden></div>
+</body>
+</html>

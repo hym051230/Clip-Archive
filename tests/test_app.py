@@ -1,0 +1,158 @@
+"""End-to-end requests against an isolated library on a temporary loopback port."""
+
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+import time
+import unittest
+
+import imageio_ffmpeg
+
+from app import Server, existing_library
+
+
+class HTTPTests(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.base = Path(scratch.name).resolve()
+        self.root = self.base / "Outplayed"
+        self.video = self.root / "Apex Legends" / "测试.mp4"
+        self.video.parent.mkdir(parents=True)
+        subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(self.video),
+        ], check=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        server = Server(self.base / "data", port=0)
+        self.addCleanup(server.server_close)
+        server.archive.set_roots([str(self.root)])
+        server.archive.scan()
+        self.clip_id = server.archive.clips()[0]["id"]
+        self.port = server.server_port
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.shutdown)
+
+    def request(self, path, payload=None, headers=None, expected=200):
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=15)
+        post = payload is not None
+        defaults = {"Host": f"127.0.0.1:{self.port}"}
+        if post:
+            defaults.update({"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"})
+        try:
+            connection.request("POST" if post else "GET", path,
+                               json.dumps(payload) if post else None, {**defaults, **(headers or {})})
+            response = connection.getresponse()
+            data = response.read()
+            self.assertEqual(response.status, expected, (path, data[:200]))
+            return response.headers, data
+        finally:
+            connection.close()
+
+    def api(self, path, payload=None):
+        return json.loads(self.request(path, payload)[1])
+
+    def test_library_and_media(self):
+        library = self.api("/api/library")
+        self.assertEqual(library["roots"], [str(self.root)])
+        clip, = library["clips"]
+        self.assertEqual((clip["id"], clip["game"], clip["source"]), (self.clip_id, "apex", "Outplayed"))
+        self.assertAlmostEqual(clip["duration"], 2, delta=0.08)
+        self.assertEqual(len(self.api(f"/tracks/{self.clip_id}")), 1)
+        for route in ("thumb", "poster"):
+            headers, cover = self.request(f"/{route}/{self.clip_id}")
+            self.assertEqual(headers.get_content_type(), "image/jpeg")
+            self.assertTrue(cover.startswith(b"\xff\xd8\xff"))
+
+    def test_analyze_then_list_cuts_without_hud(self):
+        payload = {"id": self.clip_id}
+        self.api("/api/analyze", payload)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            state = self.api("/api/status")["analysis"]
+            if state["state"] != "running":
+                break
+            time.sleep(.05)
+        self.assertEqual(state["state"], "done", state)
+        response = self.api("/api/cuts", payload)
+        self.assertTrue(response["clip"]["analyzed"])
+        self.assertIsNone(response["clip"]["kills"])
+        self.assertEqual(response["cuts"], [])
+
+    def test_stream_and_seek(self):
+        path = f"/video/{self.clip_id}"
+        video = self.video.read_bytes()
+        headers, body = self.request(path)
+        self.assertEqual(headers.get_content_type(), "video/mp4")
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertEqual(body, video)
+        for spec, start, end in (("7-21", 7, 22), ("32-", 32, len(video)), ("-12", len(video) - 12, len(video))):
+            with self.subTest(spec=spec):
+                headers, chunk = self.request(path, headers={"Range": "bytes=" + spec}, expected=206)
+                self.assertEqual(headers["Content-Range"], f"bytes {start}-{end - 1}/{len(video)}")
+                self.assertEqual(chunk, video[start:end])
+        for spec in (f"{len(video)}-", "21-7", "-0", "invalid"):
+            headers, _ = self.request(path, headers={"Range": "bytes=" + spec}, expected=416)
+            self.assertEqual(headers["Content-Range"], f"bytes */{len(video)}")
+
+    def test_forbidden_and_unknown_requests(self):
+        self.request("/api/library", headers={"Host": "wrong.invalid"}, expected=403)
+        self.request("/api/library", headers={"Sec-Fetch-Site": "cross-site"}, expected=403)
+        payload = {"id": self.clip_id, "fields": {"favorite": True}}
+        self.request("/api/edit", payload, headers={"Origin": "https://wrong.invalid"}, expected=403)
+        self.request("/api/edit", payload, headers={"Content-Type": "text/plain"}, expected=403)
+        self.assertFalse(self.api("/api/library")["clips"][0]["favorite"])
+        for path in ("/video/" + "0" * 24, "/api/unknown", "/../app.py"):
+            self.request(path, expected=404)
+
+    def test_running_library_and_static_files(self):
+        self.assertTrue(existing_library(self.port))
+        for path, token in (("/", b"Clip Archive"), ("/app.js", b"openClip"),
+                            ("/style.css", b"#spotlight"), ("/mark.svg", b"<svg")):
+            headers, data = self.request(path)
+            self.assertIn(token, data)
+            self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+
+    def test_edit_and_rescan(self):
+        fields = {"title": "最后一队", "favorite": True, "kills": 3}
+        result = self.api("/api/edit", {"id": self.clip_id, "fields": fields})
+        for name, value in fields.items():
+            self.assertEqual(result[name], value)
+        self.request("/api/edit", {"id": self.clip_id, "fields": {"path": "other.mp4"}}, expected=400)
+        (self.root / "R6.mp4").write_bytes(self.video.read_bytes())
+        status = self.api("/api/scan", {})
+        deadline = time.monotonic() + 10
+        while status["scanning"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+            status = self.api("/api/status")
+        self.assertFalse(status["scanning"])
+        self.assertFalse(status["error"])
+        clips = self.api("/api/library")["clips"]
+        self.assertEqual(len(clips), 2)
+        self.assertTrue(clips[0]["duplicate"])
+        self.assertEqual(clips[0]["duplicate"], clips[1]["duplicate"])
+        self.assertTrue(next(c for c in clips if c["id"] == self.clip_id)["favorite"])
+
+    def test_export_progress_and_completion(self):
+        original = self.video.read_bytes()
+        request = {"id": self.clip_id, "start": 0.25, "end": 1.5, "limit": 10, "audio": 0}
+        self.request("/api/export", dict(request, audio=True), expected=400)
+        job = self.api("/api/export", request)
+        self.assertEqual(job["state"], "running")
+        deadline = time.monotonic() + 20
+        while job["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            job = self.api("/api/status")["job"]
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["progress"], 1)
+        output = Path(job["path"])
+        self.assertEqual(output.parent, self.base / "data" / "exports")
+        self.assertTrue(0 < output.stat().st_size <= 10_000_000)
+        self.assertEqual(output.stat().st_size, job["size"])
+        self.assertEqual(self.video.read_bytes(), original)

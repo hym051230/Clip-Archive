@@ -1,0 +1,644 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const paths = {
+  search:'M17 17l4 4 M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0',
+  folder:'M3 6q0-2 2-2h5l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6Z',
+  folderPlus:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6Z M9 13.5h6 M12 10.5v6',
+  drive:'M2 13l3-9h14l3 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z M2 13h20 M6 16.5h.4 M10 16.5h.4',
+  external:'M8 5H4v15h15v-4 M13 4h7v7 M20 4 10 14',
+  refresh:'M20 10a8 8 0 0 0-14-4L3 9 M3 4v5h5 M4 14a8 8 0 0 0 14 4l3-3 M16 15h5v5',
+  library:'M3 8q0-2 2-2h14q2 0 2 2v11q0 2-2 2H5q-2 0-2-2z M6 2.5h12 M10 10.5l5 3-5 3z',
+  layers:'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+  heart:'M20.6 5.8a5.5 5.5 0 0 0-7.8 0l-.8.9-.9-.9a5.5 5.5 0 0 0-7.8 7.8l8.7 8 8.6-8a5.5 5.5 0 0 0 0-7.8Z',
+  grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',
+  filter:'M3 7h4m5 0h9M3 17h9m5 0h4 M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  sort:'M3 6h12 M3 12h9 M3 18h5 M18 9v11l-3-3 M21 17l-3 3',
+  down:'m6 9 6 6 6-6', left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7', x:'M6 6l12 12 M18 6 6 18',
+  play:'M6 4q0-1.5 1.5-.7l13 8q1 .7 0 1.4l-13 8Q6 21.5 6 20Z',
+  cut:'M21 4 8.6 16.4M9 8.5l3 3m3 3 6 6 M10 6.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M10 18a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  download:'M12 3v12m-5-5 5 5 5-5 M3 15v4q0 2 2 2h14q2 0 2-2v-4',
+  target:'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12 1v5m0 12v5M1 12h5m12 0h5M11 12h2',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6v6l4 2',
+  calendar:'M3 6q0-2 2-2h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2z M3 10h18M7 2v4m10-4v4',
+  apex:'M12 2 1 21h7l2-3H7L12 9l5 9h-3l2 3h7z',
+  medal:'M3 4h6l3 5 3-5h6l-5 8a6 6 0 1 1-8 0z M14.4 16a2.4 2.4 0 1 0-4.8 0 2.4 2.4 0 1 0 4.8 0',
+  outplayed:'M12 1a11 11 0 1 0 0 22 11 11 0 1 0 0-22 M10 7l7 5-7 5z',
+  bolt:'M14 1 3 14h8l-1 9 11-13h-8z'
+};
+const icon = name => `<svg class="icon ${name}" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${paths[name]}"/></svg>`;
+all('i[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = n => n.toLocaleString('en-US');
+const two = n => String(n).padStart(2,'0');
+const gameName = c => c.game === 'r6' ? 'Rainbow Six Siege' : 'Apex Legends';
+const size = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
+function time(n) {
+  const t = Math.floor(n);
+  return (t >= 3600 ? `${Math.floor(t/3600)}:` : '') + two(Math.floor(t/60)%60) + ':' + two(t%60);
+}
+function date(c, full=false) {
+  const d = new Date(c.mtime*1000);
+  return (full ? d.getFullYear()+'.' : '') + `${two(d.getMonth()+1)}.${two(d.getDate())}  ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+async function api(route, body) {
+  const r = await fetch('/api/' + route, body === undefined ? {} :
+    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+let toastTimer;
+function toast(text) {
+  const el = $('message');
+  (document.querySelector('dialog[open]') || document.body).append(el);
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.hidden = true, 2900);
+}
+const handle = error => toast(error instanceof TypeError ? '连接已中断，请重新启动 Clip Archive。' : error.message);
+const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补全',duplicate:'重复片段',apex:'Apex Legends',r6:'Rainbow Six Siege',Medal:'Medal',Outplayed:'Outplayed'};
+sections.pending='待确认标签';
+const fields = ['game','source','map','character','kills'];
+const pageSize = 48;
+let clips = [], roots = [], revision = -1, section = 'all', page = 1, featured = 0;
+let active, selectedEnd, currentJob = {}, dismissed = false, scanning = false;
+const matchesSection = (c,key) => key === 'all' || (key === 'favorite' && c.favorite) ||
+  (key === 'vision' && Object.keys(c.vision||{}).length>0) ||
+  (key === 'pending' && c.pending) ||
+  (key === 'duplicate' && c.duplicate) || c.game === key || c.source === key;
+const heart = c => `<button class="heart-btn ${c.favorite?'saved':''}" data-fav="${c.id}" aria-label="${c.favorite?'取消收藏':'收藏'}" title="${c.favorite?'取消收藏':'收藏'}">${icon('heart')}</button>`;
+const badge = c => `<span class="game ${c.game}">${c.game === 'apex'?icon('apex'):'6'}</span>`;
+const sourceIcon = c => icon(c.source === '本地'?'drive':c.source.toLowerCase());
+const kills = c => c.kills == null ? '' : `<span class="stat">${icon('target')}${c.kills} 击杀</span>`;
+const imageUrl = (c,kind) => `/${kind}/${c.id}?v=${c.mtime}`;
+function updateSidebar() {
+  all('[data-nav]').forEach(b => {
+    const key = b.dataset.nav;
+    b.classList.toggle('current', key === section);
+    b.querySelector('small').textContent = num(clips.filter(c => matchesSection(c,key)).length);
+  });
+  const bytes = clips.reduce((n,c) => n+c.size, 0);
+  const hours = clips.reduce((n,c) => n+c.duration, 0)/3600;
+  $('totalSize').textContent = size(bytes);
+  $('used').style.width = (100*clips.filter(c => c.game === 'apex').reduce((n,c) => n+c.size,0)/(bytes||1))+'%';
+  $('storageLabel').textContent = `${num(clips.length)} 个片段  ·  ${hours.toFixed(1)} 小时`;
+  $('storageLabel').parentElement.title = '按体积分布 · 绿色为 Apex，蓝色为 R6';
+}
+function choices() {
+  for (const key of ['map','character']) {
+    const valid = clips.filter(c => (!['apex','r6'].includes(section) || c.game===section) && (!$('game').value || c.game===$('game').value));
+    const values = [...new Set(valid.map(c=>c[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+    const select = $(key), previous = select.value;
+    select.replaceChildren(new Option(key==='map'?'全部地图':'全部角色',''), ...values.map(s=>new Option(s,s)));
+    if (values.includes(previous)) select.value = previous;
+  }
+}
+function renderHero(results) {
+  const hero = $('spotlight');
+  hero.hidden = !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || fields.some(k=>!$(k).disabled && $(k).value);
+  if (hero.hidden) return;
+  // Interleave both games for the carousel, keeping the newest recording first.
+  const picks = [results[0], results.find(c=>c.game!==results[0].game), results.find(c=>c.favorite), ...results.slice(0,5)];
+  const group = [...new Set(picks.filter(Boolean))].slice(0,5);
+  featured %= group.length;
+  const c = group[featured];
+  const meta = [date(c,true), c.map, c.character].filter(Boolean).map(esc).join(' <em>·</em> ');
+  hero.innerHTML = `
+    <img class="cover" src="${imageUrl(c,'poster')}" alt="" fetchpriority="high">
+    <div class="hero-body">
+      <div class="eyebrow">${icon('bolt')}高光回放<span></span>${sourceIcon(c)}${esc(c.source)}</div>
+      <div class="hero-title ${c.game}">${gameName(c)}</div>
+      <div class="hero-meta">${meta}${c.kills == null?'':` <em>·</em> ${kills(c)}`}<em>·</em>${icon('clock')}${time(c.duration)}</div>
+      <div class="row">
+        <button class="solid" data-play="${c.id}">${icon('play')}播放片段</button>
+        <button class="glass" data-trim="${c.id}">${icon('cut')}裁剪导出</button>${heart(c)}
+      </div>
+    </div>
+    ${group.length>1?`<div class="carousel"><div class="dots">${group.map((_,i)=>`<button aria-label="第 ${i+1} 条回放" class="${i===featured?'active':''}" data-slide="${i}"></button>`).join('')}</div>
+      <button class="glass" data-slide="${(featured+group.length-1)%group.length}" aria-label="上一条">${icon('left')}</button>
+      <button class="glass" data-slide="${(featured+1)%group.length}" aria-label="下一条">${icon('right')}</button></div>`:''}`;
+}
+function card(c) {
+  const labels = [c.map, c.character].filter(s=>s && !c.title.toLowerCase().includes(s.toLowerCase())).map(esc);
+  if(!labels.length && !/\d\d:\d\d/.test(c.title)) labels.push(date(c));
+  const group = section==='duplicate' ? `<span>组 ${esc(c.duplicate.slice(0,6))}</span>` : '';
+  return `<article>
+    <button class="card" data-play="${c.id}">
+      <span class="still">
+        <img loading="lazy" decoding="async" src="${imageUrl(c,'thumb')}" alt="">
+        <span class="source-tag">${sourceIcon(c)}${esc(c.source)}</span>
+        <span class="duration">${Object.keys(c.vision||{}).length?icon('bolt'):''}${time(c.duration)}</span>
+        <span class="play-on-hover">${icon('play')}</span>
+      </span>
+      <span class="caption">
+        <b title="${esc(c.title)}">${badge(c)}<span>${esc(c.title)}</span></b>
+        <span class="subline">${group}${labels.length?`<span>${labels.join(' · ')}</span>`:''}${kills(c)}<span>${size(c.size)}</span></span>
+      </span>
+    </button>
+    ${heart(c)}
+    <button class="clip-cut" data-trim="${c.id}" title="裁剪导出" aria-label="裁剪导出">${icon('cut')}</button>
+  </article>`;
+}
+function draw() {
+  const terms = $('query').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = clips.filter(c => {
+    if (!matchesSection(c,section)) return false;
+    if (fields.some(k => $(k).value && (k==='kills' ?
+        ($(k).value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number($(k).value)) :
+        $(k).value!==c[k]))) return false;
+    if (!terms.length) return true;
+    const tags = [c.title, c.map, c.character, c.game, gameName(c), c.game==='r6'?'彩虹六号 围攻 彩六':'Apex 英雄', c.source,
+      c.character==='Axle'?'Overdrive':'',
+      c.path.split(/[\\/]/).pop(), c.kills==null?'':`${c.kills}杀 ${c.kills}击杀 ${c.kills}k`, date(c,true)].join(' ').toLowerCase();
+    return terms.every(t=>tags.includes(t));
+  });
+  const sorts = {
+    oldest:(a,b)=>a.mtime-b.mtime, kills:(a,b)=>(b.kills??-1)-(a.kills??-1),
+    longest:(a,b)=>b.duration-a.duration, shortest:(a,b)=>a.duration-b.duration, size:(a,b)=>b.size-a.size
+  };
+  if (sorts[$('sort').value]) rows.sort(sorts[$('sort').value]);
+  if (section==='duplicate') rows.sort((a,b)=>a.duplicate.localeCompare(b.duplicate));
+  const pages = Math.max(1,Math.ceil(rows.length/pageSize));
+  page = Math.max(1,Math.min(page,pages));
+  const n = fields.filter(k=>!$(k).disabled && $(k).value).length;
+  $('filter').querySelector('span').textContent = n ? `筛选 · ${n}` : '筛选';
+  $('filter').classList.toggle('highlight',!!n || !$('filters').hidden);
+  document.querySelector('h1').textContent = sections[section];
+  $('count').textContent = num(rows.length);
+  renderHero(rows);
+  $('cards').innerHTML = rows.slice((page-1)*pageSize,page*pageSize).map(card).join('');
+  $('empty').hidden = !!rows.length;
+  if (!rows.length) {
+    const empty = !clips.length, filtered = n || terms.length;
+    const message = empty ? (scanning?'正在扫描录像…':'还没有找到录像') : filtered ? '没有匹配的片段' :
+      section==='favorite'?'还没有收藏的片段':section==='duplicate'?'没有发现完全相同的录像':'暂无片段';
+    const action = empty?'<button class="outline" data-open-folders>选择录像目录</button>':
+      filtered?'<button class="outline" data-clear>清空筛选与搜索</button>':'<button class="outline" data-back>浏览全部高光</button>';
+    $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${action}`;
+  }
+  document.querySelector('footer').hidden = pages===1;
+  $('page').textContent = `${page} / ${pages}`;
+  $('prevPage').disabled = page===1;
+  $('nextPage').disabled = page===pages;
+}
+function resetFilters() {
+  fields.forEach(k=>$(k).value='');
+  $('query').value='';
+  $('sort').value='recent';
+  $('game').disabled = ['apex','r6'].includes(section);
+  $('source').disabled = ['Medal','Outplayed'].includes(section);
+  if ($('game').disabled) $('game').value=section;
+  if ($('source').disabled) $('source').value=section;
+  choices();
+  refreshView();
+}
+function refreshView() {
+  featured=0;
+  page=1;
+  draw();
+}
+function navigate(key) {
+  section=key;
+  $('filters').hidden=true;
+  updateSidebar();
+  resetFilters();
+  window.scrollTo(0,0);
+}
+function layout(mode) {
+  $('cards').className = mode;
+  all('[data-layout]').forEach(b => b.classList.toggle('on',b.dataset.layout===mode));
+  localStorage.setItem('layout',mode);
+}
+layout(localStorage.getItem('layout')==='list'?'list':'grid');
+$('filter').onclick = () => {
+  $('filters').hidden = !$('filters').hidden;
+  draw();
+};
+for(const key of [...fields,'sort']) $(key).onchange = () => {
+  if (key==='game') choices();
+  refreshView();
+};
+$('query').oninput = () => {refreshView(); window.scrollTo(0,0);};
+$('reset').onclick = resetFilters;
+$('prevPage').onclick = () => {page--;draw();window.scrollTo(0,0);};
+$('nextPage').onclick = () => {page++;draw();window.scrollTo(0,0);};
+document.addEventListener('keydown',e => {
+  if (!document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+    e.preventDefault(); $('query').select();
+  }
+});
+document.addEventListener('click', event => {
+  const b = event.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if ('nav' in d) navigate(d.nav);
+  if ('layout' in d) layout(d.layout);
+  if ('back' in d) navigate('all');
+  if ('clear' in d) resetFilters();
+  if ('openFolders' in d) openSettings();
+  if ('slide' in d) {featured=Number(d.slide);draw();}
+  if ('close' in d) b.closest('dialog').close();
+  if (d.fav) favorite(d.fav).catch(handle);
+  if (d.play || d.trim) openClip(d.play || d.trim, !!d.trim);
+});
+document.addEventListener('error', e => {
+  if (e.target.tagName==='IMG') {
+    e.target.hidden=true;
+    e.target.closest('.still')?.classList.add('missing');
+  }
+},true);
+
+// Only modified fields become local overrides. The recording software may add more tags later.
+async function edit(c,fields) {
+  const updated = await api('edit',{id:c.id, fields});
+  Object.assign(c, updated);
+  const row = clips.find(v=>v.id===c.id);
+  if (row) Object.assign(row,updated);
+  updateSidebar();
+  if ('map' in fields || 'character' in fields) choices();
+  draw();
+}
+async function favorite(key) {
+  const c=clips.find(v=>v.id===key);
+  if (!c) return;
+  await edit(c,{favorite:!c.favorite});
+  if (active?.id===key) {active.favorite=c.favorite;setHeart();}
+  toast(c.favorite?'已加入收藏':'已取消收藏');
+}
+function setHeart() {
+  $('fav').innerHTML=icon('heart');
+  $('fav').classList.toggle('saved',active.favorite);
+  $('fav').title=active.favorite?'取消收藏':'收藏';
+  $('fav').setAttribute('aria-label',$('fav').title);
+}
+$('fav').onclick=()=>favorite(active.id).catch(handle);
+$('reveal').onclick=()=>api('reveal',{id:active.id}).catch(handle);
+$('openExports').onclick=()=>api('exports',{}).catch(handle);
+$('labels').onsubmit=async e=>{
+  e.preventDefault();
+  const fields = {title:$('title').value.trim(), map:$('editMap').value.trim(),
+    character:$('editCharacter').value.trim(),kills:$('editKills').value===''?null:Number($('editKills').value)};
+  for (const key of Object.keys(fields)) if (fields[key]===active[key]) delete fields[key];
+  try {
+    if(Object.keys(fields).length) await edit(active,fields);
+    $('clipTitle').textContent=active.title;
+    await loadCuts();
+    toast('已保存到本地库');
+  } catch(error) {handle(error);}
+};
+const player=$('player');
+function openClip(id, trim) {
+  active = clips.find(c=>c.id===id);
+  if (!active) return;
+  const c=active;
+  $('clipTitle').textContent=c.title;
+  $('info').innerHTML=`${badge(c)} ${gameName(c)} <span>·</span> ${esc(c.source)}<br><span>${date(c,true)}　·　${size(c.size)}　·　${time(c.duration)}</span>`;
+  $('title').value=c.title;
+  $('editMap').value=c.map;
+  $('editCharacter').value=c.character;
+  $('editKills').value=c.kills??'';
+  for (const key of ['map','character']) {
+    const values=[...new Set(clips.filter(x=>x.game===c.game).map(x=>x[key]).filter(Boolean))];
+    $(key+'s').replaceChildren(...values.map(v=>new Option(v,v)));
+  }
+  $('reveal').title=c.path;
+  $('audio').replaceChildren(new Option('默认音轨','0'), new Option('静音','-1'));
+  $('limit').value = localStorage.getItem('limit') || '10';
+  setHeart();
+  selectedEnd=null;
+  $('videoError').hidden=true;
+  player.poster=imageUrl(c,'poster');
+  player.src='/video/'+id;
+  $('editor').showModal();
+  $('editor').scrollTop=0;
+  resetTime();
+  initCuts();
+  if (!trim) player.play().catch(()=>{});
+  fetch('/tracks/'+id).then(r=>r.json()).then(tracks=>{
+    if (active?.id!==id || !Array.isArray(tracks)) return;
+    const muted = $('audio').value==='-1';
+    $('audio').replaceChildren(...tracks.map((s,i)=>new Option(s,String(i))), new Option('静音','-1'));
+    if (muted) $('audio').value='-1';
+  }).catch(()=>{});
+  showJob();
+}
+$('editor').onclose=()=>{
+  waiting=null;
+  cutRequest++;
+  active=null;
+  player.pause();
+  player.removeAttribute('src');
+  player.removeAttribute('poster');
+  player.load();
+  showJob();
+};
+player.onerror=()=>{if(active) $('videoError').hidden=false;};
+player.onloadedmetadata=()=>{
+  if (active && !active.duration && Number.isFinite(player.duration)) {
+    active.duration=player.duration;
+    resetTime();
+  }
+};
+function resetTime() {
+  const max=Math.round(active.duration*100)/100;
+  for (const k of ['start','end','inPoint','outPoint']) $(k).max=max;
+  $('start').value=0;
+  $('end').value=max;
+  setTime('start',0,false);
+}
+function setTime(key, value, seek=true) {
+  all('#cuts .picked').forEach(b=>b.classList.remove('picked'));
+  const max=Number($('end').max);
+  const start = key==='start';
+  const lower = start ? 0 : Number($('start').value)+.1;
+  const upper = start ? Number($('end').value)-.1 : max;
+  const val=Math.max(0,Math.min(upper,Math.max(lower,Number(value)||0)));
+  $(key).value=Number(val.toFixed(2));
+  const a=Number($('start').value), b=Number($('end').value);
+  $('inPoint').value=a;
+  $('outPoint').value=b;
+  $('selection').style.left=(a/(max||1)*100)+'%';
+  $('selection').style.right=((1-b/(max||1))*100)+'%';
+  $('length').textContent=`已选 ${(b-a).toFixed(2)} 秒`;
+  selectedEnd=null;
+  if (seek) {player.pause();player.currentTime=val;}
+}
+for(const [key,range] of [['start','inPoint'],['end','outPoint']]){
+  $(key).onchange=e=>setTime(key,e.target.value);
+  $(range).oninput=e=>setTime(key,e.target.value);
+}
+$('markIn').onclick=()=>setTime('start',player.currentTime,false);
+$('markOut').onclick=()=>setTime('end',player.currentTime,false);
+$('allTime').onclick=resetTime;
+$('preview').onclick=()=>{
+  player.currentTime=Number($('start').value);
+  selectedEnd=Number($('end').value);
+  player.play().catch(()=>toast('无法预览此片段'));
+};
+player.ontimeupdate=()=>{
+  $('needle').style.left=Math.min(100,100*player.currentTime/(player.duration||1))+'%';
+  if(selectedEnd!==null && player.currentTime>=selectedEnd){
+    player.pause();
+    selectedEnd=null;
+  }
+};
+$('export').onclick=async()=>{
+  const body={id:active.id,start:Number($('start').value),end:Number($('end').value),limit:Number($('limit').value),audio:Number($('audio').value)};
+  localStorage.setItem('limit',body.limit);
+  $('export').disabled=true;
+  try {
+    currentJob=await api('export',body);
+    dismissed=false;
+    showJob();
+    schedule(300);
+  } catch(error){$('export').disabled=false;handle(error);}
+};
+function showJob() {
+  const inside=$('insideJob'), outside=$('outsideJob'), job=currentJob;
+  $('export').disabled=job.state==='running';
+  const host=active?inside:outside;
+  (active?outside:inside).replaceChildren();
+  if (!job.state || dismissed) {host.replaceChildren();return;}
+  const output=job.state==='running'?`<span>正在导出　${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
+    job.state==='done'?`<span>导出完成 · ${size(job.size)}</span><button class="subtle" data-result>查看文件 ${icon('external')}</button>`:
+      `<span class="error">${esc(job.error)}</span>`;
+  host.innerHTML=`<section class="job"><b>${esc(job.title)}</b>${output}${job.state==='running'?'':`<button class="square" data-dismiss aria-label="收起导出结果">${icon('x')}</button>`}</section>`;
+  host.querySelector('[data-result]')?.addEventListener('click',()=>api('result',{}).catch(handle));
+  host.querySelector('[data-dismiss]')?.addEventListener('click',()=>{dismissed=true;showJob();});
+}
+let pendingRoots=[];
+function showRoots() {
+  $('rootList').innerHTML=pendingRoots.map((s,i)=>`<div class="row">${icon('folder')}<span>${esc(s)}</span><button data-remove="${i}" class="square" aria-label="移除目录">${icon('x')}</button></div>`).join('');
+  all('[data-remove]').forEach(b=>b.onclick=()=>{pendingRoots.splice(Number(b.dataset.remove),1);showRoots();});
+}
+function openSettings() {
+  pendingRoots=[...roots];
+  $('rootError').textContent='';
+  $('rootInput').value='';
+  showRoots();
+  $('settings').showModal();
+}
+function addRoot(s) {
+  s=s.trim().replace(/^"|"$/g,'');
+  if (s && !pendingRoots.includes(s)) pendingRoots.push(s);
+  $('rootInput').value='';
+  showRoots();
+}
+$('folders').onclick=openSettings;
+$('add').onclick=()=>addRoot($('rootInput').value);
+$('rootInput').onkeydown=e=>{if(e.key==='Enter') $('add').click();};
+$('browse').onclick=async()=>{
+  $('browse').disabled=true;
+  try {addRoot((await api('choose',{})).path);}
+  catch(error){$('rootError').textContent=error.message;}
+  finally{$('browse').disabled=false;}
+};
+$('detect').onclick=async()=>{
+  try {for (const root of await api('discover',{})) addRoot(root);toast('已查找常用录制目录');}
+  catch(error){handle(error);}
+};
+$('saveRoots').onclick=async()=>{
+  addRoot($('rootInput').value);
+  try {
+    setStatus(await api('roots',{roots:pendingRoots}));
+    $('settings').close();
+    schedule(200);
+  } catch(error){$('rootError').textContent=error.message;}
+};
+$('rescan').onclick=async()=>{
+  try {setStatus(await api('scan',{}));schedule(250);}
+  catch(error){handle(error);}
+};
+let timer;
+function schedule(ms) {clearTimeout(timer);timer=setTimeout(poll,ms);}
+function setStatus(info) {
+  displayAnalysis(info.analysis || {state:'idle'});
+  scanning=info.scanning;
+  $('rescan').disabled=scanning;
+  $('rescan').classList.toggle('spin',scanning);
+  $('sync').textContent=info.error?'扫描失败':scanning?'扫描中':'已同步';
+  $('sync').classList.toggle('offline',!!info.error);
+  $('sync').title=info.error||'每两分钟自动扫描';
+  if (JSON.stringify(currentJob)!==JSON.stringify(info.job)) {
+    currentJob=info.job;
+    if (currentJob.state==='running') dismissed=false;
+    showJob();
+  }
+}
+async function poll() {
+  try {
+    const info=await api('status');
+    setStatus(info);
+    if (revision!==info.revision) {
+      const data=await api('library');
+      const changed=JSON.stringify(clips)!==JSON.stringify(data.clips);
+      clips=data.clips;
+      roots=data.roots;
+      $('openExports').title=data.exports;
+      if(changed || revision<0 || !clips.length) {updateSidebar();choices();draw();}
+      revision=data.revision;
+    }
+    schedule(scanning || currentJob.state==='running' || waiting ? 500 :
+      analysisState.state==='running' ? 1600 : 5000);
+  } catch(error) {
+    $('sync').textContent='连接中断';
+    $('sync').classList.add('offline');
+    $('sync').title='请重新启动 Clip Archive';
+    schedule(5000);
+  }
+}
+let analysisState={state:'idle'}, waiting=null, cutRequest=0;
+const labelNames={character:'角色',map:'地图',kills:'击杀'};
+const inputs={character:'editCharacter',map:'editMap',kills:'editKills'};
+const seconds=n=>`${time(Math.round(n*100)/100)}.${two(Math.round(n*100)%100)}`;
+function initCuts() {
+  waiting=null;
+  $('cutStatus').textContent='';
+  $('cuts').replaceChildren();
+  $('suggest').hidden=true;
+  $('cutHint').textContent='正在读取选段…';
+  $('padding').hidden=active.game!=='r6';
+  $('analyze').disabled=false;
+  $('analyze').textContent=active.analyzed?'重新分析':'分析画面';
+  loadCuts().catch(handle);
+}
+function applyCut(range, node) {
+  player.pause();
+  selectedEnd=null;
+  $('end').value=$('end').max;
+  setTime('start',range.start,false);
+  setTime('end',range.end,false);
+  player.currentTime=range.start;
+  all('#cuts button').forEach(b=>b.classList.toggle('picked',b===node));
+}
+function showLabels(data) {
+  const holder=$('suggest');
+  holder.replaceChildren();
+  for (const [key,result] of Object.entries(data.labels)) {
+    const auto=key in (data.clip.vision||{});
+    if (!(key in inputs) || (!auto && data.clip[key]!==null && data.clip[key]!=='')) continue;
+    const row=document.createElement('div');
+    row.className='row';
+    const tag=document.createElement('span');
+    tag.textContent=`${auto?'已补全':'待确认'} · ${labelNames[key]} ${result.value}`;
+    const detail=key==='kills'?'画面提示':`相似度 ${Math.round(100*result.score)}%`;
+    tag.title=`${detail} · ${result.reason}`;
+    const action=document.createElement('button');
+    action.className='subtle';
+    action.textContent=auto?'撤销':'采用';
+    action.onclick=async()=>{
+      const target=active;
+      action.disabled=true;
+      try {
+        const value=auto?(key==='kills'?null:''):result.value;
+        await edit(target,{[key]:value});
+        if(active?.id!==target.id) return;
+        $(inputs[key]).value=value??'';
+        await loadCuts();
+      } catch(error){handle(error);action.disabled=false;}
+    };
+    row.append(tag,action);
+    holder.append(row);
+  }
+  holder.hidden=!holder.childElementCount;
+}
+async function loadCuts(pick=false) {
+  const seq=++cutRequest;
+  const data=await api('cuts',{id:active.id,before:Number($('before').value),after:Number($('after').value)});
+  if(seq!==cutRequest || active?.id!==data.clip.id) return;
+  for (const [key,field] of Object.entries(inputs)) {
+    if ($(field).value===String(active[key]??'')) $(field).value=data.clip[key]??'';
+  }
+  Object.assign(active,data.clip);
+  showLabels(data);
+  $('cuts').replaceChildren();
+  const ranges=data.cuts.filter(c=>c.end-c.start>=.1);
+  for (const cut of ranges){
+    const b=document.createElement('button');
+    b.className='range';
+    b.innerHTML=`<b>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(cut.reason)}</span>`;
+    b.onclick=()=>applyCut(cut,b);
+    $('cuts').append(b);
+  }
+  if(pick && ranges.length){
+    const best=ranges.reduce((a,b)=>b.kills>a.kills?b:a);
+    applyCut(best,$('cuts').children[ranges.indexOf(best)]);
+  }
+  $('cutStatus').textContent=ranges.length?`${ranges.length} 段`:'';
+  $('analyze').textContent=active.analyzed?'重新分析':'分析画面';
+  const basic=active.game==='r6'?'间隔不超过 8 秒的连杀合并为一段。':'从首次伤害追踪到交战结束，保留中途前压。';
+  const hint=ranges.length?basic+' 点击选段可调整。':
+    active.analyzed?'未识别到可靠的战斗选段，可以手动标记起止点。':'没有可用的录制标记，点击「分析画面」查找战斗。';
+  $('cutHint').textContent=[hint,...(ranges.length?data.warnings:data.warnings.filter(w=>w.includes('排除')))].join(' ');
+}
+for(const key of ['before','after']) $(key).onchange=()=>loadCuts(true).catch(handle);
+$('analyze').onclick=async()=>{
+  const id=active.id;
+  $('analyze').disabled=true;
+  try {
+    const state=await api('analyze',{id});
+    if(active?.id!==id) return;
+    waiting=id;
+    displayAnalysis(state);
+    schedule(340);
+  } catch(error){handle(error);$('analyze').disabled=false;}
+};
+function displayAnalysis(s) {
+  analysisState=s;
+  const busy=s.state==='running';
+  const fraction=s.done/Math.max(1,s.total||0);
+  $('aiOpen').classList.toggle('busy',busy);
+  $('aiOpen').querySelector('span').textContent=busy?
+    `分析中 ${Math.floor(100*(s.batch&&s.total?fraction:s.progress))}%`:'画面分析';
+  if (waiting && active?.id===waiting) {
+    const current=s.id===waiting;
+    if(busy && (current || s.priority===waiting)){
+      $('cutStatus').textContent=current?`${s.phase} ${Math.floor(100*s.progress)}%`:'已优先排队';
+    } else {
+      const failed=s.failedId===waiting || s.state==='error';
+      waiting=null;
+      $('analyze').disabled=false;
+      $('cutStatus').textContent='';
+      if(failed) toast(s.error||'未能分析此片段');
+      else if(s.state==='paused') toast('已暂停');
+      else loadCuts(true).catch(handle);
+    }
+  }
+  if(!$('analysisDialog').open) return;
+  $('phase').textContent=busy?s.phase:({done:'已完成',paused:'已暂停',error:'分析中断'}[s.state]||'准备就绪');
+  $('totalProgress').textContent=s.total?`${num(s.done)} / ${num(s.total)} 项`:'';
+  $('taskProgress').value=busy?(s.batch && s.total?fraction:s.progress):(s.state==='done'?1:fraction||0);
+  $('taskName').textContent=busy?(s.title||'正在建立本机参考库…'):`本次新补全 ${s.filled||0} 个字段，失败 ${s.failed||0} 项`;
+  $('figures').innerHTML=Object.keys(inputs).map(k=>{
+    const n=clips.filter(c=>k in (c.vision||{})).length;
+    return `<div><b>${num(n)}</b>${labelNames[k]}补全</div>`;
+  }).join('');
+  $('aiError').textContent=s.error||'';
+  const pending=clips.filter(c=>c.pending).length;
+  $('seePending').hidden=!pending;
+  $('seePending').textContent=`查看 ${num(pending)} 条待确认片段`;
+  $('retryOption').hidden=busy;
+  $('runBatch').textContent=busy?'暂停分析':s.state==='paused'?'继续补全':'补全缺失标签';
+}
+$('aiOpen').onclick=()=>{
+  $('analysisDialog').showModal();
+  displayAnalysis(analysisState);
+  schedule(80);
+};
+$('seeLabels').onclick=()=>{$('analysisDialog').close();navigate('vision');};
+$('seePending').onclick=()=>{$('analysisDialog').close();navigate('pending');};
+$('runBatch').onclick=async()=>{
+  $('runBatch').disabled=true;
+  try {
+    const busy=analysisState.state==='running';
+    displayAnalysis(await api(busy?'pause':'analyze',{batch:true,rematch:$('rematch').checked}));
+    $('rematch').checked=false;
+    schedule(220);
+  } catch(error){handle(error);}
+  finally {$('runBatch').disabled=false;}
+};
+poll();
