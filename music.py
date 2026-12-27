@@ -73,8 +73,18 @@ def inspect(path):
             raise ValueError
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("请选取能正常解码且时长至少一秒的本地音频。") from exc
-    bpm, beats = pulse(np.frombuffer(result.stdout, dtype="<f4"))
-    return dict(name=path.name, duration=round(duration, 3), bpm=bpm, beats=beats)
+    samples = np.frombuffer(result.stdout, dtype="<f4")
+    if not np.isfinite(samples).all():
+        raise ValueError("请选取能正常解码且时长至少一秒的本地音频。")
+    bpm, beats = pulse(samples)
+    # Reuse the bounded mono decode. Equal-duration bins retain brief transients.
+    bins = min(3600, max(1, round(len(samples)*20/RATE)))
+    edges = np.arange(bins, dtype=np.int64)*len(samples)//bins
+    peaks = np.maximum.reduceat(np.abs(samples), edges)
+    if peaks.max() > 0:
+        peaks /= peaks.max()
+    return dict(name=path.name, duration=round(duration, 3), bpm=bpm, beats=beats,
+                peaks=[round(float(x), 4) for x in peaks], peakDuration=round(len(samples)/RATE, 3))
 
 
 class Soundtracks:

@@ -474,7 +474,7 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 #montage{width:min(1440px,95vw);height:min(948px,94dvh);overflow:hidden}
 #montage[open]{display:grid;grid-template-rows:58px minmax(0,1fr) auto}
 #montage .dialog-head{height:58px;gap:11px}
-#mixSummary,#mixScope,#mixCount,#mixBeat,#mixPage,#mixReady{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+#mixSummary,#mixScope,#mixBeat,#mixPage{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
 #mixSummary{color:var(--accent);font-size:13px}
 .mix-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
 .mix-stage{display:grid;grid-template-rows:minmax(0,52%) auto minmax(0,1fr);min-width:0;min-height:0;padding:20px 22px 0;background:#0c0e11}
@@ -488,34 +488,17 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 .mix-transport{padding:12px 0 14px;border-bottom:1px solid var(--line);gap:14px}
 .mix-transport>div{min-width:0}
 .mix-transport strong,.mix-stage h2,#mixSettings legend{font-size:14px;font-weight:600}
-#mixNow,.mix-watch b,.mix-watch small,.mix-option b,.mix-option small,#mixMusic span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#mixNow,.mix-option b,.mix-option small,#mixMusic span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mix-transport p,#mixSettings p,.mix-browse p,#mixNotice{font-size:12px;line-height:1.6;margin:4px 0 0;color:var(--dim)}
 #mixPlay{min-width:108px}
 #mixPlay .icon{width:13px;color:var(--accent)}
-.mix-sequence{display:flex;flex-direction:column;min-height:0}
-.mix-sequence>.row{flex-shrink:0;padding:6px 0;gap:12px}
-.mix-sequence .subtle{padding:0;font-size:12px;height:30px}
-.mix-sequence .subtle .icon{width:14px}
 #mixNotice{margin:0 0 6px;color:#aec4bd;max-height:64px;overflow:auto}
 #mixNotice.error{color:#ff928d}
-#mixNotice:empty,#mixJob:empty,#mixJob:not(:empty)+#mixReady{display:none}
-#mixParts{list-style:none;margin:0;padding:0 3px 10px 0;overflow-y:auto;scrollbar-width:thin}
-#mixParts li{display:flex;align-items:center;gap:4px;background:#161a20;padding:6px 9px 6px 6px;border-radius:9px;border:1px solid transparent;margin-bottom:6px}
-#mixParts li[draggable=true]{cursor:grab}
-#mixParts li.mix-current{background:#122520;border-color:#285845}
-#mixParts li.drop-on{border-color:var(--accent);background:#193e32}
-.mix-index{width:28px;text-align:center;color:#8896a4;font:600 12px "Segoe UI",sans-serif}
-.mix-current .mix-index{color:var(--accent)}
-.mix-watch{flex:1;justify-content:flex-start;text-align:left;gap:12px}
-.mix-watch img,.mix-option img{width:84px;aspect-ratio:16/9;object-fit:contain;background:#050607;border-radius:6px;flex:none}
-.mix-watch>span,.mix-option>span{min-width:0;flex:1}
-.mix-watch b,.mix-option b{font-size:13px;font-weight:550}
-.mix-watch small,.mix-option small{font-size:12px;color:var(--dim);margin-top:5px}
-.mix-duration{font-size:12px;color:#c6ccd6;font-variant-numeric:tabular-nums;margin-right:10px}
-#mixParts .square{width:28px;height:30px}
-#mixParts .square .icon{width:16px}
-#mixParts [data-up] svg{transform:rotate(180deg)}
-#mixParts [data-drop]:hover{color:#ff938d}
+#mixNotice:empty,#mixJob:empty{display:none}
+.mix-option img{width:84px;aspect-ratio:16/9;object-fit:contain;background:#050607;border-radius:6px;flex:none}
+.mix-option>span{min-width:0;flex:1}
+.mix-option b{font-size:13px;font-weight:550}
+.mix-option small{font-size:12px;color:var(--dim);margin-top:5px}
 #mixSettings{border-left:1px solid var(--line);padding:18px 20px 8px;overflow:auto;scrollbar-width:thin}
 #mixSettings fieldset{border:0;padding:0;margin:0 0 16px;min-width:0}
 #mixSettings fieldset+fieldset{border-top:1px solid var(--line)}
@@ -560,8 +543,6 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 @media(max-width:1180px){
   .mix-layout{grid-template-columns:minmax(0,1fr) 325px}
   .mix-stage,#mixSettings{padding:13px 15px 4px}
-  .mix-watch img{width:64px}
-  .mix-duration{display:none}
   #montageFiltered span{display:none}
   #montageFiltered{padding:0;width:38px}
 }
@@ -570,7 +551,6 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
   .mix-layout{display:block;overflow:auto}
   .mix-stage{grid-template-rows:clamp(190px,48vw,360px) auto auto}
   #mixSettings{border:0;overflow:visible;padding:18px}
-  #mixParts{max-height:300px}
   #mixSummary{font-size:12px}
   #mixJob .job{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
   #mixJob .job b{font-size:12px;max-width:90%}
@@ -580,8 +560,6 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 }
 @media(max-width:620px){
   #montageFiltered{display:none}
-  .mix-watch img,#mixCount,.mix-index{display:none}
-  #mixParts li{padding:10px}
   .mix-browse label.mix-option{gap:8px;padding:8px}
   .mix-option img{width:64px}
   #mixNow,.mix-transport p{font-size:11px}
@@ -610,7 +588,6 @@ video{display:block;border-radius:10px;background:#000;width:100%;aspect-ratio:1
 #language{padding-inline:8px;min-width:42px;font-size:12px;font-weight:600}
 :lang(en) .section-name h1{font-size:22px}
 :lang(en) #editor .screen .row,:lang(en) .trim-actions{flex-wrap:wrap}
-:lang(en) .mix-sequence>.row{flex-wrap:wrap}
 :lang(en) #tagLabel{font-size:11px}
 :lang(en) #suggest button{padding-inline:0}
 :lang(en) #analysisDialog .panel>.row{flex-wrap:wrap}

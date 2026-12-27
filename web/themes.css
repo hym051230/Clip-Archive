@@ -15,7 +15,7 @@
 ::selection {background:var(--accent);color:var(--accent-ink)}
 body,header,.mix-stage,.screen,.inspect-tabs,#figures,#modes {background-color:var(--bg)}
 aside {border-color:var(--line)}
-dialog,#hudStudio,.hud-side,.hud-bottom,.views,.job,.frame-step,.event-nav,.range,#rootList .row,#mixParts li {
+dialog,#hudStudio,.hud-side,.hud-bottom,.views,.job,.frame-step,.event-nav,.range,#rootList .row {
   background-color:var(--panel);border-color:var(--line);
 }
 dialog {border-color:var(--skin-edge)}
@@ -37,7 +37,7 @@ label.search:focus-within,#battleTags button:hover {border-color:var(--accent)}
 #battleTags button[aria-pressed=true],#aiOpen.busy,#filter.highlight {
   color:var(--accent);background-color:var(--accent-soft);border-color:var(--accent-edge);
 }
-#mixParts li.mix-current,#mixParts li.drop-on,.mix-browse label.mix-option:has(input:checked),
+.mix-browse label.mix-option:has(input:checked),
 #suggest,.range.picked,#prefLive:not(.paused) {background:var(--accent-soft);border-color:var(--accent-edge)}
 .range.picked {border-color:var(--accent)}
 .tagline span {background:var(--accent-soft);color:var(--accent-muted)}

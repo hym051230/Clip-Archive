@@ -13,37 +13,56 @@ from uuid import uuid4
 import av
 
 import acceleration
-from media import _command, _publish_export, layout_filter, output_size, probe_video
+from media import _command, _fit, _publish_export, layout_filter, output_size, probe_video
 
 
 _FPS = 60
 _SAMPLES = 48000 // _FPS
 _INTRO = 2 * _FPS
 _BATCH = 5
+SPEEDS = (.25, .5, .75, 1, 1.5, 2)
+TRANSITIONS = ("cut", "fade", "crossfade", "wipeleft", "slideright", "circleopen",
+               "fadeblack", "fadewhite")
+
+
+def _interval(part):
+    start, end = part["start"], part["end"]
+    if (type(start) not in (int, float) or type(end) not in (int, float)
+            or not 0 <= start < end <= 86401 or end - start < .1 - 1e-8):
+        raise ValueError("每个选段至少需要 0.1 秒。")
+    return end - start
 
 
 def _timeline(parts, settings):
     if not 1 <= len(parts) <= 24:
         raise ValueError("请选择 1 至 24 段录像。")
-    frames = []
-    for part in parts:
-        start, end = part["start"], part["end"]
-        if (type(start) not in (int, float) or type(end) not in (int, float)
-                or not 0 <= start < end <= 86401 or end - start < .1 - 1e-8):
-            raise ValueError("每个选段至少需要 0.1 秒。")
-        frames.append(round((end - start) * _FPS))
-    style = settings.get("transition", "cut")
-    if style not in ("cut", "fade", "crossfade"):
+    default = settings.get("transition", "cut")
+    ms = settings.get("transitionMs", 350)
+    if default not in TRANSITIONS:
         raise ValueError("不支持的转场。")
-    overlaps = [min(21, a // 2, b // 2) if style == "crossfade" else 0
-                for a, b in zip(frames, frames[1:])]
+    if type(ms) is not int or not 150 <= ms <= 1000:
+        raise ValueError("转场时长应为 150 至 1000 毫秒。")
+    frames, overlaps = [], []
+    for part in parts:
+        speed = part.get("speed", 1)
+        if type(speed) not in (int, float) or speed not in SPEEDS:
+            raise ValueError("不支持的播放速度。")
+        _volume(part, "volume", 100)
+        style = part.get("transition", default)
+        if style not in TRANSITIONS:
+            raise ValueError("不支持的转场。")
+        length = round(_interval(part) / speed * _FPS)
+        if frames:
+            overlap = 0 if style in ("cut", "fade") else round(ms * .06)
+            overlaps.append(min(overlap, frames[-1] // 2, length // 2))
+        frames.append(length)
     intro = _INTRO if settings.get("intro", "").strip() else 0
     total = sum(frames) - sum(overlaps) + intro
     return frames, overlaps, total
 
 
 def montage_duration(parts: list[dict], settings: dict) -> float:
-    """Two-second title followed by cuts, fades through black or 350 ms overlaps."""
+    """Duration after speed changes, transition overlaps and optional title."""
     return _timeline(parts, settings)[2] / _FPS
 
 
@@ -64,14 +83,19 @@ class _Part:
     frames: int
     audio: int
     ratio: float
-    fade_in: bool = False
-    fade_out: bool = False
+    transition: str = "cut"
+    speed: float = 1
+    volume: float = 1
+    source_seconds: float | None = None
+    fade_in: int = 0
+    fade_out: int = 0
 
 
 def _inputs(parts, frames, settings, cancel=None):
     probes = {}
     result = []
-    fade = settings.get("transition") == "fade"
+    styles = [part.get("transition", settings.get("transition", "cut")) for part in parts]
+    fade_frames = round(settings.get("transitionMs", 350) * .06)
     for i, (part, length) in enumerate(zip(parts, frames)):
         acceleration.check_cancel(cancel)
         path = _local(part["path"])
@@ -81,8 +105,12 @@ def _inputs(parts, frames, settings, cancel=None):
         index = part.get("audio", 0)
         if type(index) is not int or not -1 <= index < max(1, tracks):
             raise ValueError("所选的游戏音轨不存在。")
+        fade = min(fade_frames, length // 2)
         result.append(_Part(path, part["start"], length, index if tracks else -1, ratio,
-                            fade and i > 0, fade and i + 1 < len(parts)))
+                            transition=styles[i], speed=part.get("speed", 1),
+                            volume=_volume(part, "volume", 100), source_seconds=_interval(part),
+                            fade_in=fade if i > 0 and styles[i] == "fade" else 0,
+                            fade_out=fade if i + 1 < len(parts) and styles[i+1] == "fade" else 0))
     return result
 
 
@@ -123,22 +151,27 @@ def _text(field, size):
 def _sources(graph, parts, size, fit):
     for i, part in enumerate(parts):
         length = part.frames
-        picture = (f"[{i}:v:0]fps=60:start_time=0,format=yuv420p,"
-                   f"tpad=stop_mode=clone:stop_duration=0.15,{layout_filter(i, part.ratio, size, fit)},"
-                   f"fps=60,trim=end_frame={length}")
+        # Retime before reducing high frame rate recordings to the output rate.
+        picture = (f"[{i}:v:0]settb=AVTB,setpts=PTS/{part.speed},fps=60:start_time=0,"
+                   f"format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,"
+                   f"{layout_filter(i, part.ratio, size, fit)},fps=60,trim=end_frame={length}")
         samples = length * _SAMPLES
-        if part.audio == -1:
+        if part.audio == -1 or not part.volume:
             sound = "anullsrc=r=48000:cl=stereo"
         else:
-            sound = (f"[{i}:a:{part.audio}]aresample=48000:async=1:first_pts=0,"
-                     f"apad=whole_len={samples}")
+            sound = f"[{i}:a:{part.audio}]aresample=48000:async=1:first_pts=0"
+            # atempo preserves pitch and has a minimum speed of 0.5 per stage.
+            if part.speed != 1:
+                sound += ",atempo=0.5,atempo=0.5" if part.speed == .25 else f",atempo={part.speed}"
+            sound += f",volume={part.volume},apad=whole_len={samples}"
         sound += (f",aformat=sample_fmts=fltp:channel_layouts=stereo,"
                   f"atrim=end_sample={samples},asetpts=N/SR/TB")
-        fade = min(15, length // 2)
         if part.fade_in:
+            fade = part.fade_in
             picture += f",fade=in:s=0:n={fade}"
             sound += f",afade=in:ns={fade*_SAMPLES}"
         if part.fade_out:
+            fade = part.fade_out
             picture += f",fade=out:s={length-fade}:n={fade}"
             sound += f",afade=out:ss={(length-fade)*_SAMPLES}:ns={fade*_SAMPLES}"
         graph.extend([picture + f"[v{i}]", sound + f"[a{i}]"])
@@ -153,9 +186,19 @@ def _join(graph, parts, overlaps):
         return "sequence", "game"
     video, audio, frames = "v0", "a0", parts[0].frames
     for i, overlap in enumerate(overlaps, 1):
-        offset = (frames - overlap) / _FPS
-        graph.append(f"[{video}][v{i}]xfade=duration={overlap/_FPS:.7f}:offset={offset:.7f}[x{i}]")
-        graph.append(f"[{audio}][a{i}]acrossfade=ns={overlap*_SAMPLES}[mix{i}]")
+        if overlap:
+            offset = (frames - overlap) / _FPS
+            style = parts[i].transition
+            transition = "fade" if style == "crossfade" else style
+            graph.append(f"[{video}][v{i}]xfade=transition={transition}:"
+                         f"duration={overlap/_FPS:.7f}:offset={offset:.7f}[x{i}]")
+            graph.append(f"[{audio}][a{i}]acrossfade=ns={overlap*_SAMPLES}[mix{i}]")
+        else:
+            # concat changes the time base to microseconds. Restore integral
+            # frame PTS before the next xfade and concatenate audio separately.
+            graph.append(f"[{video}][v{i}]concat=n=2:v=1:a=0,settb=1/60,setpts=N,"
+                         f"fps=60:eof_action=pass,trim=end_frame={frames+parts[i].frames}[x{i}]")
+            graph.append(f"[{audio}][a{i}]concat=n=2:v=0:a=1,asettb=1/48000,asetpts=N[mix{i}]")
         video, audio = f"x{i}", f"mix{i}"
         frames += parts[i].frames - overlap
     return video, audio
@@ -194,17 +237,80 @@ def _volume(settings, key, default):
     return value / 100
 
 
-def _music(graph, audio, index, settings, length):
+def overlay_span(raw, total, spans):
+    """Validate placement in finished frames, with exclusive end points."""
+    at, width, corner = raw.get("at"), raw.get("width"), raw.get("corner")
+    if (type(at) not in (int, float) or not 0 <= at <= 180
+            or type(width) is not int or not 20 <= width <= 50
+            or corner not in ("tl", "tr", "bl", "br")):
+        raise ValueError("请检查画中画的位置和大小。")
+    start = round(at * _FPS)
+    stop = start + round(_interval(raw) * _FPS)
+    if stop > total or any(start < hi and stop > lo for lo, hi in spans):
+        raise ValueError("画中画超出成片范围或与其他画中画重叠。")
+    return start, stop
+
+
+def _overlays(command, graph, video, index, layers, size, length, cancel):
+    if not isinstance(layers, list) or len(layers) > 6:
+        raise ValueError("画中画最多可添加 6 段。")
+    spans = []
+    w, h = size
+    mx, my = 2 * round(w / 80), 2 * round(h / 80)
+    for i, layer in enumerate(layers):
+        acceleration.check_cancel(cancel)
+        start, stop = overlay_span(layer, length, spans)
+        spans.append((start, stop))
+        path = _local(layer["path"])
+        ratio, _ = probe_video(path)
+        # Fit both dimensions so a vertical camera stays fully on a wide canvas.
+        fw, fh = _fit(2 * round(w * layer["width"] / 200), h - 2 * my, ratio)
+        corner = layer["corner"]
+        x = mx if corner[1] == "l" else w - mx - fw
+        y = my if corner[0] == "t" else h - my - fh
+        command += ["-protocol_whitelist", "file", "-threads", "2", "-ss", f"{layer['start']:.7f}",
+                    "-t", f"{_interval(layer):.7f}", "-an", "-i", path]
+        graph.append(f"[{index+i}:v:0]fps=60:start_time=0,scale={fw}:{fh},setsar=1,"
+                     f"tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={stop-start},"
+                     f"settb=1/60,setpts=N+{start}[pip{i}]")
+        graph.append(f"[{video}][pip{i}]overlay=x={x}:y={y}:eof_action=pass:repeatlast=0:"
+                     f"enable='between(n,{start},{stop-1})'[layer{i}]")
+        video = f"layer{i}"
+    return video
+
+
+def _music(command, graph, audio, index, settings, length):
     game = _volume(settings, "gameVolume", 100)
     track = _volume(settings, "musicVolume", 20)
     graph.append(f"[{audio}]volume={game}[level]")
     if not settings.get("music") or not track:
         return "level"
-    samples = length * _SAMPLES
+    at, start = settings.get("musicAt", 0), settings.get("musicStart", 0)
+    if (type(at) not in (int, float) or not 0 <= at < length / _FPS
+            or type(start) not in (int, float) or not 0 <= start <= 86400):
+        raise ValueError("请检查配乐起点和插入位置。")
+    delay = round(at * 48000)
+    samples = length * _SAMPLES - delay
+    if samples <= 0:
+        raise ValueError("请将配乐插入点移至成片结束前。")
+    path = _local(settings["music"])
+    duration = f"{samples/48000:.7f}"
+    source = f"[{index}:a:0]"
+    if start:
+        # A seek combined with -stream_loop can re-seek on every pass. Seek
+        # only for the first play, then loop the whole track from sample zero.
+        command += ["-protocol_whitelist", "file", "-ss", f"{start:.7f}",
+                    "-t", duration, "-vn", "-i", path]
+        graph.append(f"{source}asetpts=N/SR/TB[tail]")
+        graph.append(f"[{index+1}:a:0]asetpts=N/SR/TB[repeat]")
+        graph.append("[tail][repeat]concat=n=2:v=0:a=1[bed]")
+        source = "[bed]"
+    command += ["-protocol_whitelist", "file", "-stream_loop", "-1",
+                "-t", duration, "-vn", "-i", path]
     fade = min(48000, samples // 4)
-    graph.append(f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+    graph.append(f"{source}aresample=48000,aformat=channel_layouts=stereo,"
                  f"atrim=end_sample={samples},asetpts=N/SR/TB,volume={track},"
-                 f"afade=out:ss={samples-fade}:ns={fade}[music]")
+                 f"afade=out:ss={samples-fade}:ns={fade},adelay={delay}S:all=1[music]")
     graph.append("[level][music]amix=inputs=2:duration=first:normalize=0,"
                  "alimiter=level=0:limit=0.94:latency=1[master]")
     return "master"
@@ -216,8 +322,9 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
     for i, part in enumerate(parts):
         if i:
             command += ["-protocol_whitelist", "file"]
+        seconds = part.source_seconds or part.frames / _FPS
         command += ["-threads", "2", "-ss", f"{part.start:.7f}",
-                    "-t", f"{part.frames/_FPS:.7f}", "-i", part.path]
+                    "-t", f"{seconds:.7f}", "-i", part.path]
     graph = []
     _sources(graph, parts, size, fit)
     video, audio = _join(graph, parts, overlaps)
@@ -226,12 +333,14 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         video, audio = _finish(graph, video, audio, sizes, size)
         if "intro" in sizes:
             length += _INTRO
-        if settings.get("music") and settings.get("musicVolume", 20):
-            command += ["-protocol_whitelist", "file", "-stream_loop", "-1",
-                        "-t", f"{length/_FPS:.7f}", "-i", _local(settings["music"])]
-        audio = _music(graph, audio, len(parts), settings, length)
+        layers = settings.get("overlays", [])
+        video = _overlays(command, graph, video, len(parts), layers, size, length, cancel)
+        audio = _music(command, graph, audio, len(parts) + len(layers), settings, length)
     graph.append(f"[{video}]format=yuv420p,settb=1/60,setpts=N,trim=end_frame={length}[out]")
-    command += ["-filter_complex", ";".join(graph), "-map", "[out]", "-map", f"[{audio}]",
+    # Crossfades and limiter latency compensation can leave packet PTS gaps
+    # despite the exact sample count. Rebuild a continuous output sample clock.
+    graph.append(f"[{audio}]asettb=1/48000,asetpts=N[soundout]")
+    command += ["-filter_complex", ";".join(graph), "-map", "[out]", "-map", "[soundout]",
                 "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
                 "-r", "60", "-ac", "2", "-ar", "48000"]
     if final:
@@ -240,7 +349,8 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         command += ["-c:a", "pcm_s16le", "-f", "mov"]
 
     def attempt(device, report):
-        args = command + acceleration.codec(device, quality=19 if final else 16)
+        quality = 26 if settings.get("preview") else (19 if final else 16)
+        args = command + acceleration.codec(device, quality=quality)
         # dest is always a private draft path, never a published file.
         acceleration.encode(args + ["-y", str(dest)], length / _FPS, report, cwd=work, cancel=cancel)
         with av.open(str(dest), options={"protocol_whitelist": "file"}) as rendered:
@@ -269,6 +379,8 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     clips = _inputs(parts, frames, settings, cancel)
     backend = acceleration.resolve(settings.get("encoder", "auto"), cancel)
     short = 720 if str(settings.get("quality")) == "720" else 1080
+    if settings.get("preview"):
+        short = 360
     size = output_size(clips[0].ratio, settings.get("aspect", "16:9"), short)
     exports = Path(exports).resolve()
     exports.mkdir(parents=True, exist_ok=True)
@@ -290,7 +402,8 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                     backend = _render(work, group, joins, size, fit, settings, {}, path,
                                       lambda p: progress(start + weight*p), False, backend, cancel)
                     length = sum(c.frames for c in group) - sum(joins)
-                    batches.append(_Part(str(path), 0, length, 0, size[0] / size[1]))
+                    batches.append(_Part(str(path), 0, length, 0, size[0] / size[1],
+                                         transition=group[0].transition))
                     start += weight
                 clips = batches
                 overlaps = overlaps[_BATCH-1::_BATCH]

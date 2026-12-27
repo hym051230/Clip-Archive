@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.7.0</title>
+<title>Clip Archive · 高光库 v0.8.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -11,10 +11,13 @@
 <link rel="stylesheet" href="/calibration.css">
 <link rel="stylesheet" href="/queue.css">
 <link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/tracks.css">
 <link rel="stylesheet" href="/themes.css">
 <script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
+<script defer src="/tracks.js"></script>
 <script defer src="/montage.js"></script>
 <script defer src="/settings.js"></script>
 <script defer src="/timeline.js"></script>
@@ -33,7 +36,7 @@
     <button data-nav="favorite"><i data-icon="heart"></i>我的收藏<small></small></button>
     <button id="hubOpen"><i data-icon="chart"></i>数据中心</button>
     <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
-    <button id="montageOpen"><i data-icon="film"></i>自动合集</button>
+    <button id="montageOpen"><i data-icon="film"></i>集锦工作室</button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
     <button data-nav="duplicate"><i data-icon="layers"></i>重复片段<small></small></button>
     <h3>游戏</h3>
@@ -49,7 +52,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.7.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.8.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
@@ -75,7 +78,7 @@
     <div class="library-head">
       <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
       <div class="spacer"></div>
-      <button id="montageFiltered" class="outline" title="用当前筛选的片段制作合集"><i data-icon="film"></i><span>自动合集</span></button>
+      <button id="montageFiltered" class="outline" title="用当前筛选的片段制作合集"><i data-icon="film"></i><span>集锦工作室</span></button>
       <button class="outline" id="filter"><i data-icon="filter"></i><span>筛选</span></button>
       <label class="outline sort" id="sortLabel"><i data-icon="sort"></i>
         <select id="sort" aria-label="排序">
@@ -112,8 +115,12 @@
 </main>
 <dialog id="montage" aria-labelledby="mixTitle">
   <div class="dialog-head">
-    <i data-icon="film"></i><b id="mixTitle">自动合集</b>
+    <i data-icon="film"></i><b id="mixTitle">集锦工作室</b>
     <span id="mixSummary"></span>
+    <button id="mixUndo" class="subtle" disabled>撤销</button>
+    <button id="mixRedo" class="subtle" disabled>重做</button>
+    <button id="mixAppend" class="outline">＋ 主片</button>
+    <button id="mixAdd" class="outline">＋ 画中画</button>
     <button class="square" data-close aria-label="关闭合集工作台"><i data-icon="x"></i></button>
   </div>
   <div class="mix-layout">
@@ -123,25 +130,24 @@
         <div id="mixFrame" hidden>
           <canvas id="mixBackdrop" aria-hidden="true" width="240" height="135"></canvas>
           <video id="mixPreview" preload="metadata" playsinline controls></video>
+          <video id="mixPip" preload="metadata" muted playsinline hidden></video>
           <span id="mixMark"></span>
         </div>
       </div>
       <div class="mix-transport row">
-        <button id="mixPlay" class="outline" disabled><i data-icon="play"></i>连播选段</button>
-        <div><strong id="mixNow">选段预览</strong><p id="mixHint">预览使用原片音轨，片头、转场和配乐在导出时合成。</p></div>
-      </div>
-      <div class="mix-sequence">
-        <div class="row">
-          <h2>剪辑顺序</h2><span id="mixCount"></span><div class="spacer"></div>
-          <button id="mixUndo" class="subtle" disabled>撤销</button>
-          <button id="mixRefresh" class="subtle"><i data-icon="refresh"></i>重新选段</button>
-        </div>
-        <p id="mixNotice" role="status"></p>
-        <ol id="mixParts" aria-label="按导出顺序排列的选段"></ol>
+        <button id="mixPlay" class="outline" disabled><i data-icon="play"></i>原片连播</button>
+        <div><strong id="mixNow">选段预览</strong><p id="mixHint">原片使用默认音轨。合成预览包含片头、转场、画中画与混音。</p></div>
       </div>
     </section>
     <section id="mixSettings" aria-label="合集设置">
-      <fieldset>
+      <div class="mix-segments studio-tabs">
+        <button data-pane="mixSources" aria-pressed="true">选片</button>
+        <button data-pane="mixInspector" aria-pressed="false">剪辑</button>
+        <button data-pane="mixVisuals" aria-pressed="false">画面</button>
+        <button data-pane="mixSound" aria-pressed="false">声音</button>
+      </div>
+      <fieldset id="mixInspector" hidden></fieldset>
+      <fieldset id="mixSources">
         <legend>选片范围</legend>
         <div class="mix-two">
           <label>合集主题<select id="mixPreset">
@@ -158,41 +164,58 @@
         </div>
         <button id="mixPick" class="outline" hidden>选择录像</button>
         <div class="row"><label class="mix-check"><input id="mixFavorite" type="checkbox">仅收藏</label><div class="spacer"></div><span id="mixScope"></span></div>
-        <div class="mix-segments" role="group" aria-label="时长上限">
+        <div class="mix-segments" role="group" aria-label="自动选片目标时长">
           <button data-seconds="30" aria-pressed="false">30 秒</button>
           <button data-seconds="60" aria-pressed="true">60 秒</button>
           <button data-seconds="180" aria-pressed="false">3 分钟</button>
         </div>
+        <button id="mixRefresh" class="outline"><i data-icon="refresh"></i>重新选段</button>
+        <p>点选时间轴上的片段开始剪辑。更改选片范围或目标时长会重新生成时间轴。</p>
       </fieldset>
-      <fieldset>
+      <fieldset id="mixVisuals" hidden>
         <legend>画面与包装</legend>
         <div class="mix-two">
           <label>画幅<select id="mixAspect"><option>16:9</option><option>9:16</option><option>4:3</option><option value="source">首段原比例</option></select></label>
           <label>适配方式<select id="mixFit"><option value="blur">等比 · 模糊背景</option><option value="contain">等比 · 黑边</option><option value="cover">居中裁剪</option></select></label>
           <label>清晰度<select id="mixQuality"><option value="1080">1080p</option><option value="720">720p</option></select></label>
-          <label>转场<select id="mixTransition"><option value="cut">直接切换</option><option value="fade">淡入淡出</option><option value="crossfade">交叉溶解</option></select></label>
+          <label>转场时长<select id="mixTransitionMs"><option>150</option><option>250</option><option selected>350</option><option>500</option><option>750</option><option>1000</option></select></label>
         </div>
+        <label>全局转场<select id="mixTransition"></select></label>
+        <div id="mixTemplates"></div>
         <label>片头标题<input id="mixIntro" maxlength="48" placeholder="填写后添加 2 秒片头"></label>
         <label>水印文字<input id="mixWatermark" maxlength="32" placeholder="留空不加水印"></label>
       </fieldset>
-      <fieldset>
+      <fieldset id="mixSound" hidden>
         <legend>声音与节奏</legend>
         <div class="row">
           <button class="outline" id="mixMusic"><i data-icon="music"></i><span>选择本地配乐</span></button>
           <button class="square" id="mixMusicClear" title="移除配乐" aria-label="移除配乐" hidden><i data-icon="x"></i></button>
         </div>
         <div class="row"><label class="mix-check"><input type="checkbox" id="mixSync" disabled>自动踩点</label><div class="spacer"></div><span id="mixBeat"></span></div>
+        <div class="mix-two" id="mixTiming" hidden>
+          <label>配乐起点（秒）<input id="mixMusicStart" type="number" min="0" step="0.01" value="0"></label>
+          <label>插入位置（秒）<input id="mixMusicAt" type="number" min="0" step="0.01" value="0"></label>
+        </div>
         <label class="mix-volume">原声<input type="range" id="mixGameVolume" min="0" max="100" value="80"><output id="mixGameValue" for="mixGameVolume">80%</output></label>
         <label class="mix-volume">配乐<input type="range" id="mixMusicVolume" min="0" max="100" value="30" disabled><output id="mixMusicValue" for="mixMusicVolume">30%</output></label>
+        <p>自动踩点在重新选段时生效。配乐播放到末尾后从头循环。</p>
         <p>仅使用你拥有或已获授权的本地音乐。配乐只在本机处理。</p>
       </fieldset>
     </section>
   </div>
+  <div id="mixTracks"></div>
   <div class="mix-footer row">
     <div id="mixJob" aria-live="polite"></div>
-    <span id="mixReady">MP4 · 本地导出</span><div class="spacer"></div>
+    <p id="mixNotice" role="status"></p><div class="spacer"></div>
+    <button id="mixRender" class="outline" disabled><i data-icon="play"></i>合成预览</button>
     <button id="mixExport" class="solid" disabled><i data-icon="download"></i>导出合集</button>
   </div>
+</dialog>
+<dialog id="mixProxy" aria-label="合成预览">
+  <div class="dialog-head"><b>合成预览</b><span>MP4 · 360p</span>
+    <button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button>
+  </div>
+  <video id="mixProxyVideo" playsinline controls></video>
 </dialog>
 <dialog id="mixLibrary" aria-label="手选合集录像">
   <div class="dialog-head"><b>手选片段</b><button class="square" data-close aria-label="关闭选片窗口"><i data-icon="x"></i></button></div>

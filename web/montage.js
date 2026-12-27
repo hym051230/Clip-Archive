@@ -1,21 +1,109 @@
 'use strict';
 
-// A montage is a local draft. Only the explicit export action writes an MP4.
+// A montage is a local draft. Only an explicit export writes to the export folder.
 (() => {
   const dialog=$('montage'), browser=$('mixLibrary'), video=$('mixPreview');
   const value=id=>$(id).value;
   const preset=()=>value('mixPreset');
   const clipById=id=>library.get(id);
-  const compact=parts=>parts.map(({id,start,end})=>({id,start,end}));
+
+  const transitions=()=>[
+    ['cut',t('直接切换')],['fade',t('淡入淡出')],['crossfade',t('交叉溶解')],
+    ['wipeleft',t('左擦除','Wipe left')],['slideright',t('右滑入','Slide right')],
+    ['circleopen',t('圆形揭幕','Circle open')],['fadeblack',t('过黑','Dip to black')],
+    ['fadewhite',t('闪白','Dip to white')]
+  ];
+  const compact=parts=>parts.map(({id,start,end,speed,volume,transition})=>({id,start,end,speed,volume,transition}));
+  const pip=$('mixPip'), inspector=$('mixInspector');
+  let selection={lane:'main',index:0}, overlays=[], duration=0, head=0, picker='batch';
+  let redo=[], saved=null, renderId='', matched=0;
+  const waves=new Map(), pending=[];
+  let readers=0;
+  function loadWaves() {
+    while(readers<2 && pending.length) {
+      const {id,done}=pending.shift();
+      if(!dialog.open || !parts.some(p=>p.id===id)) {
+        waves.delete(id);done(null);continue;
+      }
+      readers++;
+      const read=async url=>{
+        const r=await fetch(url);
+        if(!r.ok) throw Error();
+        return r.json();
+      };
+      (async()=>{
+        const options=await read('/audio-options/'+id);
+        const track=options.find(a=>a.recommended) || options[0];
+        if(!track) return null;
+        const data=await read('/timeline/'+id+'?audio='+track.index);
+        return {duration:clipById(id)?.duration,peaks:data.peaks};
+      })().then(done,()=>done(null)).finally(()=>{readers--;loadWaves();});
+    }
+  }
+  function wave(id) {
+    if(!waves.has(id)) {
+      if(waves.size>=100) waves.delete(waves.keys().next().value);
+      waves.set(id,new Promise(done=>pending.push({id,done})));
+      loadWaves();
+    }
+    return waves.get(id);
+  }
+  const tracks=window.StudioTracks.mount($('mixTracks'),{
+    wave,seek:seekHead,reorder:changeOrder,
+    select(lane,index) {
+      selection={lane,index};
+      showPane(lane==='music'?'mixSound':'mixInspector');
+      drawTracks(); inspect();
+    },
+    add(lane) {
+      if(lane==='music') {showPane('mixSound');$('mixMusic').click();}
+      else openBrowser(lane);
+    },
+    move(lane,index,at) {
+      selection={lane,index};
+      if(lane==='music') $('mixMusicAt').value=at.toFixed(4);
+      else overlays[index].at=at;
+      head=at;
+      showPane(lane==='music'?'mixSound':'mixInspector');
+      plan(true);
+    }
+  });
+  function showPane(id) {
+    for(const button of all('#mixSettings [data-pane]')) {
+      const visible=button.dataset.pane===id;
+      button.setAttribute('aria-pressed',String(visible));
+      $(button.dataset.pane).hidden=!visible;
+    }
+    $('mixSettings').scrollTop=0;
+  }
+  for(const button of all('#mixSettings [data-pane]')) button.onclick=()=>showPane(button.dataset.pane);
+  for(const opt of $('mixTransitionMs').options) {
+    opt.value=opt.text;opt.text+=' ms';
+  }
+  function templates() {
+    const last=value('mixTransition')||'cut';
+    $('mixTransition').replaceChildren(...transitions().map(([key,label])=>new Option(label,key)));
+    $('mixTransition').value=last;
+    $('mixTemplates').innerHTML=transitions().map(([key,label])=>
+      `<button data-effect="${key}" aria-pressed="${last===key}"><i></i>${label}</button>`).join('');
+  }
+  $('mixTemplates').onclick=e=>{
+    const b=e.target.closest('button');
+    if(!b || b.dataset.effect===value('mixTransition')) return;
+    $('mixTransition').value=b.dataset.effect;
+    $('mixTransition').onchange();
+  };
   const localDay=d=>`${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}`;
   let library=new Map(), filtered=[], manual=[], checked=new Set(), browsePage=1;
   let parts=[], history=[], music=null, secondsLimit=60, request=0, timer;
   let ready=false, planning=false, importing=false, exporting=false;
-  let current=-1, continuous=false, sourceRatio=0, dragging=null;
+  let current=-1, continuous=false, sourceRatio=0;
   const options=()=>{
     const mode=preset();
     const manualMode=mode==='manual', selection=manualMode || mode==='filtered';
     return {
+      overlays:overlays.map(({id,start,end,at,width,corner})=>({id,start,end,at,width,corner})),
+      transitionMs:+value('mixTransitionMs'),musicAt:+value('mixMusicAt'),musicStart:+value('mixMusicStart'),
       preset:selection?'selection':mode, game:value('mixGame'),
       character:mode==='character'?value('mixCharacter'):'',
       from:mode==='custom'?value('mixFrom'):'', to:mode==='custom'?value('mixTo'):'',
@@ -31,7 +119,11 @@
   function updateActions() {
     const enabled=ready && parts.length>0 && !planning && !importing && !exporting;
     $('mixExport').dataset.ready=String(enabled);
-    $('mixExport').disabled=!enabled || currentJob.state==='running';
+    $('mixTracks').inert=inspector.inert=planning;
+    $('mixAdd').disabled=!enabled || overlays.length>=6;
+    $('mixAppend').disabled=planning || parts.length>=24;
+    $('mixRedo').disabled=planning || !redo.length;
+    $('mixRender').disabled=$('mixExport').disabled=!enabled || currentJob.state==='running';
     $('mixRefresh').disabled=planning;
     $('mixUndo').disabled=planning || !history.length;
     $('mixPlay').disabled=planning || !parts.length;
@@ -42,6 +134,7 @@
   }
   function sourceFields() {
     const mode=preset();
+    $('mixPreset').querySelector('option[value="filtered"]').textContent=t('当前筛选')+' · '+num(filtered.length);
     $('mixDates').hidden=mode!=='custom';
     $('mixCharacterField').hidden=mode!=='character';
     $('mixPick').hidden=mode!=='manual';
@@ -56,6 +149,14 @@
   }
   function launch(filteredMode, rows=filteredClips) {
     library=new Map(clips.map(c=>[c.id,c]));
+    templates();
+    showPane('mixSources');
+    notice('');
+    if(!filteredMode && saved?.parts.length && [...saved.parts,...saved.overlays].every(p=>library.has(p.id))) {
+      dialog.showModal();
+      restore(saved);showJob();return;
+    }
+    saved=null;history=[];redo=[];
     filtered=rows.map(c=>c.id);
     manual=manual.filter(id=>library.has(id));
     if (!$('mixFrom').value) {
@@ -70,7 +171,7 @@
       $('mixGame').value='all';
       $('mixFavorite').checked=false;
     }
-    mode.querySelector('option[value="filtered"]').textContent=t('当前筛选')+' · '+num(filtered.length);
+    $('mixMusicAt').value=0;
     musicInfo(); sourceFields();
     dialog.showModal();
     dialog.scrollTop=$('mixSettings').scrollTop=0;
@@ -81,7 +182,9 @@
   $('montageFiltered').onclick=()=>launch(true);
   window.mixHighlights=rows=>launch(true,rows);
   dialog.onclose=()=>{
-    request++;
+    request++;planning=false;
+    tracks.clear();waves.clear();
+    pip.pause();pip.removeAttribute('src');delete pip.dataset.clip;pip.load();
     clearTimeout(timer);
     stopPreview(true);
     showJob();
@@ -100,127 +203,240 @@
     if (body.preset==='custom' && (!body.from || !body.to || body.from>body.to)) return t('请选择有效的起止日期，结束日期应不早于起始日期。');
     return '';
   }
-  function plan(keep=false,delay=0,focus=0) {
+
+  // Only validated drafts enter history. The server is authoritative for frame offsets.
+  const copyItems=list=>list.map(p=>({...p}));
+  const draftFields=['mixTransition','mixTransitionMs','mixIntro','mixMusicAt','mixMusicStart',
+    'mixPreset','mixGame','mixCharacter','mixFrom','mixTo'];
+  function snapshot() {
+    return {parts:copyItems(parts),overlays:copyItems(overlays),duration,selection:{...selection},head,
+      fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),music,manual,secondsLimit,
+      sync:$('mixSync').checked,favorite:$('mixFavorite').checked,matched};
+  }
+  function restore(s) {
+    parts=copyItems(s.parts);overlays=copyItems(s.overlays);duration=s.duration;
+    selection={...s.selection};head=s.head;music=s.music;manual=s.manual;secondsLimit=s.secondsLimit;
+    for(const [id,val] of Object.entries(s.fields)) $(id).value=val;
+    $('mixFavorite').checked=s.favorite;
+    $('mixSync').checked=s.sync;
+    matched=s.matched;
+    hasIntro=!!value('mixIntro').trim();
+    sourceFields();
+    $('mixCharacter').value=s.fields.mixCharacter;
+    for(const b of all('[data-seconds]')) b.setAttribute('aria-pressed',String(Number(b.dataset.seconds)===secondsLimit));
+    templates();musicInfo();notifyMusic();
+    ready=parts.length>0;
+    saved=s;
+    summary();
+    if(!planning) refreshEditor();
+  }
+  function summary() {
+    $('mixScope').textContent=t(`匹配 ${num(matched)} 条`,`${num(matched)} matched`);
+    $('mixSummary').textContent=parts.length?
+      `${segmentLabel(parts.length)} · ${duration.toFixed(2)} / ${secondsLimit} ${t('秒')}`:t('未选出片段');
+  }
+  function plan(keep=false,delay=0,focus=null) {
     const seq=++request;
     clearTimeout(timer);
     stopPreview(true);
     planning=true;
     ready=false;
-    sourceRatio=0;
     if(!keep) {
-      parts=[];history=[];
+      parts=[];overlays=[];duration=0;head=0;
+      selection={lane:'main',index:0};
       $('mixScope').textContent='';
-      $('mixParts').scrollTop=0;
     }
     $('mixSummary').textContent=t('正在选片…');
     $('mixPlaceholder').querySelector('strong').textContent=t('正在整理选段…');
     notice('');
-    renderParts();
+    updateActions();
     timer=setTimeout(async()=>{
       const body=options();
       if(keep && parts.length) body.parts=compact(parts);
+      const problem=validate(body);
       try {
-        const problem=validate(body);
         if(problem) throw Error(problem);
         const result=await api('montage-plan',body);
         if(seq!==request || !dialog.open) return;
-        parts=result.parts;
+        parts=result.parts;overlays=result.overlays;
+        duration=result.duration;
         ready=parts.length>0;
-        $('mixScope').textContent=t(`匹配 ${num(result.matched)} 条`,`${num(result.matched)} matched`);
+        if(!keep) head=parts[0]?.offset||0;
+        if(focus!=null && parts.length) {
+          const index=Math.min(focus,parts.length-1);
+          selection={lane:'main',index};head=parts[index].offset;
+        }
+        head=Math.min(head,duration);
+        matched=result.matched;
         const hint=[t(result.warning)];
-        if(body.sync) hint.push(result.synced?t(`已对齐 ${result.synced} 个节拍`,`Synced to ${result.synced} beats.`):t('没有合适的节拍，保留原切点。'));
+        if(body.sync && !body.parts) hint.push(result.synced?t(`已对齐 ${result.synced} 个节拍`,`Synced to ${result.synced} beats.`):t('没有合适的节拍，保留原切点。'));
         if(!ready && !result.warning) hint.push(t('没有合适的选段，请调整范围或手选片段。'));
         notice(hint.filter(Boolean).join(' '));
-        $('mixSummary').textContent=ready?`${segmentLabel(parts.length)} · ${result.duration.toFixed(1)} / ${body.duration} ${t('秒')}`:t('未选出片段');
+        summary();
+        if(saved) {
+          history.push(saved);if(history.length>55) history.shift();
+        }
+        redo=[];saved=snapshot();
       } catch(error) {
         if(seq!==request || !dialog.open) return;
-        $('mixSummary').textContent=t('请调整选片');
+        if(saved && (keep || (!problem && saved.parts.length))) restore(saved);
+        else $('mixSummary').textContent=t('请调整选片');
         notice(error.message,true);
       } finally {
         if(seq===request && dialog.open) {
           planning=false;
-          renderParts();
-          $('mixPlaceholder').querySelector('strong').textContent=t('暂时没有选段');
-          if(parts.length) preview(Math.min(focus,parts.length-1));
+          refreshEditor();
         }
       }
     },delay);
   }
-  function renderParts() {
-    $('mixCount').textContent=parts.length?segmentLabel(parts.length)+t(' · 拖动可排序',' · Drag to reorder'):'';
-    $('mixParts').innerHTML=parts.map((part,i)=>{
-      const c=clipById(part.id);
-      const title=c?.title||part.title;
-      const stats=[c?.character,c?.map,part.rating!=null?scoreLabel(part.rating):'',part.kills?killLabel(part.kills):''].filter(Boolean);
-      const length=part.end-part.start;
-      return `<li data-item="${i}" draggable="${!planning}">
-        <span class="mix-index">${two(i+1)}</span>
-        <button class="mix-watch" title="${esc(title)}" data-watch="${i}">
-          <img src="${c?imageUrl(c,'thumb'):'/thumb/'+encodeURIComponent(part.id)}" loading="lazy" alt="" draggable="false">
-          <span><b>${esc(title)}</b><small>${esc(stats.join(' · ')||t(part.reason)||t('原片'))}　·　${seconds(part.start)} – ${seconds(part.end)}</small></span>
-        </button>
-        <span class="mix-duration">${length.toFixed(1)} ${t('秒')}</span>
-        <button class="square" data-up="${i}" title="${t('上移')}" aria-label="${t('上移')} ${i+1}" ${!i?'disabled':''}>${icon('down')}</button>
-        <button class="square" data-down="${i}" title="${t('下移')}" aria-label="${t('下移')} ${i+1}" ${i===parts.length-1?'disabled':''}>${icon('down')}</button>
-        <button class="square" data-drop="${i}" title="${t('移除选段')}" aria-label="${t('移除选段')} ${i+1}">${icon('x')}</button>
-      </li>`;
-    }).join('');
-    $('mixParts').inert=planning;
-    updateActions();
+  function drawTracks() {
+    const {gameVolume,musicVolume,musicAt,musicStart,transition,intro}=options();
+    tracks.render({parts,overlays,duration,intro:!!intro,gameVolume,musicVolume,musicAt,musicStart,
+      music,selection,time:head,transition});
+  }
+  function refreshEditor() {
+    sourceRatio=ratios.get(parts[0]?.id)||0;
+    stopPreview(true);
+    $('mixPlaceholder').querySelector('strong').textContent=t('暂时没有选段');
+    inspect();drawTracks();updateActions();
+    if(parts.length) seekHead(head);
   }
   function changeOrder(from,to) {
     if(planning || !parts[from] || from===to) return;
-    history.push(parts.slice());
+    if(parts.length===1 && to==null) return toast(t('至少保留一个主片段。','Keep at least one video clip.'));
     const [part]=parts.splice(from,1);
     if(to!=null) parts.splice(to,0,part);
-    if(parts.length) plan(true,0,to??from);
-    else {
-      ready=false;
-      stopPreview(true);
-      $('mixSummary').textContent=t('还没有选段');
-      notice(t('可撤销移除，或重新选段。'));
-      renderParts();
-    }
+    plan(true,0,to??from);
   }
-  $('mixUndo').onclick=()=>{
-    if(planning || !history.length) return;
-    parts=history.pop();
-    plan(true);
-  };
+  function stepHistory(from,to) {
+    if(planning || !from.length) return;
+    if(saved) to.push(saved);
+    notice('');
+    restore(from.pop());
+  }
+  $('mixUndo').onclick=()=>stepHistory(history,redo);
+  $('mixRedo').onclick=()=>stepHistory(redo,history);
   $('mixRefresh').onclick=()=>plan(false);
-  const queue=$('mixParts');
-  queue.onclick=e=>{
-    const d=e.target.closest('button')?.dataset;
-    if(!d || planning) return;
-    if ('watch' in d) preview(Number(d.watch),true);
-    if ('drop' in d) changeOrder(Number(d.drop),null);
-    if ('up' in d) changeOrder(Number(d.up),Number(d.up)-1);
-    if ('down' in d) changeOrder(Number(d.down),Number(d.down)+1);
+  $('mixAdd').onclick=()=>openBrowser('overlay');
+  $('mixAppend').onclick=()=>openBrowser('main');
+  dialog.addEventListener('keydown',e=>{
+    if(!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName) && (e.ctrlKey || e.metaKey)) {
+      const key=e.key.toLowerCase();
+      if(!['y','z'].includes(key)) return;
+      e.preventDefault();
+      $(e.shiftKey || key==='y'?'mixRedo':'mixUndo').click();
+    }
+  });
+
+  function inspect() {
+    const layer=selection.lane==='overlay', i=selection.index;
+    const part=layer?overlays[i]:selection.lane==='main'?parts[i]:null;
+    if(!part) {
+      inspector.innerHTML=`<p>${t('在时间轴上选择要编辑的片段。','Select a clip in the timeline to edit it.')}</p>`;
+      return;
+    }
+    const field=(key,label,min=0,max=clipById(part.id)?.duration,step=.01)=>
+      `<label>${label}<input type="number" data-field="${key}" step="${step}" min="${min}" max="${max}"
+       value="${+part[key].toFixed(4)}"></label>`;
+    const select=(key,label,choices,disabled=false)=>`<label>${label}<select data-field="${key}" ${disabled?'disabled':''}>`+
+      choices.map(([v,l])=>`<option value="${v}" ${v===(part[key]??'')?'selected':''}>${l}</option>`).join('')+'</select></label>';
+    const controls=layer?
+      field('at',t('插入位置（秒）'),0,duration)+field('width',t('宽度 (%)','Width (%)'),20,50,1)+
+      select('corner',t('位置','Corner'),[['tl',t('左上','Top left')],['tr',t('右上','Top right')],
+        ['bl',t('左下','Bottom left')],['br',t('右下','Bottom right')]]):
+      select('speed',t('速度','Speed'),[.25,.5,.75,1,1.5,2].map(v=>[v,`${v}×`]))+
+      field('volume',t('片段原声 (%)','Clip audio (%)'),0,100,1)+
+      select('transition',t('入场转场','Transition in'),[['',t('跟随全局','Use global')],...transitions()],!i);
+    inspector.innerHTML=`<legend>${layer?'V2':'V1'} · ${two(i+1)} ／ ${(part.frames/60).toFixed(2)} ${t('秒')}</legend>
+      <strong title="${esc(part.title)}">${esc(part.title)}</strong>
+      <div class="mix-two">${field('start',t('原片入点（秒）','Source in (s)'))}${field('end',t('原片出点（秒）','Source out (s)'))}${controls}</div>
+      <div class="row">
+        ${layer?'':`<button data-op="split" class="outline">${t('在播放头切分','Split at playhead')}</button>
+        <button data-op="copy" class="outline">${t('复制','Duplicate')}</button>`}
+        <button data-op="remove" class="subtle" ${!layer && parts.length===1?'disabled':''}>${t('移除','Remove')}</button>
+      </div>
+      <p>${layer?t('画中画为静音视频。拖动 V2 调整出现时间。','Overlays are muted. Drag on V2 to set the start time.'):
+        t('原声跟随变速，片段音量与全局音量相乘。切分处默认直接切换。','Audio follows clip speed. Clip gain scales the game volume. Splits use a direct cut.')}</p>`;
+  }
+  inspector.onchange=e=>{
+    const key=e.target.dataset.field, {lane,index}=selection;
+    if(!key || planning) return;
+    const p=(lane==='overlay'?overlays:parts)[index], val=e.target.value;
+    if(key==='transition' && !val) delete p.transition;
+    else if(['transition','corner'].includes(key)) p[key]=val;
+    else if(val && Number.isFinite(+val)) {
+      // Jump to a later source window in one operation, even in a short overlay.
+      if(key==='start' && +val>=p.end) {
+        p.end=Math.min(clipById(p.id).duration,+val+(p.end-p.start));
+      }
+      p[key]=+val;
+    }
+    else return inspect();
+    if(lane==='overlay') head=p.at;
+    plan(true,0,lane==='main'?index:null);
   };
-  queue.ondragstart=e=>{
-    const item=e.target.closest('li');
-    if(!item || planning) return;
-    dragging=Number(item.dataset.item);
-    e.dataTransfer.effectAllowed='move';
-    e.dataTransfer.setData('text/plain',String(dragging));
-  };
-  function clearDrag() {for(const el of queue.children) el.classList.remove('drop-on');}
-  queue.ondragover=e=>{
-    if(dragging==null) return;
-    e.preventDefault();
-    clearDrag();
-    e.target.closest('li')?.classList.add('drop-on');
-  };
-  queue.ondragend=()=>{dragging=null;clearDrag();};
-  queue.ondrop=e=>{
-    e.preventDefault();
-    const dest=e.target.closest('li');
-    if(dragging!=null && dest) changeOrder(dragging,Number(dest.dataset.item));
-    dragging=null;
-    clearDrag();
+  inspector.onclick=e=>{
+    const op=e.target.closest('button')?.dataset.op;
+    if(!op || planning) return;
+    const {lane,index}=selection;
+    if(lane==='overlay') {
+      overlays.splice(index,1);
+      plan(true,0,Math.max(current,0));return;
+    }
+    if(op==='remove') return changeOrder(index,null);
+    if(parts.length>=24) return toast(t('请选择 1 至 24 个片段。'));
+    const p=parts[index], other={...p};
+    if(op==='split') {
+      const at=p.start+(head-p.offset)*p.speed;
+      if(at-p.start<.1 || p.end-at<.1) return toast(t('请把播放头移到所选片段内，两端各保留至少 0.1 秒。','Move the playhead inside the selected clip, leaving 0.1 s on each side.'));
+      p.end=other.start=at;
+      other.transition='cut';
+    }
+    parts.splice(index+1,0,other);
+    plan(true,0,index+1);
   };
 
+  function updatePip() {
+    const p=overlays.find(o=>head>=o.at && head<o.at+o.frames/60);
+    pip.hidden=!p;
+    if(!p) {pip.pause();return;}
+    if(pip.dataset.clip!==p.id) {
+      pip.dataset.clip=p.id;pip.src='/video/'+encodeURIComponent(p.id);
+    }
+    const at=p.start+head-p.at;
+    if(pip.readyState && Math.abs(pip.currentTime-at)>(video.paused ? .025 : .15)) pip.currentTime=at;
+    if(video.paused || switching) pip.pause();
+    else if(pip.paused) pip.play().catch(()=>{});
+    const [y,x]=p.corner;
+    Object.assign(pip.style,{width:p.width+'%',top:y==='t'?'2.5%':'auto',bottom:y==='b'?'2.5%':'auto',
+      left:x==='l'?'2.5%':'auto',right:x==='r'?'2.5%':'auto',objectPosition:(x==='l'?'left':'right')+' '+(y==='t'?'top':'bottom')});
+  }
+  pip.onloadedmetadata=updatePip;
+  function seekHead(at) {
+    head=Math.max(0,Math.min(duration,at));
+    if(saved && !planning) {saved.head=head;saved.selection={...selection};}
+    tracks.seek(head);
+    if(!parts.length) return;
+    let i=parts.length-1;
+    while(i>0 && parts[i].offset>head) i--;
+    const p=parts[i];
+    const pos=Math.min(p.end-.001,p.start+Math.max(0,head-p.offset)*p.speed);
+    if(i!==current) preview(i,false,false,pos);
+    else if(switching) pendingSeek=pos;
+    else {stopPreview();finished=false;video.currentTime=pos;}
+    updatePip();
+  }
+  function followHead() {
+    const part=parts[current];
+    if(!part || switching || video.paused || video.seeking) return;
+    head=Math.max(part.offset,Math.min(duration,part.offset+(video.currentTime-part.start)/part.speed));
+    tracks.seek(head);updatePip();
+  }
+
   const monitor=$('mixMonitor'), backdrop=$('mixBackdrop'), frame=$('mixFrame');
+  const ratios=new Map();
+  let pendingSeek=null;
   let previewGeneration=0, frameHandle, finished=false, switching=false;
   function aspect() {
     const setting=value('mixAspect');
@@ -248,8 +464,8 @@
   }
   function stopPreview(release=false) {
     continuous=false;
-    video.pause();
-    $('mixPlay').innerHTML=icon('play')+t('连播选段');
+    video.pause();pip.pause();
+    $('mixPlay').innerHTML=icon('play')+t('原片连播');
     if(frameHandle!=null) video.cancelVideoFrameCallback?.(frameHandle);
     frameHandle=null;
     if(release) {
@@ -264,23 +480,23 @@
       $('mixNow').textContent=t('选段预览');
     }
   }
-  function preview(i,play=false,chain=false) {
+  function preview(i,play=false,chain=false,at=null) {
     if(!dialog.open || !parts[i]) return;
     stopPreview();
+    pendingSeek=at;
     switching=true;
     const seq=++previewGeneration;
     const part=parts[i], src='/video/'+encodeURIComponent(part.id);
     current=i;
     finished=false;
     continuous=chain;
-    for(const el of queue.children) el.classList.toggle('mix-current',Number(el.dataset.item)===i);
-    if(chain) queue.children[i]?.scrollIntoView({block:'nearest'});
+    if(at==null) {head=part.offset;tracks.seek(head);}
     $('mixNow').textContent=`${two(i+1)} / ${two(parts.length)}　${part.title || clipById(part.id)?.title || ''}`;
-    $('mixPlay').innerHTML=chain?t('暂停连播'):icon('play')+t('连播选段');
+    $('mixPlay').innerHTML=chain?t('暂停连播'):icon('play')+t('原片连播');
     frame.hidden=false;
     $('mixPlaceholder').hidden=true;
     backdrop.getContext('2d').clearRect(0,0,backdrop.width,backdrop.height);
-    video.volume=Number(value('mixGameVolume'))/100;
+    video.volume=Number(value('mixGameVolume'))*part.volume/10000;
     const c=clipById(part.id);
     video.poster=c?imageUrl(c,'thumb'):'';
     video.onerror=()=>{
@@ -291,9 +507,12 @@
     video.onloadedmetadata=()=>{
       if(seq!==previewGeneration) return;
       switching=false;
-      if(i===0 && video.videoHeight) sourceRatio=video.videoWidth/video.videoHeight;
+      if(video.videoHeight) ratios.set(part.id,video.videoWidth/video.videoHeight);
+      if(i===0) sourceRatio=ratios.get(part.id)||0;
       sizeFrame();
-      video.currentTime=part.start;
+      video.currentTime=pendingSeek??part.start;
+      video.playbackRate=part.speed;
+      updatePip();
       if(play) video.play().catch(()=>{
         if(seq!==previewGeneration) return;
         stopPreview();
@@ -314,18 +533,19 @@
   function tick() {
     frameHandle=null;
     if(video.paused) return;
-    paint();
+    paint();followHead();
     checkEnd();
     if(!video.paused) frameHandle=video.requestVideoFrameCallback?.(tick);
   }
   video.onplaying=()=>{if(frameHandle==null) tick();};
   video.onpause=()=>{
+    pip.pause();
     if(frameHandle!=null) video.cancelVideoFrameCallback?.(frameHandle);
     frameHandle=null;
     // Changing the source queues a pause from the previous clip.
     if(!switching && !video.ended) {
       continuous=false;
-      $('mixPlay').innerHTML=icon('play')+t('连播选段');
+      $('mixPlay').innerHTML=icon('play')+t('原片连播');
     }
   };
   video.onplay=()=>{
@@ -337,11 +557,15 @@
   video.onseeked=()=>{
     const part=parts[current];
     if(!switching && part && video.currentTime+.04<part.start) video.currentTime=part.start;
+    if(!switching && part && video.paused && Math.abs(part.start+(head-part.offset)*part.speed-video.currentTime)>.05 && head>=part.offset) {
+      head=Math.min(duration,part.offset+(video.currentTime-part.start)/part.speed);
+      tracks.seek(head);updatePip();
+    }
     paint();
   };
   video.onended=checkEnd;
   video.ontimeupdate=()=>{
-    if(!video.requestVideoFrameCallback) paint();
+    if(!video.requestVideoFrameCallback) {paint();followHead();}
     checkEnd();
   };
   $('mixPlay').onclick=()=>{
@@ -368,17 +592,23 @@
     const hasTitle=!!value('mixIntro').trim();
     if(hasTitle!==hasIntro) {
       hasIntro=hasTitle;
-      // Refit automatic drafts to leave room for the new title card.
-      // Explicit edits keep their order, and the planner checks the cap.
-      plan(history.length>0 && parts.length>0,300);
-    }
+      // Keep the selected ranges and validate the new duration with the title.
+      plan(parts.length>0,300);
+    } else if(saved && !planning) saved.fields.mixIntro=value('mixIntro');
   };
-  for(const id of ['mixSync','mixTransition']) $(id).onchange=()=>plan(history.length>0 && parts.length>0);
+  for(const id of ['mixTransition','mixTransitionMs','mixMusicStart','mixMusicAt']) $(id).onchange=()=>{
+    if(id==='mixTransition') templates();
+    plan(parts.length>0);
+  };
+  $('mixSync').onchange=()=>{if(saved) saved.sync=$('mixSync').checked;};
 
   // The picker searches local metadata without opening videos or changing favorites.
-  function openBrowser() {
+  function openBrowser(mode='batch') {
+    picker=mode;
+    browser.querySelector('b').textContent=mode==='overlay'?t('添加画中画','Add overlay'):mode==='main'?t('添加主片','Append clip'):t('手选片段');
     stopPreview();
     checked=new Set(manual.filter(id=>clipById(id) && inScope(clipById(id))));
+    if(mode!=='batch') checked.clear();
     browsePage=1;
     $('mixSearch').value='';
     $('mixOnlyPicked').checked=checked.size>0;
@@ -388,7 +618,7 @@
   }
   function choosePage() {
     const terms=normalize(value('mixSearch')).split(/[\s,，、]+/).filter(Boolean);
-    const entries=clips.filter(c=>inScope(c) && matchesSearch(c,terms));
+    const entries=clips.filter(c=>(picker!=='batch' || inScope(c)) && matchesSearch(c,terms));
     entries.sort((a,b)=>($('mixOnlyPicked').checked?Number(checked.has(b.id))-Number(checked.has(a.id)):0) || recorded(b)-recorded(a));
     const perPage=28, pages=Math.max(1,Math.ceil(entries.length/perPage));
     browsePage=Math.max(1,Math.min(pages,browsePage));
@@ -413,6 +643,10 @@
   }
   $('mixChoices').onchange=e=>{
     if(e.target.type!=='checkbox') return;
+    if(picker!=='batch') {
+      checked.clear();
+      for(const box of all('#mixChoices input:checked')) if(box!==e.target) box.checked=false;
+    }
     if(e.target.checked) checked.add(e.target.value);
     else checked.delete(e.target.value);
     pickedText();
@@ -421,20 +655,56 @@
   $('mixPickClear').onclick=()=>{checked.clear();choosePage();};
   $('mixBack').onclick=()=>{browsePage--;choosePage();};
   $('mixNext').onclick=()=>{browsePage++;choosePage();};
-  $('mixPick').onclick=openBrowser;
+  $('mixPick').onclick=()=>openBrowser();
   $('mixUse').onclick=()=>{
+    if(picker!=='batch') {browser.close();addClip(clipById([...checked][0]));return;}
     manual=[...checked];
     browser.close();
     sourceFields();
     plan(false);
   };
 
+
+  function addClip(c) {
+    if(!c?.duration) return;
+    if(picker==='overlay') {
+      if(!parts.length) return toast(t('请先选择录像。'));
+      if(overlays.length===6) return toast(t('画中画最多可添加 6 段。'));
+      let pos=Math.round(head*60), limit=Math.round(duration*60);
+      for(const o of [...overlays].sort((a,b)=>a.at-b.at)) {
+        const start=Math.round(o.at*60);
+        if(start-pos>=6) {limit=start;break;}
+        pos=Math.max(pos,start+o.frames);
+      }
+      if(limit-pos<6) return toast(t('播放头后没有可用空间，请移到更早的位置。','No free space after the playhead. Seek earlier.'));
+      const end=Math.min(c.duration,4,(limit-pos)/60);
+      head=pos/60;
+      selection={lane:'overlay',index:overlays.length};
+      overlays.push({id:c.id,start:0,end,at:head,width:32,corner:'tr'});
+      showPane('mixInspector');
+      plan(true);
+    } else {
+      if(parts.length>=24) return toast(t('请选择 1 至 24 个片段。'));
+      const end=Math.min(c.duration,10,Math.max(0,180-duration));
+      if(end<.1) return toast(t('成片最长为 180 秒。'));
+      parts.push({id:c.id,start:0,end,speed:1,volume:100});
+      manual=Array.from(new Set(parts.map(p=>p.id)));
+      $('mixPreset').value='manual';$('mixGame').value='all';$('mixFavorite').checked=false;
+      sourceFields();
+      showPane('mixInspector');
+      plan(true,0,parts.length-1);
+    }
+  }
+  function notifyMusic() {
+    window.dispatchEvent(new CustomEvent('montagebeats',{detail:music?.beats||[]}));
+  }
+
   function musicInfo() {
     const track=music?.name||t('选择本地配乐');
     const button=$('mixMusic');
     button.querySelector('span').textContent=importing?t('读取音乐与节拍…'):track;
     button.title=music?track+' · '+time(music.duration):'';
-    $('mixMusicClear').hidden=!music;
+    $('mixTiming').hidden=$('mixMusicClear').hidden=!music;
     $('mixMusicVolume').disabled=!music;
     const hasBeats=music?.beats?.length>0;
     $('mixSync').disabled=!hasBeats;
@@ -451,36 +721,59 @@
       const track=await api('music',{});
       if(track.cancelled || !dialog.open) return;
       music=track;
-      window.dispatchEvent(new CustomEvent('montagebeats',{detail:music.beats||[]}));
+      $('mixMusicStart').value=$('mixMusicAt').value=0;notifyMusic();
       $('mixSync').checked=!!music.beats?.length;
-      plan(history.length>0 && parts.length>0);
+      plan(parts.length>0);
     } catch(error){if(dialog.open) toast(error.message);}
     finally {importing=false;musicInfo();}
   };
   $('mixMusicClear').onclick=()=>{
     music=null;
-    window.dispatchEvent(new CustomEvent('montagebeats',{detail:[]}));
+    $('mixMusicStart').value=$('mixMusicAt').value=0;notifyMusic();
     musicInfo();
-    plan(history.length>0 && parts.length>0);
+    plan(parts.length>0);
   };
   for(const type of ['Game','Music']) {
     const slider=$('mix'+type+'Volume');
     slider.oninput=()=>{
       $('mix'+type+'Value').textContent=slider.value+'%';
-      if(type==='Game') video.volume=Number(slider.value)/100;
+      if(type==='Game') video.volume=Number(slider.value)*(parts[current]?.volume??100)/10000;
+      drawTracks();
     };
   }
-  $('mixExport').onclick=async()=>{
+
+  async function render(proxy) {
     if(!ready || !parts.length || planning || importing || exporting || currentJob.state==='running') return;
+    notice('');
     stopPreview();
     exporting=true;
     updateActions();
     try {
-      currentJob=await api('montage',{...options(),parts:compact(parts)});
+      currentJob=await api(proxy?'montage-preview':'montage',{...options(),parts:compact(parts)});
+      renderId=proxy?currentJob.id:'';
       dismissed=false;
       showJob();
       schedule(200);
     } catch(error){toast(error.message);}
     finally {exporting=false;updateActions();}
+  }
+  const proxyVideo=$('mixProxyVideo');
+  function playProxy(url) {
+    stopPreview();
+    proxyVideo.src=url;
+    $('mixProxy').showModal();
+    proxyVideo.play().catch(()=>{});
+  }
+  $('mixProxy').onclose=()=>{
+    proxyVideo.pause();
+    proxyVideo.removeAttribute('src');proxyVideo.load();
   };
+  window.studioJob=(job,open=false)=>{
+    updateActions();
+    if(job.kind!=='preview' || job.state!=='done' || !job.url || !(open || job.id===renderId)) return;
+    renderId='';
+    if(open || (dialog.open && !browser.open)) playProxy(job.url);
+  };
+  $('mixRender').onclick=()=>render(true);
+  $('mixExport').onclick=()=>render(false);
 })();

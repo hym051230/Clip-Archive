@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import copy
 import errno
 import http.client
 import json
@@ -16,7 +17,9 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from archive import Archive
 from autoclip import AnalysisQueue, selected_kills, suggestions
@@ -30,8 +33,8 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.7.0"
-PORT = 17875
+VERSION = "0.8.0"
+PORT = 17876
 
 
 def reveal(path: Path):
@@ -97,6 +100,7 @@ class Server(ThreadingHTTPServer):
         self.tracks = Soundtracks()
         self.lock = threading.RLock()
         self.job = {}
+        self.preview_dir = self.preview_file = None
         self.scanning = False
         self.error = ""
         self.revision = 0
@@ -201,14 +205,32 @@ class Server(ThreadingHTTPServer):
             threading.Thread(target=self._run_export, args=(self._export, clip, options), daemon=False).start()
             return self.job.copy()
 
-    def montage(self, body):
+    def server_close(self):
+        super().server_close()
+        with self.lock:
+            if self.preview_dir and self.job.get("state") != "running":
+                self.preview_dir.cleanup()
+
+    def montage(self, body, *, preview=False):
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
         settings["encoder"] = self.preferences.encoder
         with self.lock:
             if self.job.get("state") == "running":
                 raise ValueError("已有导出任务运行中。")
-            self.job = dict(id="montage", kind="montage", title="高光合集", state="running", progress=0)
-            threading.Thread(target=self._run_export, args=(produce, self.media, self.archive, parts, settings),
+            media = self.media
+            kind = "preview" if preview else "montage"
+            if preview:
+                # Keep just one temporary proxy outside the user's export folder.
+                if self.preview_dir:
+                    self.preview_dir.cleanup()
+                self.preview_dir = TemporaryDirectory(prefix="clip-preview-", ignore_cleanup_errors=True)
+                self.preview_file = None
+                media = copy(media)
+                media.exports = Path(self.preview_dir.name)
+                settings.update(preview=True, name="Preview")
+            self.job = dict(id=uuid4().hex if preview else kind, kind=kind,
+                            title="合成预览" if preview else "高光合集", state="running", progress=0)
+            threading.Thread(target=self._run_export, args=(produce, media, self.archive, parts, settings),
                              daemon=False).start()
             return self.job.copy()
 
@@ -227,7 +249,12 @@ class Server(ThreadingHTTPServer):
         try:
             path = action(*args, progress)
             with self.lock:
-                self.job.update(state="done", path=str(path), size=path.stat().st_size, progress=1)
+                self.job.update(state="done", size=path.stat().st_size, progress=1)
+                if self.job.get("kind") == "preview":
+                    self.preview_file = path
+                    self.job["url"] = "/preview/" + self.job["id"]
+                else:
+                    self.job["path"] = str(path)
         except Exception as exc:
             logging.exception("Export failed")
             message = str(exc) if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError)) else ""
@@ -312,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
+                  "/tracks.js": ("tracks.js", "application/javascript; charset=utf-8"),
+                  "/tracks.css": ("tracks.css", "text/css; charset=utf-8"),
+                  "/studio.css": ("studio.css", "text/css; charset=utf-8"),
                   "/i18n.js": ("i18n.js", "application/javascript; charset=utf-8"),
                   "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
                   "/settings.css": ("settings.css", "text/css; charset=utf-8"),
@@ -331,6 +361,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in static:
             file, mime = static[path]
             return self.send_file(STATIC / file, mime)
+        if path.startswith("/preview/"):
+            with server.lock:
+                if path != server.job.get("url") or not server.preview_file:
+                    raise FileNotFoundError
+                preview = server.preview_file
+            return self.send_file(preview, "video/mp4")
         if path == "/api/status":
             return self.send_json(server.status())
         if path == "/api/queue":
@@ -403,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
             return plan_montage(server.archive, server.tracks, body)
         if path == "/api/montage":
             return server.montage(body)
+        if path == "/api/montage-preview":
+            return server.montage(body, preview=True)
         if path == "/api/analyze":
             if body.get("batch") is True:
                 if server.scanning:
@@ -427,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         if path == "/api/result":
             job = server.status()["job"]
-            if job.get("state") != "done":
+            if job.get("state") != "done" or not job.get("path"):
                 raise FileNotFoundError
             reveal(Path(job["path"]))
             return {}
@@ -483,7 +521,8 @@ class Handler(BaseHTTPRequestHandler):
             if origin != self.server.url or self.headers.get_content_type() != "application/json":
                 return self.send_json({"error": "拒绝跨站操作。"}, 403)
             length = int(self.headers.get("Content-Length", 0))
-            limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/events", "/api/queue") else 65536
+            limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/montage-preview",
+                                        "/api/events", "/api/queue") else 65536
             if path == "/api/report":
                 limit = 4 * 1024 * 1024
             if not 0 < length <= limit:

@@ -8,25 +8,27 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows launcher](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**New in v0.7.0** · [Statistics](#statistics) · [Year in review](#year-in-review) · [Themes](#themes)
+**New in v0.8.0** · [Montage Studio](#montage-studio) · [Multitrack editing and slow motion](#multitrack-editing-and-slow-motion) · [Transitions and music](#transitions-and-music) · [Preview and export](#preview-and-export)
 
-[Quick start](#quick-start) · [Automation](#automate-new-recordings) · [Queues](#manage-tasks) · [Timeline](#review-the-timeline) · [HUD](#calibrate-the-hud) · [Search](#find-a-highlight) · [Montages](#build-a-montage) · [Tagging](#analyze-and-correct-tags) · [Single clips](#trim-one-recording) · [Privacy](#local-data-and-privacy) · [Development](#run-from-source)
+[Statistics](#statistics) · [Year in review](#year-in-review) · [Themes](#themes)
+
+[Quick start](#quick-start) · [Automation](#automate-new-recordings) · [Queues](#manage-tasks) · [Timeline](#review-the-timeline) · [HUD](#calibrate-the-hud) · [Search](#find-a-highlight) · [Tagging](#analyze-and-correct-tags) · [Single clips](#trim-one-recording) · [Privacy](#local-data-and-privacy) · [Development](#run-from-source)
 
 ## Quick start
 
-1. On the release page, open **Assets** and download `Clip-Archive-v0.7.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.7.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
-2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.7.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
+1. On the [v0.8.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v0.8.0), open **Assets** and download `Clip-Archive-v0.8.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.8.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
+2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.8.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
 3. In the desktop window, click **EN** in the top bar for English. Click **中文** to switch back. The app remembers the choice in that WebView or browser profile. Recording titles and your own labels keep their original text.
 4. If your videos are missing, choose **Folders** → **Browse…** or paste a path and click **Add**. Select **Save and scan**. If Apex or Siege is running, the initial automatic scan waits until you exit the game.
 5. Open a thumbnail and click **Analyze** in the player. Choose a suggested cut, click **Preview** and adjust the endpoints. **Export for Discord** saves an MP4 on your PC. Open **Exports folder** to review it before sharing.
 
-**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.7.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
+**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.8.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
 
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
 - **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
-- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.7.0-windows-x64.exe --browser` in PowerShell.
+- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.8.0-windows-x64.exe --browser` in PowerShell.
 - In browser mode, keep the [local library](http://127.0.0.1:17875/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
 
 ## Statistics
@@ -37,7 +39,7 @@ Open **Insights → Statistics** to explore the clips in your local library. You
 2. **Read the trend.** Switch **Recording trend** between **Clips** and **Kills**. Hover over a bar or focus it with the keyboard for its date range and count. The chart groups longer intervals into larger time periods. **By game** shows the share of recordings for each game.
 3. **Find the footage.** Click a total, a bar, a game or a **Most recorded** row to open the matching clips. Use **View clips** for the whole selection. Search or filter within those results, then choose **Back to insights** to return to the chart. The × button clears the selection.
 4. **Replay a record.** Under **Highlights**, play the clip with the most kills, the best highlight score or the highest visible Apex damage reading. Click a combat tag such as **Headshot** to browse clips with that tag.
-5. **Make a reel.** **Featured** lists up to five clips from the selected scope, ordered by score, then known kills and recording time. Unscored clips can fill remaining spots. Choose **Make a montage** to send those clips to the [montage editor](#build-a-montage). Check the sequence and time limit before exporting.
+5. **Make a reel.** **Featured** lists up to five clips from the selected scope, ordered by score, then known kills and recording time. Unscored clips can fill remaining spots. Choose **Make a montage** to send those clips to [Montage Studio](#montage-studio). Check the sequence and time limit before exporting.
 
 ### How the counts work
 
@@ -126,18 +128,40 @@ When available, the app reads recording metadata from Outplayed backups and the 
 
 Try `R6 Azami 1v3`, `Apex R99` or `R6 headshot 4K`. Here `4K` means four kills. `R99` and `R-99` match the same weapon. A weapon tag means the HUD showed that weapon during the clip. A `1v3` tag describes a situation the player faced. Review the footage to see who secured the kill or won the round.
 
-## Build a montage
+## Montage Studio
 
-To make a short reel of your favorite plays, start in **Favorites**, filter by game or weapon, then click **Montage** beside the results. The editor starts with the current selection. You can also open **Montage** from the sidebar.
+Open **Montage Studio** from the sidebar, or filter **Favorites** by game or weapon and open the studio beside the results. The studio has four tabs for **Sources**, **Edit**, **Visuals** and **Audio**. **Drafts are not saved automatically.** Export the reel before refreshing the page or quitting the app.
 
-1. **Choose the footage.** Select today's best, this week's kills, one legend or operator, a date range, the current results or **Pick clips**. Use **Favorites only** to restrict any selection to favorites. The weekly kills preset requires timed kill events. Other presets may use the middle of a recording when event times are missing.
-2. **Set a time limit.** Choose 30 seconds, 60 seconds or 3 minutes. A montage can contain up to 24 selections. If the footage runs short, the export ends after the last selection.
-3. **Review the sequence.** Drag selections to reorder them, remove unwanted shots and click **Play all**. Choose **Undo** to restore a removed shot or **Regenerate** for a new selection.
-4. **Choose the presentation.** Export at 720p or 1080p with a 16:9, 9:16 or 4:3 canvas, or use the first selection's aspect ratio. A blurred background or black bars preserve the whole image. A center crop fills the canvas and can cut off HUD elements. Choose hard cuts, fades or crossfades. Optional title text adds a two-second opening. Leave the watermark field blank for a clean frame.
-5. **Add optional music.** Use **Choose local music** to select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file that you own or have permission to use. Adjust game audio and music separately. Short tracks loop during rendering. **Sync cuts to beats** can move nearby joins when the app detects a clear rhythm. It skips adjustments that would change the detected kill count in either selection.
-6. **Export and check the result.** Choose **Export montage**. The player previews source footage and its original sound. The final render adds the opening, transitions and soundtrack. Montages use 60 fps H.264 and AAC without a Discord size cap. Listen to the finished MP4 before sharing.
+Start with today's best, this week's kills, a legend or operator, a custom date range, the current results or a manual selection. You can limit the selection to favorites. Weeks start on Monday in local time. The weekly preset requires timed kill events.
 
-Music selection and beat analysis run locally. The app looks for rhythm in the first three minutes of the file. Keep the file in place until export finishes. Music selections expire when the local service exits.
+Choose a target of **30 seconds, 60 seconds or 3 minutes**. Automatic selection ranks clips by score, kills and favorites, taking one highlight per recording. Manual picks and filtered results follow list order. A long fight can be shortened to fit. Without event times the editor may choose the middle of a clip. If the footage runs short, the reel ends after the last selection. Changing the scope or target regenerates the timeline. Manual edits can exceed the target up to **180 seconds including the title**.
+
+### Multitrack editing and slow motion
+
+For example, to slow down a Siege headshot, select the shot on V1, use **Split at playhead** before and after the hit, then set just the middle second to **0.5×**. That second plays for two seconds. The surrounding action stays at its original speed. Each split defaults to a cut and needs at least 0.1 seconds of source footage on either side. Zoom in and use the waveform to check the timing of the shot. Use **Undo** and **Redo** to revisit edits.
+
+| Track | How to edit it |
+| --- | --- |
+| **V1 · Video** | Click **＋ Video** to append a clip. Select a segment to trim its source in and out times, split, duplicate or remove it. Drag to reorder up to 24 segments. Choose 0.25×, 0.5×, 0.75×, 1×, 1.5× or 2×. Slow motion may repeat frames with low frame rate footage. |
+| **V2 · Overlay** | Click **＋ Overlay** to add a second angle or another range of the same recording from the local library. Select the source range, corner and width (20%–50% of the canvas). Drag the overlay to position it in time. Up to six muted overlays can play at separate times. They must stay inside the reel and cannot overlap each other. |
+| **A1 · Game** | The waveform follows the V1 trims, sequence and speed. Adjust each segment's volume or set it to zero. Use the overall game volume to balance the mix. |
+| **A2 · Music** | Choose one local audio file. The waveform shows its peaks and detected beats. **Timeline start** controls when the music enters the reel. **Music in** sets the starting point within the file. |
+
+Placement times on V2 and A2 count from the start of the reel, including the optional two-second title. Recheck them after changing the sequence, speed, transitions or title.
+
+### Transitions and music
+
+Choose a global transition template, framing, optional title and watermark. You can override the incoming transition on any individual segment. Cuts and fades leave the reel length unchanged. Crossfade, wipe left, slide right, circle open, dip to black and dip to white overlap adjacent segments by 150–1,000 ms, with a default of 350 ms. Each overlap is capped at half the shorter segment and reduces the total running time.
+
+Select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file you have permission to use and share. Music starts at the chosen source position, then loops from the beginning of the file. Waveform and beat analysis cover the first 180 seconds of the file. Enable **Sync cuts to beats** and choose **Sources → Regenerate** to align cuts or transition midpoints with nearby beats. The editor skips adjustments if the rhythm is unclear or a change would alter a segment's kill count. Export preserves the times you edited.
+
+### Preview and export
+
+1. Choose **Play sources** to check the cuts quickly. This uses each recording's default audio track.
+2. Choose **Render preview** to check speed, overlays, transitions, text and the audio mix together. The studio creates a low-resolution MP4 in a local temporary directory outside the exports folder. Render again after making changes.
+3. **Export montage** renders from the original files at 720p or 1080p, using 60 fps H.264 video and AAC audio. Keep the recordings and soundtrack in place until it finishes. Montages have no Discord size cap. Check the file size and listen for voices in the game audio before sharing.
+
+You can use a 16:9, 9:16 or 4:3 canvas, or match the first segment. A blurred background or black bars preserve the whole image. A center crop fills the canvas and can cut off HUD elements.
 
 ## Analyze and correct tags
 
@@ -202,6 +226,7 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 - `queue.sqlite3` holds pending tasks, failures, pause and load settings and completed automatic job records. `hud-profiles.json` contains local HUD boxes and assignments. Corrected event times are stored with the local library.
 - `preferences.json` stores encoder and update preferences. `automation.json` stores the two automatic task switches. The desktop WebView profile lives under `WebView`. The logs and database can contain personal file paths.
 - Game detection compares executable names locally. Release checks send the app version in the request to GitHub. Footage, audio, paths, tags and process names stay on your machine. The app needs no music service connection.
+- Montage Studio uses a local file picker for music. The app keeps previews and audio on your machine. Choose the music again after restarting the local service. Keep previews, exports and music out of public repositories.
 - If a source codec will not play in the desktop window or browser, open the original in a local media player or try exporting a compatible MP4.
 
 ## Run from source
@@ -217,7 +242,7 @@ py -3 -m venv .venv
 
 With the flags above, open [the library](http://127.0.0.1:17875/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
-To test statistics separately, run `node --test tests/insights.test.js` with Node.js. The tests use synthetic records to cover date boundaries, duplicate selection, unknown values, rankings and chart grouping. You can use the app without installing Node.js.
+To test statistics and the studio timeline separately, run `node --test tests/insights.test.js tests/tracks.test.js` with Node.js. These tests use synthetic data to cover date boundaries, duplicate selection, unknown values, rankings, chart grouping, track controls and waveform drawing. You can use the app without installing Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -225,7 +250,8 @@ To test statistics separately, run `node --test tests/insights.test.js` with Nod
 | `frames.py`, `hudlayout.py`, `recognition.py` | Decoding, HUD alignment and local reference matching |
 | `apex*.py`, `r6vision.py`, `siegeintel.py`, `weaponvision.py`, `fightvision.py` | Game-specific visual signals and event detection |
 | `autoclip.py`, `cuts.py`, `highlights.py` | Analysis queue, suggested cuts, scoring and search tags |
-| `media.py`, `montage.py`, `montage_render.py`, `music.py` | FFmpeg exports, montage planning, rendering and local soundtrack analysis |
+| `media.py`, `montage.py`, `montage_render.py`, `music.py` | FFmpeg exports, montage planning, speed changes, multitrack rendering, local waveforms and beat detection |
+| `web/montage.js`, `web/tracks.js`, `web/tracks.css` | Montage Studio, timeline controls and waveform drawing |
 | `calibration.py`, `timeline.py` | HUD profiles, source frames, waveforms, evidence and timeline edits |
 | `automation.py`, `queue_store.py` | Game detection, background work, queue checkpoints and export history |
 | `preferences.py`, `acceleration.py` | Release checks and encoder tests |

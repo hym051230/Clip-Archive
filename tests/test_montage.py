@@ -6,7 +6,7 @@ import unittest
 import wave
 
 import numpy as np
-from montage import plan_montage
+from montage import plan_montage, produce
 from music import RATE, Soundtracks, pulse
 
 
@@ -50,8 +50,9 @@ class Plans(unittest.TestCase):
         self.assertEqual(self.plan(preset="today")["matched"], 2)
 
     def test_limits_and_fallback(self):
-        for transition in ("fade", "cut", "crossfade"):
-            p = self.plan(transition=transition, duration=30, intro="30 秒")
+        for transition in ("fade", "cut", "crossfade", "wipeleft", "slideright", "circleopen",
+                           "fadeblack", "fadewhite"):
+            p = self.plan(transition=transition, transitionMs=750, duration=30, intro="30 秒")
             self.assertLessEqual(p["duration"], 30)
             self.assertGreater(p["duration"], 28)
         for c in self.lib.entries:
@@ -75,6 +76,60 @@ class Plans(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan_montage(self.lib, self.music, {}, export=True)
 
+    def test_studio_frame_offsets_and_transition_overrides(self):
+        part = dict(id=self.lib.entries[0]["id"], start=1, end=3)
+        result = self.plan(intro="intro", transition="wipeleft", transitionMs=500, parts=[
+            dict(part, speed=.5, volume=0), part, dict(part, speed=2, transition="cut"),
+            dict(part, end=1.4, transition="circleopen"), dict(part, transition="fade")])
+        parts = result["parts"]
+        self.assertEqual([p["frames"] for p in parts], [240, 120, 60, 24, 120])
+        self.assertEqual([p["overlap"] for p in parts], [0, 30, 0, 12, 0])
+        self.assertEqual([p["offset"] for p in parts], [2., 5.5, 7.5, 8.3, 8.7])
+        self.assertEqual(result["duration"], 10.7)
+        self.assertEqual([p["volume"] for p in parts], [0, 100, 100, 100, 100])
+        self.assertNotIn("transition", parts[1])
+        self.assertEqual(parts[2]["transition"], "cut")
+        edited = self.plan(duration=30, parts=[dict(part, speed=.25, end=11)])
+        self.assertEqual(edited["duration"], 40)
+        self.assertIn("超出目标", edited["warning"])
+        with self.assertRaises(ValueError):
+            self.plan(parts=[dict(part, speed=.25, end=26)]*2)
+
+    def test_studio_reject_invalid_values(self):
+        part = dict(id=self.lib.entries[0]["id"], start=0, end=5)
+        for key, bad in (("speed", True), ("speed", 0), ("speed", 1.1), ("speed", float("inf")),
+                         ("volume", 50.), ("volume", False), ("volume", 101), ("transition", None)):
+            with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                self.plan(parts=[dict(part, **{key: bad})])
+        for opts in (dict(transitionMs=149), dict(transitionMs=1001), dict(transitionMs=300.),
+                     dict(musicAt=True), dict(musicStart=-1), dict(musicAt=.5),
+                     dict(musicStart=float("nan"))):
+            with self.subTest(opts=opts), self.assertRaises(ValueError):
+                self.plan(parts=[part], **opts)
+
+    def test_overlay_uses_local_library_and_output_clock(self):
+        part = dict(id=self.lib.entries[0]["id"], start=0, end=2, speed=.5)
+        body = dict(parts=[part], preset="selection", ids=[part["id"]], intro="title")
+        pip = dict(id=self.lib.entries[1]["id"], start=2, end=3, at=5, corner="br", width=32,
+                   path="ignore.mp4", audio=42)
+        body["overlays"] = [pip, dict(pip, at=4, id=part["id"])]
+        draft = self.plan(**body)
+        self.assertEqual(draft["duration"], 6)
+        self.assertNotIn("path", draft["overlays"][0])
+        self.assertEqual(draft["overlays"][0]["frames"], 60)
+        parts, settings = plan_montage(self.lib, self.music, body, export=True)
+        self.assertEqual(settings["overlays"][0]["path"], self.lib.entries[1]["path"])
+        self.assertNotIn("audio", settings["overlays"][0])
+        self.lib.get = lambda key: None
+        with self.assertRaisesRegex(ValueError, "来源已变化"):
+            produce(None, self.lib, parts, settings, None)
+        for invalid in ([dict(pip, at=5.1)], [dict(pip, at=-1)], [dict(pip, at=float("nan"))],
+                        [dict(pip, width=19)], [dict(pip, width=51)], [dict(pip, corner="top")],
+                        [dict(pip, end=99)], [dict(pip, id="missing")], [pip, dict(pip, at=4.9)],
+                        [dict(pip, at=i/2, end=2.5) for i in range(7)]):
+            with self.subTest(overlays=invalid), self.assertRaises(ValueError):
+                self.plan(**dict(body, overlays=invalid))
+
     def test_silence_and_onsets(self):
         self.assertEqual(pulse(np.zeros(3*RATE)), (None, []))
         self.assertEqual(self.music.select(lambda: ""), {"cancelled": True})
@@ -89,6 +144,10 @@ class Plans(unittest.TestCase):
             self.assertNotIn(tmp, str(track))
             self.assertAlmostEqual(track["bpm"], 120, delta=2)
             self.assertEqual(len(track["beats"]), 10)
+            self.assertEqual(track["peakDuration"], 5)
+            self.assertEqual(len(track["peaks"]), 100)
+            self.assertEqual(max(track["peaks"]), 1.)
+            self.assertEqual(min(track["peaks"]), 0.)
             before = self.plan(preset="today", intro="test", transition="crossfade")
             result = self.plan(preset="today", music=track["token"], sync=True, intro="test",
                                transition="crossfade")
@@ -96,8 +155,35 @@ class Plans(unittest.TestCase):
             self.assertEqual(result["synced"], 2)
             self.assertNotEqual(result["parts"], before["parts"])
             self.assertEqual([p["kills"] for p in result["parts"]], [1]*3)
+            options = dict(preset="today", music=track["token"], sync=True, intro="test",
+                           transition="wipeleft", transitionMs=600, musicStart=.8)
+            first, second = before["parts"][1:]
+            options["musicAt"] = (first["offset"] + second["offset"])/2
+            shifted = self.plan(**options)
+            self.assertEqual(shifted["synced"], 1)
+            last = shifted["parts"][-1]
+            beat = (last["offset"] + .3 - options["musicAt"] + .8) % 5
+            self.assertLessEqual(min(abs(t-beat) for t in track["beats"]), 1/120)
+            manual = self.plan(parts=before["parts"], **options)
+            self.assertEqual(manual["synced"], 0)
+            for old, new in zip(before["parts"], manual["parts"]):
+                self.assertEqual((old["start"], old["end"]), (new["start"], new["end"]))
+            for invalid in (dict(musicStart=5), dict(musicAt=100)):
+                with self.assertRaises(ValueError):
+                    self.plan(**dict(options, **invalid))
             path.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 self.music.get(track["token"])
             with self.assertRaises(ValueError):
                 self.music.select(lambda: path)
+
+    def test_waveform_capped_and_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"silence.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(bytes(181*RATE*2))
+            track = self.music.select(lambda: path)
+            self.assertEqual(track["duration"], 181)
+            self.assertEqual(track["peakDuration"], 180)
+            self.assertEqual(track["peaks"], [0.]*3600)

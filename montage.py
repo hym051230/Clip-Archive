@@ -5,7 +5,13 @@ from datetime import date, datetime, timedelta
 import re
 
 from autoclip import selected_kills, suggestions
-from montage_render import montage_duration, render_montage
+from montage_render import SPEEDS, TRANSITIONS, _timeline, montage_duration, overlay_span, render_montage
+
+
+def _volume(value):
+    if type(value) is not int or not 0 <= value <= 100:
+        raise ValueError("音量应为 0 到 100 的整数。")
+    return value
 
 
 def _validate(body):
@@ -14,11 +20,23 @@ def _validate(body):
         "preset": ("custom", "today", "week", "character", "selection"),
         "game": ("all", "apex", "r6"), "duration": (60, 30, 180),
         "aspect": ("16:9", "9:16", "source", "4:3"), "fit": ("blur", "contain", "cover"),
-        "quality": ("1080", "720"), "transition": ("cut", "crossfade", "fade"),
+        "quality": ("1080", "720"),
     }.items():
         value = body.get(key, allowed[0])
         if type(value) is not type(allowed[0]) or value not in allowed:
             raise ValueError("请检查合集选项。")
+        opts[key] = value
+    opts["transition"] = body.get("transition", "cut")
+    if opts["transition"] not in TRANSITIONS:
+        raise ValueError("不支持的转场。")
+    ms = body.get("transitionMs", 350)
+    if type(ms) is not int or not 150 <= ms <= 1000:
+        raise ValueError("转场时长应为 150 到 1000 毫秒的整数。")
+    opts["transitionMs"] = ms
+    for key, limit in (("musicAt", 180), ("musicStart", 86400)):
+        value = body.get(key, 0)
+        if type(value) not in (int, float) or not 0 <= value < limit:
+            raise ValueError("请检查配乐起点和插入位置。")
         opts[key] = value
     for key, limit in (("intro", 48), ("watermark", 32), ("character", 128)):
         text = body.get(key, "")
@@ -26,10 +44,7 @@ def _validate(body):
             raise ValueError("请检查文字长度或特殊字符。")
         opts[key] = text.strip()
     for key, default in (("gameVolume", 75), ("musicVolume", 40)):
-        value = body.get(key, default)
-        if type(value) is not int or not 0 <= value <= 100:
-            raise ValueError("音量应为 0 到 100 的整数。")
-        opts[key] = value
+        opts[key] = _volume(body.get(key, default))
     for key in ("favorite", "sync"):
         opts[key] = body.get(key, False)
         if type(opts[key]) is not bool:
@@ -39,7 +54,7 @@ def _validate(body):
     return opts
 
 
-def _candidates(archive, body, opts, today):
+def _candidates(clips, body, opts, today):
     preset = opts["preset"]
     first, last = date.min, date.max
     if preset == "today":
@@ -55,7 +70,6 @@ def _candidates(archive, body, opts, today):
         last = date.fromisoformat(body["to"]) if body.get("to") else last
         if first > last:
             raise ValueError("起始日期不能晚于结束日期。")
-    clips = archive.clips()
     if preset == "selection":
         ids = body.get("ids", [])
         if (not isinstance(ids, list) or len(ids) > 20000 or
@@ -64,8 +78,8 @@ def _candidates(archive, body, opts, today):
         index = {c["id"]: c for c in clips}
         clips = [index[k] for k in dict.fromkeys(ids) if k in index]
     else:
-        clips.sort(key=lambda c: (c.get("rating") or 0, c.get("kills") or 0,
-                                  c.get("favorite"), c["recordedAt"]), reverse=True)
+        clips = sorted(clips, key=lambda c: (c.get("rating") or 0, c.get("kills") or 0,
+                                            c.get("favorite"), c["recordedAt"]), reverse=True)
     found, seen = {}, set()
     for c in clips:
         if opts["game"] not in ("all", c["game"]) or (opts["favorite"] and not c["favorite"]):
@@ -81,6 +95,39 @@ def _candidates(archive, body, opts, today):
             found[c["id"]] = c
             seen.add(identity)
     return found
+
+
+def _range(raw, library):
+    key = raw.get("id") if isinstance(raw, dict) else None
+    if not isinstance(key, str) or key not in library:
+        raise ValueError("选段不在当前范围，请重新选片。")
+    a, b = raw.get("start"), raw.get("end")
+    duration = library[key].get("duration") or 0
+    if (type(a) not in (int, float) or type(b) not in (int, float)
+            or not 0 <= a < b <= duration <= 86401 or b-a < .099999999):
+        raise ValueError("请检查选段的起止位置。")
+    return key, a, b
+
+
+def _overlays(posted, clips, total, export):
+    if not isinstance(posted, list) or len(posted) > 6:
+        raise ValueError("画中画最多可添加 6 段。")
+    if not posted:
+        return []
+    library = {c["id"]: c for c in clips}
+    items, spans = [], []
+    for raw in posted:
+        key, a, b = _range(raw, library)
+        start, stop = overlay_span(raw, total, spans)
+        spans.append((start, stop))
+        item = dict(id=key, start=a, end=b, at=start/60, width=raw["width"], corner=raw["corner"])
+        clip = library[key]
+        if export:
+            item.update(path=clip["path"])
+        else:
+            item.update(title=clip["title"], game=clip["game"], frames=stop-start)
+        items.append(item)
+    return items
 
 
 def _pick(clip, analysis, opts, remaining):
@@ -117,16 +164,17 @@ def _align(parts, opts, track, library, analyses):
         return 0
     count = 0
     for i, (left, right) in enumerate(zip(parts, parts[1:])):
-        boundary = montage_duration(parts[:i+1], opts)
-        if opts["transition"] == "crossfade":
-            if min(p["end"]-p["start"] for p in (left, right)) < 1.1:
-                continue
-            boundary -= .175
+        _, overlaps, total = _timeline(parts, opts)
+        # Align the midpoint of the actual overlap, including shortened joins.
+        boundary = montage_duration(parts[:i+1], opts) - overlaps[i]/120
+        if boundary < opts["musicAt"]:
+            continue
+        boundary += opts["musicStart"] - opts["musicAt"]
         offset = boundary % track["duration"]
         near = min((t + loop*track["duration"] for t in track["beats"] for loop in (-1, 0, 1)),
                    key=lambda t: abs(t-offset))
         shift = round((near-offset)*60)/60
-        if abs(shift) > .32:
+        if abs(shift) > .32 or boundary + shift < opts["musicStart"]:
             continue
         # Slide each interval toward available context if it cannot be
         # extended at the seam (e.g. the last frame of the source).
@@ -140,11 +188,13 @@ def _align(parts, opts, track, library, analyses):
             if (start < 0 or length < .8 or
                     selected_kills(clip, analysis, a, b) != selected_kills(clip, analysis, start, end)):
                 break
-            adjusted.append((part, start, end))
+            adjusted.append(dict(part, start=start, end=end))
         if len(adjusted) == 2:
-            for part, start, end in adjusted:
-                part.update(start=start, end=end)
-            count += 1
+            candidate = parts[:i] + adjusted + parts[i+2:]
+            # A short segment may force an adjoining transition to shrink.
+            if _timeline(candidate, opts)[1:] == (overlaps, total):
+                parts[i:i+2] = adjusted
+                count += 1
     return count
 
 
@@ -152,22 +202,27 @@ def plan_montage(archive, tracks, body, *, export=False, today=None):
     opts = _validate(body)
     opts["music"], track = tracks.get(body.get("music", ""))
     today = today or date.today()
-    library = _candidates(archive, body, opts, today)
+    clips = archive.clips()
+    library = _candidates(clips, body, opts, today)
     parts, analyses = [], {}
-    if "parts" in body or export:
+    reviewed = "parts" in body or export
+    if reviewed:
         posted = body.get("parts")
         if not isinstance(posted, list) or not 1 <= len(posted) <= 24:
             raise ValueError("请选择 1 至 24 个片段。")
         for raw in posted:
-            key = raw.get("id") if isinstance(raw, dict) else None
-            if not isinstance(key, str) or key not in library:
-                raise ValueError("选段不在当前范围，请重新选片。")
+            key, a, b = _range(raw, library)
             clip = library[key]
-            a, b = raw.get("start"), raw.get("end")
-            if (type(a) not in (int, float) or type(b) not in (int, float)
-                    or not 0 <= a < b <= clip["duration"] or b-a < .099999999):
-                raise ValueError("请检查选段的起止位置。")
-            parts.append(dict(id=key, start=a, end=b, reason="已选片段", rating=clip.get("rating")))
+            speed = raw.get("speed", 1)
+            if type(speed) not in (int, float) or speed not in SPEEDS:
+                raise ValueError("不支持的播放速度。")
+            part = dict(id=key, start=a, end=b, reason="已选片段", rating=clip.get("rating"),
+                        speed=speed, volume=_volume(raw.get("volume", 100)))
+            if "transition" in raw:
+                if raw["transition"] not in TRANSITIONS:
+                    raise ValueError("不支持的转场。")
+                part["transition"] = raw["transition"]
+            parts.append(part)
             analyses[key] = archive.analysis(key)
     else:
         for key, clip in library.items():
@@ -175,8 +230,9 @@ def plan_montage(archive, tracks, body, *, export=False, today=None):
             remaining = round((opts["duration"]-elapsed)*60)
             if remaining < 120 or len(parts) == 24:
                 break
-            if parts and opts["transition"] == "crossfade":
-                remaining += min(21, round((parts[-1]["end"]-parts[-1]["start"])*60)//2)
+            if parts and opts["transition"] not in ("cut", "fade"):
+                remaining += min(round(opts["transitionMs"]*.06),
+                                 round((parts[-1]["end"]-parts[-1]["start"])*60)//2)
             analyses[key] = archive.analysis(key)
             part = _pick(clip, analyses[key], opts, remaining)
             if not part:
@@ -193,34 +249,49 @@ def plan_montage(archive, tracks, body, *, export=False, today=None):
                 tail["start"] -= extra
                 tail["end"] = min(library[tail["id"]]["duration"], tail["end"]+gap-extra)
     if not parts:
-        return dict(parts=[], matched=len(library), duration=0, synced=0,
+        return dict(parts=[], overlays=[], matched=len(library), duration=0, synced=0,
                     warning="没有合适的选段，请调整日期、先分析录像或手选片段。")
-    if montage_duration(parts, opts) > opts["duration"]:
-        raise ValueError("合集超过目标时长，请移除选段或重新生成。")
+    synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
+    frames, overlaps, total = _timeline(parts, opts)
+    duration = total/60
+    if duration > 180:
+        raise ValueError("成片最长为 180 秒。")
+    if ((not track and (opts["musicStart"] or opts["musicAt"])) or
+            (track and (opts["musicStart"] >= track["duration"] or opts["musicAt"] >= duration))):
+        raise ValueError("请检查配乐起点和插入位置。")
+    opts["overlays"] = _overlays(body.get("overlays", []), clips, total, export)
     if export:
         # Render exactly the reviewed timestamps. Never accept paths from a draft.
         opts["name"] = "Clip Archive-" + today.isoformat()
         return [dict(p, path=library[p["id"]]["path"]) for p in parts], opts
-    synced = _align(parts, opts, track, library, analyses)
-    for p in parts:
+    cursor = total - sum(frames) + sum(overlaps)
+    for p, length, overlap in zip(parts, frames, [0] + overlaps):
+        cursor -= overlap
         clip = library[p["id"]]
-        p.update(title=clip["title"], game=clip["game"],
+        p.update(title=clip["title"], game=clip["game"], frames=length, overlap=overlap,
+                 offset=cursor/60, speed=p.get("speed", 1), volume=p.get("volume", 100),
                  kills=selected_kills(clip, analyses[p["id"]], p["start"], p["end"]))
-    duration = montage_duration(parts, opts)
+        cursor += length
     warnings = []
     if any("居中" in p["reason"] for p in parts):
         warnings.append("部分录像缺少事件时间，已居中取段，请预览。")
     if opts["duration"]-duration >= 1:
         warnings.append("保留实际选段长度，不重复填充。")
-    return dict(parts=parts, duration=duration, synced=synced, matched=len(library),
+    if duration > opts["duration"]:
+        warnings.append("手动剪辑超出目标时长，将按实际时长导出。")
+    return dict(parts=parts, overlays=opts["overlays"], duration=duration, synced=synced, matched=len(library),
                 warning=" ".join(warnings))
 
 
 def produce(media, archive, parts, settings, progress):
+    for overlay in settings.get("overlays", []):
+        clip = archive.get(overlay["id"])
+        if not clip or clip["path"] != overlay["path"]:
+            raise ValueError("录像来源已变化，请重新选片。")
     for p in parts:
         clip = archive.get(p["id"])
         if not clip or clip["path"] != p["path"]:
             raise ValueError("录像来源已变化，请重新选片。")
-        options = media.audio_options(clip) if settings["gameVolume"] else []
+        options = media.audio_options(clip) if settings["gameVolume"] and p.get("volume", 100) else []
         p["audio"] = next((x["index"] for x in options if x["recommended"]), 0 if options else -1)
     return render_montage(media.exports, parts, settings, progress)

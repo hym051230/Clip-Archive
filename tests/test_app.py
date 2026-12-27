@@ -142,6 +142,34 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(job["state"], "done", job)
         self.assertTrue(Path(job["path"]).is_file())
 
+    def test_studio_preview_is_temporary_range_playable_and_separate_from_exports(self):
+        for route in ("/tracks.js", "/tracks.css", "/studio.css"):
+            self.request(route)
+        source = self.video.read_bytes()
+        body = dict(preset="selection", ids=[self.clip_id], quality="720", aspect="4:3",
+                    parts=[dict(id=self.clip_id, start=0, end=.6, speed=.5, volume=35),
+                           dict(id=self.clip_id, start=.8, end=1.8, transition="wipeleft")],
+                    overlays=[dict(id=self.clip_id, start=0, end=.8, at=.3, corner="br", width=30)])
+        draft = self.api("/api/montage-plan", body)
+        self.assertAlmostEqual(draft["duration"], 1.85)
+        self.assertEqual(draft["parts"][1]["overlap"], 21)
+        self.assertEqual(self.api("/api/montage-preview", body)["kind"], "preview")
+        for _ in range(200):
+            job = self.api("/api/status")["job"]
+            if job["state"] != "running":
+                break
+            time.sleep(.1)
+        self.assertEqual(job["state"], "done", job)
+        self.assertNotIn("path", job)
+        self.assertRegex(job["url"], r"^/preview/[a-f0-9]{32}$")
+        headers, video = self.request(job["url"], headers={"Range": "bytes=0-63"}, expected=206)
+        self.assertEqual(headers["Content-Type"], "video/mp4")
+        self.assertIn(b"ftyp", video)
+        self.request(job["url"] + ".mp4", expected=404)
+        self.request("/api/result", {}, expected=404)
+        self.assertFalse(list((self.base / "data" / "exports").iterdir()))
+        self.assertEqual(self.video.read_bytes(), source)
+
     def test_desktop_controls(self):
         for route in ("/i18n.js", "/settings.js", "/settings.css"):
             self.request(route)
@@ -229,7 +257,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.7.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.8.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

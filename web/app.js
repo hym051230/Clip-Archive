@@ -662,20 +662,24 @@ $('export').onclick=async()=>{
 };
 function showJob() {
   const inside=$('insideJob'), outside=$('outsideJob'), job=currentJob;
+  const proxy=job.kind==='preview';
+  window.studioJob?.(job);
   $('export').disabled=job.state==='running';
   const mixer=$('montage').open;
   const host=active?inside:mixer?$('mixJob'):outside;
   for (const node of [inside,outside,$('mixJob')]) if(node!==host) node.replaceChildren();
   if (mixer) $('mixExport').disabled=job.state==='running' || $('mixExport').dataset.ready!=='true';
-  if (!job.state || dismissed || (mixer && job.kind!=='montage' && job.state!=='running')) {
+  if (!job.state || dismissed || (mixer && !proxy && job.kind!=='montage' && job.state!=='running')) {
     host.replaceChildren();return;
   }
-  const output=job.state==='running'?`<span>${t('正在导出')} ${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
+  const output=job.state==='running'?`<span>${proxy?t('正在合成','Rendering'):t('正在导出')} ${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
+    job.state==='done' && proxy?`<button class="subtle" data-proxy>${icon('play')}${t('播放上次预览','Play last preview')}</button>`:
     job.state==='done'?`<span>${t('导出完成')} · ${size(job.size)}</span><button class="subtle" data-result>${t('查看文件')} ${icon('external')}</button>`:
       `<span class="error">${esc(t(job.error))}</span>`;
-  const name=job.state==='done' && job.path ? job.path.split(/[\\/]/).pop() : job.kind==='montage'?t(job.title):job.title;
+  const name=job.state==='done' && job.path ? job.path.split(/[\\/]/).pop() : proxy || job.kind==='montage'?t(job.title):job.title;
   host.innerHTML=`<section class="job"><b title="${esc(name)}">${esc(name)}</b>${output}${job.state==='running'?'':`<button class="square" data-dismiss aria-label="${t('收起导出结果')}">${icon('x')}</button>`}</section>`;
   host.querySelector('[data-result]')?.addEventListener('click',()=>api('result',{}).catch(handle));
+  host.querySelector('[data-proxy]')?.addEventListener('click',()=>window.studioJob(job,true));
   host.querySelector('[data-dismiss]')?.addEventListener('click',()=>{dismissed=true;showJob();});
 }
 let pendingRoots=[];

@@ -35,7 +35,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v0.7.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v0.8.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('每天查询一次 GitHub 正式版。仅提示，由你决定是否下载。','Check GitHub once a day for stable releases. Downloads stay manual.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           <a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer" id="releaseLink">${p('查看版本 ↗','Releases ↗')}</a>
