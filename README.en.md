@@ -8,7 +8,21 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.0.3 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v1.1.0 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+
+### Smart Editing 3.0
+
+Open **Settings & updates → Cut preferences**, or use **Cut preferences** in the player. Style and padding overrides in the player affect only the open clip. Saved profiles also apply to future suggestions, automatic exports and montage picks. Previous analyses remain available. Reanalyze a recording to collect the new cues.
+
+| Defaults | Style | Before | After | Merge streaks | Keep original when uncertain |
+| --- | --- | --- | --- | --- | --- |
+| Apex Legends | Full fight | 5 s | 3 s | On | On |
+| R6 Siege | Quick kills | 4 s | 1.5 s | On | Off |
+
+- Set 0–20 seconds before and 0–15 seconds after. Movement, round boundaries and source length can affect the actual range. With the safety option enabled, an uncertain fight can get a **Keep original** suggestion. Automatic exports and montage picks skip these suggestions. Trim manually if there are no reliable events.
+- **Learn from my trims** is off by default. Enable it, choose a continuous suggestion using the saved style, adjust an edge and export successfully. Each edge learns independently after three samples using the median of up to 12 recent values. Moves over five seconds, source boundaries, restored drafts and multi-range cuts are ignored. Only seconds are stored. Turn learning off or select **Forget trims** and save to reset it.
+- Hover over a card for a muted preview. After editing a range or Studio timeline, open **Drafts** in the sidebar to recover up to 40 clips and one montage. Changed source files require review. Drafts use site storage in the same browser or desktop profile. Clearing it removes them. Reselect local music when restoring a montage.
+- View **What’s new** or **Settings & updates → Release notes** before downloading. **Export anonymous diagnostics** writes versions, encoders, task states and recent error counts to the local Exports folder. Review the report in the app. It excludes raw logs, account details and file paths. Nothing is submitted automatically.
 
 [Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
 
@@ -20,17 +34,17 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.3-windows-x64.exe` under **Assets** on the [v1.0.3 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.3). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.3-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.1.0-windows-x64.exe` under **Assets** on the [v1.1.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.1.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Under **Folders**, use **Find folders**, **Browse…** or paste a local path. Choose **Save and scan**. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2 or v1.0.3?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v1.0.3**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v1.1.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -50,7 +64,8 @@ Links open in your browser. Clip Archive does not fill in or submit local inform
 - Choose **Folders → Add NVIDIA folder** for a dedicated recording directory. For mixed folders, use **Browse…** and leave the source on **Auto-detect**. Each row can also be assigned to NVIDIA, Medal or Outplayed. A separately added subfolder uses its own selection.
 - **Find folders** checks Windows Videos for NVIDIA, ShadowPlay and supported game directories. Add custom locations manually. Common names such as `Apex Legends 2025.04.09 - 20.32.05.01.DVR.mp4` supply a recording date and time. Keep a game name in the path or filename when renaming clips.
 - Choose **NVIDIA** in the sidebar, filters or Insights. Try searching `ShadowPlay R6` or `Instant Replay Apex`. Use HUD calibration, analysis, event corrections and smart cuts when recorder markers are missing. A timestamp alone cannot identify a kill or character.
-- For two audio tracks the app checks track labels, then uses channel differences to estimate game audio and microphone roles. Listen before sharing, since game audio may include voice chat. Frame extraction and export were tested on synthetic 4:3 HEVC 10-bit and AV1 clips. Source playback depends on your browser or WebView2 codecs. Export a separate H.264 copy if playback fails.
+- For two tracks, the app reads labels and estimates game and microphone roles from channel differences. Single-clip exports support individual levels for 2–12 tracks (0–150%). Only the selected track is audible by default. Keep the source frame rate for high-fps clips if desired. A tight size limit may reduce picture quality. Playback uses the default audio track. Check the export for voice chat before sharing.
+- When the single-clip player reports a decode error, the app tries a temporary local H.264 preview for formats such as HEVC and AV1. It keeps one preview and clears it on exit. Limits are two hours of source video, 384 MiB, 960×540 and 30 fps. Exports still read the original. Automatic HUD matching handles 10-bit and 12-bit footage. Calibrate manually for unusual stretching or obstructions.
 
 ### Resource use
 
@@ -198,7 +213,7 @@ Try `R6 Azami 1v3`, `Apex R99` or `R6 headshot 4K`. Here `4K` means four kills. 
 
 ## Montage Studio
 
-Open **Montage Studio** from the sidebar, or filter **Favorites** by game or weapon and open the studio beside the results. The studio has four tabs for **Sources**, **Edit**, **Visuals** and **Audio**. **Drafts are not saved automatically.** Export the reel before refreshing the page or quitting the app.
+Open **Montage Studio** from the sidebar, or filter **Favorites** by game or weapon and open the studio beside the results. The studio has four tabs for **Sources**, **Edit**, **Visuals** and **Audio**. Open **Drafts** to resume the latest valid timeline edit.
 
 Start with today's best, this week's kills, a legend or operator, a custom date range, the current results or a manual selection. You can limit the selection to favorites. Weeks start on Monday in local time. The weekly preset requires timed kill events.
 
@@ -273,10 +288,10 @@ Existing recorder events can suggest ranges immediately. Run analysis to add vis
 
 | Mode | What it keeps |
 | --- | --- |
-| Apex · **Full fight** | Starts about two seconds before first damage, four seconds before an opening armor break or nine seconds before combat if the opener is missing. Pushes, reloads and repositioning can help link nearby exchanges. Opening the map alone does not end a fight. |
+| Apex · **Full fight** | Defaults to five seconds before first reliable damage and three after the exchange. Armor breaks, pushes, weapon changes, movement, knocks and kill credits help connect a fight. Audio peaks near combat can support a cut. Audio alone cannot award kills. |
 | Apex · **Highlights** | Retains bursts of action around knockdowns and kills and skips longer gaps. Separate green ranges form one output file. |
 | Apex · **Clutch** | Ranks suggestions by highlight score and allows extra buildup for low-health plays. |
-| Rainbow Six Siege | Defaults to four seconds before a kill and 1.5 seconds after it. Choose 3–5 seconds before and 1–2 seconds after. Kills up to eight seconds apart can stay in one sequence within the same round. |
+| Rainbow Six Siege | Four seconds before and 1.5 seconds after by default. Possible pre-aim and movement can refine the start. Group kills up to eight seconds apart within a round, or 14 seconds in Full fight. |
 
 In Siege, five credited kills in a single detected round within three minutes can produce a **Possible ace**. A 1vN situation followed by a qualifying kill and a win can extend the cut through the result banner. Both cases can keep kills together across longer gaps. Missed round boundaries and delayed rewards can change these suggestions. **Suggested favorite** leaves the decision to you. Click the heart to save the clip.
 
@@ -310,7 +325,7 @@ py -3 -m venv .venv
 
 With the flags above, open [the library](http://127.0.0.1:17877/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
-To test statistics and the studio timeline separately, run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js` with Node.js. These tests use synthetic data to cover date boundaries, duplicate selection, unknown values, rankings, chart grouping, track controls and waveform drawing. You can use the app without installing Node.js.
+Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js` to check statistics, timeline, updates, drafts and playback. The Windows app does not require Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -335,7 +350,9 @@ To test statistics and the studio timeline separately, run `node --test tests/in
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v1.0.3`. Attach the matching `Clip-Archive-v1.0.3-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v1.1.0`. Attach the matching `Clip-Archive-v1.1.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+
+For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 
 The build downloads Microsoft.Web.WebView2 `1.0.3405.78` from NuGet and verifies its pinned SHA-256. For an offline build, set `CLIP_ARCHIVE_WEBVIEW_SDK` to the local path of that exact `.nupkg` before running the build. The same checksum applies. The launcher embeds the two .NET bindings, x64 loader and license for offline extraction. The WebView2 Runtime is a separate system component. The first launch still needs the Python packages listed in the manifest.
 

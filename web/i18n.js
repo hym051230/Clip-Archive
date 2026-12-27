@@ -4,6 +4,19 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["原始帧率选项无效。","Invalid frame rate setting."],["多轨音量设置无效。","Invalid track levels."],
+    ["录像音轨已变化，请重新打开。","Audio tracks changed. Reopen the clip."],
+    ["旧版结果已保留，重新分析可使用智能剪辑 3.0 的新线索。","Previous results kept. Analyze again to use Smart Editing 3.0."],
+    ["战斗边界不确定，已保留原片。可手动调整或关闭「不确定时保留原片」。","Uncertain fight boundaries. Adjust the full clip manually or turn off Keep original when uncertain."],
+    ["交战标记附近出现连续短促的宽频声音","Short broadband sounds near combat markers"],
+    ["前后多帧显示不同的当前武器","The equipped weapon changed across multiple frames"],
+    ["本人生命条稳定回升","Your health bar steadily rose"],
+    ["击杀前准星稳定，画面仅有小幅变化","Steady aim with small changes before the kill"],
+    ["击杀前画面连续移动","Sustained movement before the kill"],
+    ["剪辑模式","Cut style"],["前留","Before"],["后留","After"],["剪辑偏好","Cut preferences"],
+    ["无效的剪辑偏好。","Invalid cut preferences."],["请检查剪辑偏好中的模式和时间。","Check the cut style and timing."],
+    ["预瞄候选","Possible pre-aim"],["移动接敌","Moving into contact"],["换枪","Weapon swap"],["恢复生命","Healing"],
+    ["贴脸秒人","Quick close-range kill"],["保留原片","Keep original"],["音画吻合","Audio and picture match"],
     ["无效的关闭窗口设置。","Invalid window close setting."],
     ["正在退出，请稍后重试。","The app is closing. Try again later."],
     ["在 GitHub 上查看 Clip Archive","View Clip Archive on GitHub"],

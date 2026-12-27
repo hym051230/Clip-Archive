@@ -2,6 +2,31 @@
 #openPreferences.hasUpdate:after,#openPreferences.onHold:after{content:"";position:absolute;right:4px;top:4px;background:var(--accent);width:7px;height:7px;border-radius:50%}
 #openPreferences.onHold:after{background:#ffd18d}
 #preferences{width:min(580px,96vw);overflow:auto;overscroll-behavior:contain}
+#prefCut{width:100%;padding:14px 0;border-bottom:1px solid var(--line);font-weight:600}
+#prefCut span+span{margin-left:auto;font-weight:500;font-size:12px}
+#prefCut span+span,#prefCut .icon,#prefCut:hover,#whatChanged,#releaseLabel,#styleForget{color:var(--accent)}
+#releaseLog{font-size:13px;border-bottom:1px solid var(--line)}
+#releaseLabel{padding:12px 0;cursor:pointer}
+#releaseText,#diagnosticText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;max-height:240px;overflow:auto;background:var(--panel);padding:12px;border:1px solid var(--line);border-radius:9px;margin:0 0 10px}
+#saveDiagnostics{margin:12px 0 5px;height:32px}
+#diagnosticText{font-size:12px;margin:9px 0}
+#styleDialog{width:min(520px,96vw);overscroll-behavior:contain}
+#styleDialog .dialog-head{position:sticky;top:0;background:var(--panel);z-index:1}
+#styleDialog .pref-row{flex-direction:row;gap:15px;color:var(--ink)}
+#styleDialog .pref-row strong{font-size:13px}
+.style-game{display:flex;gap:4px;border:1px solid var(--line);padding:4px;border-radius:12px}
+.style-game button{flex:1;min-height:34px;border-radius:8px;font-weight:600;color:var(--dim)}
+.style-game button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.style-grid{display:grid;grid-template-columns:minmax(114px,1.6fr) 1fr 1fr;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}
+.style-grid label{min-width:0;font-size:12px}
+.style-grid select,.style-grid input{width:100%;height:36px;padding:0 8px;font-size:13px;border:1px solid var(--line);border-radius:8px}
+#learningLine{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;margin-top:10px}
+#styleForget{font-size:12px}
+#styleNote{color:#ffc179}
+.style-save{margin-top:18px}
+#padding #editStyle{height:30px;font-size:12px;padding:0 6px}
+#padding{flex-wrap:wrap}
+@media(max-width:480px){#styleDialog .pref-content{padding:14px}.style-grid{grid-template-columns:1fr 1fr}.style-grid label:first-child{grid-column:1/-1}}
 #preferences .dialog-head{position:sticky;top:0;background:var(--panel);z-index:1}
 .pref-content{padding:18px 24px 20px}
 #prefLive{display:flex;align-items:center;gap:14px;border-radius:11px;padding:14px 17px;background:#1c302b}

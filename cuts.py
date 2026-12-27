@@ -7,10 +7,12 @@ from dataclasses import dataclass, replace
 
 _CONTACT = {"damage", "armor_break"}
 _COMBAT = _CONTACT | {"knockdown", "kill", "assist"}
-_CONTEXT = {"push", "low_health", "reload", "reposition"}
+_SEQUENCE = {"swap", "heal", "burst"}
+_SETUP = {"preaim", "approach"}
+_CONTEXT = {"push", "low_health", "reload", "reposition"} | _SEQUENCE
 _BOUNDARY = {"death", "victory", "round_end", "menu", "squad_wipe", "win", "loss"}
 _BONUS = {"headshot", "penetration", "longshot"}
-_INTEL = _BONUS | {"clutch", "win", "loss"}
+_INTEL = _BONUS | {"clutch", "win", "loss"} | _SEQUENCE | _SETUP
 _MENU_LEAD = 0.2
 _MAX_RANGES = 16
 _STREAK_SECONDS = 8.0
@@ -32,6 +34,7 @@ class _Event:
     longshot: bool = False
     value: int = 0
     origin: str = ""
+    end: float = 0.
 
 
 def _number(value):
@@ -51,14 +54,18 @@ def _accepted(events, duration):
         score = item.get("score", 0.5 if item.get("origin") == "vision" else 1.0)
         if not _number(score) or not 0 <= score <= 1:
             continue
-        if kind in _INTEL and score < (.8 if kind in _BONUS else .9):
+        if kind in _INTEL and score < (.9 if kind in {"clutch", "win", "loss"} else .8):
             continue
         value = item.get("value")
         if kind == "clutch" and not (type(value) is int and 1 <= value <= 5):
             continue
+        end = item.get("end", t)
+        if kind in _SETUP | {"burst"} and not (_number(end) and t < end <= duration and end - t <= 8):
+            continue
         markers.append(_Event(kind, float(t), float(score), item.get("headshot") is True,
                               item.get("penetration") is True, item.get("longshot") is True,
-                              value if kind == "clutch" else 0, item.get("origin", "")))
+                              value if kind == "clutch" else 0, item.get("origin", ""),
+                              float(end) if kind in _SETUP | {"burst"} else float(t)))
     # Two credited kills can legitimately arrive in the same game tick.
     # Keep them both and process any round boundary at that tick last.
     return sorted(markers, key=lambda e: (e.t, e.kind in _BOUNDARY))
@@ -117,17 +124,30 @@ def _rate(group, context):
     if "push" in cues:
         points += 7
         tags.append("前压")
+        # Timing proxy only. No distance measurement is available in the HUD.
+        pushes = [e.t for e in context if e.kind == "push"]
+        finishes = [e.t for e in group if e.kind in ("kill", "knockdown")]
+        if any(e.kind in _CONTACT
+               and bisect_left(pushes, e.t - 3) < bisect_right(pushes, e.t)
+               and bisect_left(finishes, e.t) < bisect_right(finishes, e.t + 1.5)
+               for e in group):
+            tags.append("贴脸秒人")
+            points += 6
     if "reload" in cues:
         tags.append("换弹")
     if "reposition" in cues:
         tags.append("拉扯")
+    for kind, label in (("swap", "换枪"), ("heal", "恢复生命"), ("burst", "音画吻合"),
+                        ("preaim", "预瞄候选"), ("approach", "移动接敌")):
+        if kind in cues:
+            tags.append(label)
     if "low_health" in cues:
         points += 26 if kills or counts["knockdown"] else 8
         tags.append("低血量")
     return min(points, 100), tags
 
 
-def _compact(group, context, start, end, mode):
+def _compact(group, context, start, end, mode, *, padded=False):
     """Keep each contact and its setup. Skip only the silence between windows."""
     if mode == "full":
         return [{"start": start, "end": end}]
@@ -145,18 +165,21 @@ def _compact(group, context, start, end, mode):
                 a = max(start, min(a, previous_kill))
             previous_kill = event.t
         tail = 2 if event is group[-1] else 1.25
-        windows.append((a, min(end, event.t + tail)))
+        windows.append((start if padded and event is group[0] else a,
+                        end if padded and event is group[-1] else min(end, event.t + tail)))
     contacts = [event.t for event in group]
     for cue in context:
         # A long gap can contain ordinary running or reloading. Don't splice
         # it back into a condensed cut unless it flanks a moment of contact.
-        if (cue.kind != "low_health"
+        if (cue.kind not in {"low_health", "swap", "reposition", "heal"}
                 and bisect_left(contacts, cue.t - 6) == bisect_right(contacts, cue.t + 6)):
             continue
         # Preserve a little more of the setup when the HUD shows a close call.
         lead = 2.5 if clutch and cue.kind == "low_health" else 1
-        tail = 2.5 if cue.kind == "reload" else 1.5
-        windows.append((max(start, cue.t - lead), min(end, cue.t + tail)))
+        if cue.kind == "heal":
+            lead = 5
+        tail = 2.5 if cue.kind in {"reload", "swap"} else 1.5
+        windows.append((max(start, cue.t - lead), min(end, cue.end + tail)))
     spans = []
     for a, b in sorted(windows):
         if spans and a - spans[-1]["end"] <= 1.5:
@@ -172,8 +195,8 @@ def _compact(group, context, start, end, mode):
             for a, b in zip([0] + breaks, breaks + [len(spans)])]
 
 
-def _segment(group, start, end, reason, context=(), mode="full"):
-    ranges = _compact(group, context, start, end, mode)
+def _segment(group, start, end, reason, context=(), mode="full", *, padded=False):
+    ranges = _compact(group, context, start, end, mode, padded=padded)
     rating, tags = _rate(group, context)
     return {
         "start": ranges[0]["start"],
@@ -194,7 +217,15 @@ def _limit(boundary, last):
     return boundary.t
 
 
-def _siege(duration, events, before, after):
+def _handle(start, end, floor, last, duration):
+    # Export intervals are half open. Include the picture at a simultaneous
+    # kill/result tick and keep at least 100 ms when there is room to do so.
+    if end <= last:
+        end = min(duration, last + .04)
+    return max(floor, min(start, end - .11)), end
+
+
+def _siege(duration, events, before, after, *, merge=True, mode="highlights"):
     result, kills, clutch = [], [], None
     floor = 0.0
     # A personal bonus can appear after the result banner. Never turn a bonus
@@ -204,6 +235,8 @@ def _siege(duration, events, before, after):
         if event.kind in bonuses:
             bonuses[event.kind].append(event.t)
     timeline = [e for e in events if e.kind in _BOUNDARY | {"kill", "clutch"}]
+    setup = [e for e in events if e.kind in _SETUP]
+    onsets = [e.t for e in setup]
     # The +100 popup can precede the explicit WON or LOST text. The text
     # takes priority, and a generic result alone cannot prove a comeback.
     outcomes = [e.t for e in timeline if e.kind in {"win", "loss"}]
@@ -231,21 +264,45 @@ def _siege(duration, events, before, after):
             return
         # One round only. Five credited kills are an ACE candidate, never
         # proof of a win. Don't join a long unsegmented match into one ACE.
-        ace = (len(kills) == 5 and kills[-1].t - kills[0].t <= 180
+        ace = (merge and len(kills) == 5 and kills[-1].t - kills[0].t <= 180
                and all(e.score >= .75 for e in kills))
-        comeback = (won is not None and clutch is not None
+        comeback = (merge and won is not None and clutch is not None
                     and 0 <= won - clutch.t <= 180
                     and clutch.t - .4 <= kills[-1].t <= won
                     and any(e.score >= .82 and e.t >= clutch.t - .4 for e in kills))
         groups = []
+        streak = (14 if mode == "full" else _STREAK_SECONDS) if merge else .1
         for hit in kills:
-            if not groups or (hit.t - groups[-1][-1].t > _STREAK_SECONDS and not ace
+            if not groups or (hit.t - groups[-1][-1].t > streak and not ace
                               and not (comeback and groups[-1][-1].t >= clutch.t - .4)):
                 groups.append([])
             groups[-1].append(hit)
         for i, group in enumerate(groups):
-            start = max(floor, group[0].t - before)
+            first = group[0]
+            start = max(floor, first.t - before)
             end = min(limit, group[-1].t + after)
+            # The kill notification can lag the end of the aim/approach.
+            # Don't carry evidence from an earlier round or a prior frag.
+            previous = groups[i - 1][-1].t if i else floor
+            nearby = setup[bisect_left(onsets, max(previous, first.t - 8)):bisect_right(onsets, first.t)]
+            cues = [e for e in nearby if first.origin != "manual" and first.t - e.t >= .65
+                    and 0 <= first.t - e.end <= 1.4]
+            if cues and before > 0:
+                setup_start = cues[0].t - .5
+                # Compact mode adapts by at most one second. Full mode keeps
+                # the entire observed approach and never shortens the lead.
+                if mode == "full":
+                    start = max(floor, min(start, setup_start))
+                else:
+                    offset = max(-1., min(1., setup_start - start))
+                    start = max(floor, min(first.t - min(1., before), start + offset))
+            if i:
+                start = max(start, result[-1]["end"] if result else floor)
+            if i + 1 < len(groups):
+                # Divide overlapping handles without crediting the next kill
+                # twice. Never trim through the time of the hit itself.
+                following = groups[i + 1][0].t
+                end = min(end, max(group[-1].t + .1, (group[-1].t + following) / 2))
             reason = f"{len(group)} 连杀" if len(group) > 1 else "单次击杀"
             special = []
             if ace:
@@ -257,11 +314,13 @@ def _siege(duration, events, before, after):
                 previous = result[-1]["end"] if result else floor
                 start = max(floor, previous, min(start, clutch.t - 1))
                 end = min(limit, won + after)
-            if end <= start:
+            start, end = _handle(start, end, max(floor, result[-1]["end"] if result else 0.),
+                                 group[-1].t, duration)
+            if end - start < .1 - 1e-8:
                 continue
             if special:
                 reason = " · ".join(special)
-            cut = _segment(group, start, end, reason)
+            cut = _segment(group, start, end, reason, cues)
             cut["favoriteCandidate"] = bool(special)
             if special:
                 cut["tags"].extend(special)
@@ -296,6 +355,8 @@ def _siege(duration, events, before, after):
             floor = max(event.t, result[-1]["end"] if result else 0.)
             clutch, kills = None, []
     finish(duration)
+    if mode == "clutch":
+        result.sort(key=lambda cut: -cut["rating"])
     return result
 
 
@@ -312,29 +373,63 @@ def _apex_reason(group):
     return " · ".join(labels)
 
 
-def _apex(duration, events, mode):
+def _apex(duration, events, mode, profile=None):
     result = []
     group = []
     floor = 0.0
     context = [e for e in events if e.kind in _CONTEXT]
     times = [e.t for e in context]
     pushes = [e.t for e in context if e.kind == "push" and e.score >= .7]
-    movement = [e.t for e in context if e.kind in {"reload", "reposition"} and e.score >= .75]
+    movement = [e.t for e in context if e.kind in {"reload", "reposition", "swap", "heal", "burst"}
+                and e.score >= .75]
+    merge = not profile or profile["merge"]
     events = [e for e in events if e.kind in _BOUNDARY | _COMBAT]
 
     def finish(limit, wipe=None):
         if not group:
             return
+        # A teammate's late shield-break notice while looting should not
+        # prolong an otherwise finished fight without any new personal hit.
+        if profile and group[-1].kind == "armor_break":
+            last = next((i for i in reversed(range(len(group))) if group[i].kind != "armor_break"), None)
+            if (last is not None and group[last].kind in {"kill", "assist"}
+                    and group[last + 1].t - group[last].t > 5
+                    and all(e.origin == "vision" for e in group[last + 1:])):
+                del group[last + 1:]
         reason = _apex_reason(group)
         if reason:
             lead = _APEX_LEAD if group[0].kind == "damage" else (
                 4 if group[0].kind == "armor_break" else _APEX_FALLBACK)
-            start = max(floor, group[0].t - lead)
-            end = min(limit, group[-1].t + _APEX_TAIL)
-            if end > start:
+            first, last = group[0].t, group[-1].t
+            tail = _APEX_TAIL
+            if profile:
+                lead, tail = profile["before"], max(.12, profile["after"])
+                # Include the attack immediately preceding the damage marker,
+                # never use an unrelated loud sound as a new combat event.
+                close = context[bisect_left(times, max(floor, first - 4)):bisect_right(times, last)]
+                for cue in close:
+                    if cue.kind == "burst" and first - .9 <= cue.end and cue.t <= group[0].t:
+                        first = min(first, cue.t)
+                    if cue.kind == "burst" and cue.t <= group[-1].t <= cue.end:
+                        last = max(last, min(cue.end, group[-1].t + 1))
+            start = max(floor, first - lead)
+            end = min(limit, last + tail)
+            start, end = _handle(start, end, floor, group[-1].t, duration)
+            if end - start >= .1 - 1e-8:
                 # A low-health warning after the final hit cannot explain that fight.
                 cues = context[bisect_left(times, start):bisect_right(times, group[-1].t)]
-                cut = _segment(group, start, end, reason, cues, mode)
+                cut = _segment(group, start, end, reason, cues, mode, padded=bool(profile))
+                if profile and profile["safe"] and group[0].origin != "manual":
+                    reliable = (group[0].kind in _CONTACT and
+                                (group[0].score >= .75 or _sustained_damage(group)
+                                 or any(c.kind == "burst" and c.t <= group[0].t <= c.end + .9 for c in cues)))
+                    # A deliberate split between successive kills can share
+                    # the same opening damage, even with safe mode enabled.
+                    continuation = (not merge and result and group[0].kind == "kill"
+                                    and group[0].t - result[-1]["end"] <= _STREAK_SECONDS
+                                    and result[-1]["end"] >= floor)
+                    if not reliable and not continuation:
+                        cut["uncertain"] = True
                 # Simultaneous credits alone don't prove a squad wipe.
                 kills = [e.t for e in group if e.kind == "kill"]
                 if wipe is not None and kills and 0 <= wipe - kills[-1] <= 3:
@@ -348,8 +443,11 @@ def _apex(duration, events, mode):
         group.clear()
 
     def contact(e):
+        nonlocal floor
         # Follow successive contacts back to the earliest hit, including
         # repositioning pauses. Use extra context if the first hit is unknown.
+        split = (not merge and group and e.kind != "assist" and e.t - group[-1].t > .1
+                 and any(g.kind == "kill" for g in group))
         if group and e.t - group[-1].t > _APEX_BREAK:
             last = group[-1].t
             # Movement alone cannot start a clip or extend it indefinitely.
@@ -361,7 +459,13 @@ def _apex(duration, events, mode):
             active = (setup < resume and movement[setup] <= last + 8
                       and movement[resume] >= e.t - 8)
             if not (pushing or active) or e.t - last > _PUSH_BREAK:
-                finish(duration)
+                split = True
+        if split:
+            last = group[-1].t
+            limit = max(last + .1, (last + e.t) / 2) if profile else duration
+            finish(limit)
+            if profile:
+                floor = max(floor, result[-1]["end"] if result else 0.)
         group.append(e)
 
     i = 0
@@ -380,6 +484,8 @@ def _apex(duration, events, mode):
                 contact(events[i])
                 i += 1
                 limit = _limit(events[i], group[-1].t) if i < len(events) else duration
+            if profile and i >= len(events):
+                limit = duration
         wipe = None
         if e.kind == "squad_wipe":
             if not group or not any(g.kind == "kill" and -.5 <= e.t - g.t <= 3 for g in group):
@@ -394,13 +500,36 @@ def _apex(duration, events, mode):
     return result
 
 
+def _preserve(cuts, duration, markers):
+    """Keep the source intact as one editable suggestion, never duplicate it."""
+    best = max(cuts, key=lambda cut: cut["rating"])
+    return [dict(start=0., end=duration, ranges=[dict(start=0., end=duration)],
+                 kills=sum(e.kind == "kill" for e in markers), preserved=True, reason="保留原片",
+                 tags=["保留原片", *best["tags"]], score=best["score"], rating=best["rating"])]
+
+
 def plan(game: str, duration: float, events: list[dict],
-         before: float = 4, after: float = 1.5, mode: str = "full", *, intel=None) -> list[dict]:
+         before: float = 4, after: float = 1.5, mode: str = "full", *, intel=None,
+         profile=None) -> list[dict]:
     """Return proposed ranges. The caller reconciles recorder and vision hits."""
     if not _number(duration) or duration <= 0 or game not in ("r6", "apex"):
         return []
+    if profile is not None:
+        if (not isinstance(profile, dict) or not _number(profile.get("before"))
+                or not _number(profile.get("after")) or not 0 <= profile["before"] <= 20
+                or not 0 <= profile["after"] <= 15 or type(profile.get("merge")) is not bool
+                or type(profile.get("safe")) is not bool):
+            raise ValueError("无效的剪辑偏好。")
+        before, after, mode = profile["before"], profile["after"], profile.get("mode")
     if mode not in ("full", "highlights", "clutch"):
         raise ValueError("请选择完整交战、精彩瞬间或极限操作。")
+    events = list(events or [])
+    manual = any(isinstance(e, dict) and e.get("origin") == "manual" for e in events)
+    allowed = (_SEQUENCE if game == "apex" else _INTEL - _SEQUENCE)
+    if manual:
+        allowed = allowed - _SEQUENCE - _SETUP
+    evidence = [e for e in intel or [] if isinstance(e, dict)
+                and isinstance(e.get("kind"), str) and e["kind"] in allowed]
     if game == "apex":
         # Opening the map during a push or revive is part of the play. Read
         # both new typed cues and the ones cached by the v0.2.0 detector.
@@ -419,11 +548,39 @@ def plan(game: str, duration: float, events: list[dict],
                 return _number(score) and score >= .92
             return True
 
-        markers = _accepted(filter(valid, events or []), duration)
-        return _apex(float(duration), markers, mode)
-    evidence = (e for e in intel or [] if isinstance(e, dict)
-                and isinstance(e.get("kind"), str) and e["kind"] in _INTEL)
+        markers = _accepted([*filter(valid, events), *evidence], duration)
+        cuts = _apex(float(duration), markers, mode, profile)
+        if cuts and profile and profile["safe"] and not manual:
+            contacts = [e.t for e in markers if e.kind in _COMBAT]
+            # Isolated shield notices after the last credited action can
+            # belong to teammates and don't prove another fight after looting.
+            final = max(e.t for e in markers if e.kind in _COMBAT and e.kind != "armor_break")
+            spans = sorted((p["start"], p["end"]) for c in cuts for p in c["ranges"])
+            starts = [a for a, _ in spans]
+            # Keep the entire source when a map hides active play. Brief
+            # inventory or recovery pauses already covered by a continuous
+            # suggestion need no further intervention.
+            def in_gap(t):
+                i = bisect_right(starts, t) - 1
+                return profile["merge"] and contacts[0] < t < final and (i < 0 or spans[i][1] < t)
+
+            interrupted = any(
+                isinstance(e, dict) and e.get("kind") == "menu" and not valid(e)
+                and _number(e.get("t")) and contacts[0] <= e["t"] <= final
+                and (e.get("panel") == "map" or e.get("reason") == "地图面板" or in_gap(e["t"]))
+                for e in events)
+            recovering = any(e.kind == "heal" and in_gap(e.t) for e in markers)
+            if interrupted or recovering or any(cut.get("uncertain") for cut in cuts):
+                return _preserve(cuts, duration, markers)
+        return cuts
     markers = _accepted([*(events or []), *evidence], duration)
+    if profile:
+        cuts = _siege(float(duration), markers, before, max(.12, after),
+                      merge=profile["merge"], mode=mode)
+        if (cuts and profile["safe"] and not manual and any(
+                e.kind == "kill" and (e.origin == "recorder" or e.score < .90) for e in markers)):
+            return _preserve(cuts, duration, markers)
+        return cuts
     if not _number(before) or not _number(after):
         raise ValueError("请输入有效的前后保留时间。")
     before = min(5.0, max(3.0, float(before)))

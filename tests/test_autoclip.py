@@ -63,6 +63,41 @@ class TestSelectedKills(unittest.TestCase):
 
 
 class TestSuggestions(unittest.TestCase):
+    def test_preserve_unverified_credit_until_picture_or_user_supplies_context(self):
+        profile = dict(mode="full", before=5, after=3, merge=True, safe=True)
+        clip = dict(game="apex", duration=50.014, source="Outplayed", events=[event("kill", 23)])
+        for analysis in (None, dict(complete=True, events=[event("kill", 23, .95)])):
+            cut, = autoclip.suggestions(clip, analysis, profile=profile)["cuts"]
+            self.assertTrue(cut["preserved"])
+            self.assertEqual(cut["ranges"], [dict(start=0, end=50.014)])
+        seen = dict(complete=True, events=[event("damage", 13, .82)])
+        cut, = autoclip.suggestions(clip, seen, profile=profile)["cuts"]
+        self.assertEqual(cut["ranges"], [dict(start=8., end=26.)])
+        manual = dict(clip, eventEdits=[event("kill", 12)])
+        cut, = autoclip.suggestions(manual, seen, profile=profile)["cuts"]
+        self.assertEqual(cut["ranges"], [dict(start=7., end=15.)])
+        self.assertFalse(autoclip.suggestions(dict(clip, events=[]), None, profile=profile)["cuts"])
+
+    def test_siege_safe_mode_needs_confirmation_but_not_doubled_credits(self):
+        profile = dict(mode="highlights", before=4, after=1.5, merge=True, safe=True)
+        clip = dict(game="r6", duration=24., source="Medal", events=[event("kill", 10)])
+        cut, = autoclip.suggestions(clip, None, profile=profile)["cuts"]
+        self.assertTrue(cut["preserved"])
+        timeline = dict(events=[event("kill", 10.3, .95)])
+        confirmed, = autoclip.suggestions(clip, timeline, profile=profile)["cuts"]
+        self.assertEqual((confirmed["start"], confirmed["end"], confirmed["kills"]), (6, 11.5, 1))
+        self.assertNotIn("preserved", confirmed)
+
+    def test_zero_padding_does_not_round_past_a_credit(self):
+        profile = dict(mode="full", before=0, after=0, merge=False, safe=False)
+        for game in ("apex", "r6"):
+            clip = dict(game=game, duration=12., source="Outplayed", events=[event("kill", 4.208)])
+            cut, = autoclip.suggestions(clip, None, profile=profile)["cuts"]
+            self.assertLessEqual(cut["start"], 4.208)
+            self.assertLess(4.208, cut["end"])
+            self.assertGreaterEqual(cut["end"] - cut["start"], .099999)
+            self.assertEqual(autoclip.selected_kills(clip, None, cut["start"], cut["end"]), 1)
+
     def test_apex_credits_are_not_doubled_and_damage_changes_the_lead(self):
         marks = [event("kill", 30), event("kill", 30)]
         clip = {"game": "apex", "duration": 40, "source": "Outplayed", "events": marks}

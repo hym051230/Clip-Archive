@@ -58,6 +58,20 @@ class PreferencesTests(unittest.TestCase):
             self.assertFalse(self.prefs.status()["newer"])
             fetch.assert_called_once()
 
+    def test_notes_come_from_same_release_and_expire(self):
+        response = {"tag_name":"v1.1.0", "body":"**What changed**\n[Guide](https://example.org/)\x00"}
+        with patch("preferences.updater.stable_release", return_value=response) as fetch:
+            self.prefs.check(manual=True)
+            self.wait()
+            fetch.assert_called_once()
+        self.assertEqual(self.prefs.status()["releaseNotes"], "What changed\nGuide")
+        self.assertEqual(Preferences(self.base,"1.0.3").status()["releaseNotes"], "What changed\nGuide")
+        self.assertFalse(Preferences(self.base,"1.1.0").status()["releaseNotes"])
+        with patch("preferences.updater.stable_release", return_value={"tag_name":"v1.2.0"}):
+            self.prefs.check(manual=True)
+            self.wait()
+        self.assertFalse(self.prefs.status()["releaseNotes"])
+
     def test_bad_settings_and_offline_throttle(self):
         self.prefs.path.write_text('{"autoUpdate":false,', encoding="utf-8")
         self.prefs = Preferences(self.base, "0.5.0")

@@ -1,4 +1,4 @@
-"""Stream BGR analysis samples without temporary frame files or audio decoding."""
+"""Stream BGR analysis samples, optionally sharing demux with the audio pass."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from media import _command, _HIDDEN
 from hudlayout import FIT_FILTER, HudNormalizer
 
 
-def samples(clip, fps=4, observe=None, *, background=False):
+def samples(clip, fps=4, observe=None, *, background=False, audio=None):
     """Return evenly spaced 960x540 frames with times relative to the clip."""
     if not Path(clip["path"]).is_file():
         raise FileNotFoundError("源录像已移动，请重新扫描。")
@@ -29,7 +29,8 @@ def samples(clip, fps=4, observe=None, *, background=False):
             codec.thread_type = "AUTO"
             codec.skip_frame = "NONREF"
             start = None
-            for frame in container.decode(stream):
+            source = container.decode(stream) if audio is None else audio.frames(container, stream)
+            for frame in source:
                 if frame.time is None:
                     continue
                 if start is None:

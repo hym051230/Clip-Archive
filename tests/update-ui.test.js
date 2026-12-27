@@ -6,6 +6,17 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../web/settings.js'), 'utf8');
 
+test('release notes are text, not markup, and are replaced after upgrade',()=>{
+  const {info,nodes,refresh}=fixture();
+  info.settings.releaseNotes='<img src=x onerror=alert(1)>';
+  refresh();
+  assert.equal(nodes.releaseText.textContent,info.settings.releaseNotes);
+  assert.equal(nodes.releaseText.html,undefined);
+  info.settings.newer=false;
+  refresh();
+  assert.match(nodes.releaseText.textContent,/智能剪辑 3.0/);
+});
+
 function fixture({failSave=false}={}){
   const nodes = {}, events = {}, requests = [], changes = [], messages = [];
   function element(tag) {

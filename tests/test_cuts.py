@@ -12,6 +12,70 @@ def ranges(cuts):
 
 
 class TestCuts(unittest.TestCase):
+    def test_apex_profile_padding_includes_burst_swap_and_resolution(self):
+        profile = dict(mode="full", before=5, after=3, merge=True, safe=True)
+        actions = [hit(10, "damage", score=.58), hit(12, "armor_break"), hit(13, "push"),
+                   hit(14, "damage"), hit(15, "knockdown"), hit(17), hit(18, "squad_wipe")]
+        evidence = [hit(9, "burst", end=9.7, score=.82), hit(13, "swap", score=.9)]
+        cut, = plan("apex", 40, actions, profile=profile, intel=evidence)
+        self.assertEqual((cut["start"], cut["end"], cut["kills"]), (4, 20, 1))
+        self.assertTrue({"音画吻合", "换枪", "贴脸秒人", "破甲", "团灭", "击倒"} <= set(cut["tags"]))
+        self.assertFalse(plan("apex", 40, [], profile=profile, intel=evidence))
+        weak = [actions[0], hit(17)]
+        self.assertTrue(plan("apex", 40, weak, profile=profile)[0]["preserved"])
+        self.assertFalse(plan("apex", 40, weak, profile=profile, intel=evidence)[0].get("preserved"))
+
+    def test_overlay_recovery_and_looting_do_not_split_live_play(self):
+        profile = dict(mode="full", before=5, after=3, merge=True, safe=True)
+        events = [hit(9, "damage"), hit(12, "menu", panel="inventory"), hit(13), hit(15)]
+        cut, = plan("apex", 50, events, profile=profile, intel=[hit(12.5, "heal")])
+        self.assertEqual(cut["ranges"], [dict(start=4, end=18)])
+        self.assertIn("恢复生命", cut["tags"])
+        for extra in ([hit(11, "menu", panel="map")],
+                      [hit(23, "menu", panel="inventory"), hit(42, "damage"), hit(43)]):
+            whole, = plan("apex", 50, events + extra, profile=profile)
+            self.assertTrue(whole["preserved"])
+        later = [hit(22, "armor_break", origin="vision"), hit(23, "menu", panel="loot"),
+                 hit(26, "menu", panel="inventory"), hit(27, "armor_break", origin="vision")]
+        cut, = plan("apex", 50, events + later, profile=profile)
+        self.assertEqual(cut["ranges"], [dict(start=4, end=18)])
+
+    def test_no_merge_keeps_distinct_kills_without_overlapping_or_losing_same_tick(self):
+        profile = dict(mode="highlights", before=8, after=4, merge=False, safe=True)
+        for game in ("r6", "apex"):
+            actions = [hit(7, "damage"), hit(9), hit(11), hit(11)]
+            a, b = plan(game, 35, actions, profile=profile)
+            self.assertEqual([a["kills"], b["kills"]], [1, 2])
+            self.assertLessEqual(a["end"], b["start"])
+            self.assertLess(a["start"], 9)
+            self.assertGreater(a["end"], 9)
+            self.assertLessEqual(b["start"], 11)
+            self.assertEqual(b["end"], 15)
+
+    def test_preaim_and_movement_change_setup_not_credit_or_manual_markers(self):
+        profile = dict(mode="highlights", before=4, after=1.5, merge=True, safe=False)
+        early = [hit(5, "preaim", end=10.8, score=.83)]
+        late = [hit(9, "approach", end=10.5, score=.83)]
+        for intel, start, tag in ((early, 6, "预瞄候选"), (late, 8, "移动接敌")):
+            cut, = plan("r6", 32, [hit(11)], profile=profile, intel=intel)
+            self.assertIn(tag, cut["tags"])
+            self.assertEqual((cut["start"], cut["end"], cut["kills"]), (start, 12.5, 1))
+            self.assertFalse(plan("r6", 32, [], profile=profile, intel=intel))
+            manual, = plan("r6", 32, [hit(11, origin="manual")], profile=profile, intel=intel)
+            self.assertEqual((manual["start"], manual["tags"]), (7, ["击杀"]))
+        long, = plan("r6", 32, [hit(11), hit(22)], profile=dict(profile, mode="full"), intel=early)
+        self.assertEqual((long["start"], long["end"]), (4.5, 23.5))
+
+    def test_padding_bounds_and_invalid_preferences(self):
+        profile = dict(mode="highlights", before=20, after=15, merge=True, safe=False)
+        for game in ("apex", "r6"):
+            cut, = plan(game, 50, [hit(21)], profile=profile)
+            self.assertEqual(cut["ranges"], [dict(start=1, end=36)])
+            for invalid in ({}, dict(profile, before=True), dict(profile, merge=0),
+                            dict(profile, after=float("nan")), dict(profile, before=20.01)):
+                with self.assertRaises(ValueError):
+                    plan(game, 50, [hit(21)], profile=invalid)
+
     def test_integer_clutch_and_explicit_win_keep_the_entire_finish(self):
         signals = [hit(12, "clutch", value=3, score=.94), hit(64, "win", score=.94)]
         kills = [hit(18), hit(38), hit(63), hit(63.5, "victory", origin="vision", score=.95)]

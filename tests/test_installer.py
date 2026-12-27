@@ -40,7 +40,7 @@ class InstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_rollback_uninstall(self):
-        self.run_upgrade("1.0.2")
+        self.run_upgrade("1.0.3")
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_does_not_remove_an_unverified_runtime(self):
@@ -54,7 +54,7 @@ class InstallerTests(unittest.TestCase):
             data = path / "ClipArchive"
             runtime = data / "runtime"
             home = runtime / build_windows.VERSION
-            previous = runtime / "1.0.2"
+            previous = runtime / "1.0.3"
             # A small fake runtime avoids any network or media activity.
             owned = ["ready", "python.exe", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                      "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"]
@@ -63,7 +63,7 @@ class InstallerTests(unittest.TestCase):
                     file = directory / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(version, encoding="utf-8")
-            preserve = old_marker != "1.0.2"
+            preserve = old_marker != "1.0.3"
             if preserve:
                 (path / ".keep-previous").touch()
             personal = [data / name for name in ("library.db", "preferences.json", "WebView/profile",
@@ -107,7 +107,7 @@ class InstallerTests(unittest.TestCase):
             shutil.copyfile(exe, installer)
             shutil.copyfile(path / "Previous.exe", entry)
             registered = path / "registered"
-            registered.write_text("1.0.2")
+            registered.write_text("1.0.3")
             for name in ("ready", "installed.txt", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                          "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"):
                 file = home / name
@@ -132,7 +132,7 @@ class InstallerTests(unittest.TestCase):
             (updates / "Clip-Archive-other.exe").rename(installer)
             registered.write_text(build_windows.VERSION)
             parent("deny")
-            registered.write_text("1.0.2")
+            registered.write_text("1.0.3")
             self.assertFalse(result.exists() or reopened.exists())
             self.assertEqual(entry.read_bytes(), (path / "Previous.exe").read_bytes())
             for fail in (True, False):

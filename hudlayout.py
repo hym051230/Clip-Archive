@@ -18,12 +18,31 @@ FIT_FILTER = ("scale=960:540:force_original_aspect_ratio=decrease:flags=bilinear
               "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black")
 
 
-def luma_plane(frame):
-    if frame.format.name not in {"yuv420p", "yuvj420p", "nv12", "yuv422p", "yuv444p"}:
+_LUMA_8 = {"yuv420p", "yuvj420p", "nv12", "yuv422p", "yuv444p"}
+_LUMA_SHIFT = {
+    "yuv420p10le": 2, "yuv422p10le": 2, "yuv444p10le": 2,
+    "yuv420p12le": 4, "yuv422p12le": 4, "yuv444p12le": 4,
+    "p010le": 8, "p016le": 8, "yuv420p16le": 8,
+}
+
+
+def luma_plane(frame, region=None):
+    """Expose 8-bit HUD intensities, reducing high-depth HEVC/AV1 only as needed."""
+    fmt = frame.format.name
+    shift = _LUMA_SHIFT.get(fmt)
+    if not shift and fmt not in _LUMA_8:
         return None
     plane = frame.planes[0]
-    y = np.frombuffer(plane, np.uint8, count=frame.height * plane.line_size)
-    return y.reshape(frame.height, plane.line_size)[:, :frame.width]
+    stride = plane.line_size // 2 if shift else plane.line_size
+    y = np.frombuffer(plane, "<u2" if shift else np.uint8, count=frame.height * stride)
+    y = y.reshape(frame.height, stride)[:, :frame.width]
+    if region:
+        x0, y0, x1, y1 = region
+        y = y[y0:y1, x0:x1]
+    if shift:
+        # Avoid a full-size uint16 temporary, particularly on 4K recordings.
+        return np.right_shift(y, shift, out=np.empty(y.shape, np.uint8), casting="unsafe")
+    return y
 
 
 def _extent(lines):
@@ -196,14 +215,13 @@ class HudNormalizer:
         """Accept a PyAV frame or BGR array; never modify the input."""
         if isinstance(image, np.ndarray):
             h, w = image.shape[:2]
-            luma = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             h, w = image.height, image.width
-            luma = luma_plane(image)
         if self._shape != (w, h):
             self._shape = (w, h)
             self._hits = 0
         if self._hits < 3:
+            luma = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if isinstance(image, np.ndarray) else luma_plane(image)
             self._rect = active_rect(luma) if luma is not None else (0, 0, w, h)
         left, top, right, bottom = self._rect
         source = None

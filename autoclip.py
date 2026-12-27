@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from contextlib import closing
 import logging
 import threading
@@ -10,6 +11,7 @@ import time
 from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
+from combatintel import Approach, AudioBursts, swaps
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
@@ -76,7 +78,8 @@ def reconcile(clip, visual):
             kinds = {e["kind"] for e in recorded}
             seen = [e for e in seen if e["kind"] not in kinds
                     and (e["kind"] in ("damage", "push", "low_health", "menu", "armor_break",
-                                       "reload", "reposition", "squad_wipe") or e["score"] >= .92)]
+                                       "reload", "reposition", "squad_wipe") or e["score"] >= .92
+                         or (e["kind"] == "knockdown" and e["score"] >= .82))]
         merged = recorded + seen
         if any(e["kind"] == "kill" and e["score"] < .92 for e in seen):
             warnings.append("计数栏变化可能是击杀，请预览确认。")
@@ -135,9 +138,11 @@ def analyze(clip, recognizer, progress):
     stats = ApexStats() if apex else None
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
+    movement = None if apex else Approach()
+    audio = AudioBursts(clip) if apex else None
     frames, frame_times = [], []
     opts = {"background": True} if clip.get("_background") else {}
-    source = samples(clip, observe=stats.observe, **opts) if apex else samples(clip, **opts)
+    source = samples(clip, observe=stats.observe, audio=audio, **opts) if apex else samples(clip, **opts)
     with closing(source) as stream:
         for stamp, frame in stream:
             progress(min(1., stamp / clip["duration"]))
@@ -147,19 +152,30 @@ def analyze(clip, recognizer, progress):
                 intel.feed(stamp, frame)
                 if stats:
                     stats.feed(frame)
+                elif movement:
+                    movement.feed(stamp, frame)
             # Spread HUD votes across the video instead of using adjacent frames.
             if len(frames) < 7 and stamp >= clip["duration"] * (.07 + len(frames) * .14):
                 frames.append(frame)
                 frame_times.append(stamp)
     events = sorted(detector.events() + context.events(), key=lambda e: e["t"])
     evidence = intel.events()
-    if not apex:
+    matched, _ = reconcile(clip, events)
+    if apex:
+        contacts = [e["t"] for e in matched if e["kind"] in ("damage", "armor_break", "knockdown", "kill")]
+        switches = swaps(evidence, [e["t"] for e in matched if e["kind"] in ("damage", "knockdown", "kill")])
+        evidence.extend(switches)
+        evidence.extend(context.recoveries())
+        evidence.extend(audio.evidence(contacts, clip["duration"]))
+    else:
         for cue in evidence:
             if cue["kind"] in ("headshot", "penetration"):
                 hit = next((e for e in reversed(events) if e["kind"] == "kill"
                             and 0 <= cue["t"] - e["t"] <= 1.8), None)
                 if hit is not None:
                     hit[cue["kind"]] = True
+        evidence.extend(movement.evidence([e["t"] for e in matched if e["kind"] == "kill"]))
+    evidence.sort(key=lambda e: e["t"])
     labels = hud_labels(clip, recognizer, frames, frame_times)
     observed = [e for e in events if e["kind"] == "kill" and not (
         clip["game"] == "apex" and clip.get("events") and e["score"] < .92)]
@@ -167,25 +183,40 @@ def analyze(clip, recognizer, progress):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 4, "labels": labels, "events": events,
+    return {"complete": True, "editVersion": 5, "labels": labels, "events": events,
             "intel": evidence, **(stats.summary() if stats else {})}
 
 
-def suggestions(clip, analysis, before=4, after=1.5, mode="full"):
+def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=None):
     analysis = analysis or {}
     events, warnings = reconcile(clip, analysis.get("events", []))
     if not analysis.get("complete") and events and not isinstance(clip.get("eventEdits"), list):
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
-    if analysis.get("complete") and analysis.get("editVersion", 0) < 4:
-        warnings.append("旧版结果已保留，重新分析可检测战斗标签和新版画面特征。")
-    if clip["game"] == "apex" and mode == "full" and not any(
+    if analysis.get("complete") and analysis.get("editVersion", 0) < 5:
+        warnings.append("旧版结果已保留，重新分析可使用智能剪辑 3.0 的新线索。")
+    if not profile and clip["game"] == "apex" and mode == "full" and not any(
             e["kind"] in ("damage", "armor_break") for e in events):
         warnings.append("未识别到起手伤害，按战斗事件向前保留 9 秒。")
-    cuts = plan(clip["game"], clip["duration"], events, before, after, mode, intel=analysis.get("intel", []))
+    cuts = plan(clip["game"], clip["duration"], events, before, after, mode,
+                intel=analysis.get("intel", []), profile=profile)
+    if cuts and cuts[0].get("preserved"):
+        warnings.append("战斗边界不确定，已保留原片。可手动调整或关闭「不确定时保留原片」。")
+    # A millisecond recorder marker must not cross a half-open boundary
+    # when the editor displays hundredths (particularly with zero pre-roll).
+    times = sorted(e["t"] for e in events if e["kind"] in ("damage", "knockdown", "kill", "assist", "armor_break"))
+
+    def snap(stamp):
+        value = round(stamp, 2)
+        if stamp == clip["duration"]:
+            return stamp
+        if bisect_left(times, stamp) != bisect_left(times, value):
+            value = round(value + (.01 if value < stamp else -.01), 2)
+        return min(clip["duration"], value)
+
     for cut in cuts:
         for part in [cut, *cut["ranges"]]:
             for key in ("start", "end"):
-                part[key] = min(clip["duration"], round(part[key], 2))
+                part[key] = snap(part[key])
         cut["kept"] = round(sum(part["end"] - part["start"] for part in cut["ranges"]), 2)
     return {"clip": clip, "labels": analysis.get("labels", {}), "warnings": warnings,
             "events": events, "cuts": cuts}

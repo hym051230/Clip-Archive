@@ -31,13 +31,15 @@ from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
 from automation import Automation
 from preferences import Preferences
+from cut_profiles import CutProfiles
+from diagnostics import save_diagnostics
 from updater import version_key
 import timeline
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.0.3"
+VERSION = "1.1.0"
 PORT = 17877
 
 
@@ -112,8 +114,10 @@ class Server(ThreadingHTTPServer):
         self._snapshot = (-1, None)
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
         self.preferences = Preferences(data_dir, VERSION)
+        self.cut_profiles = CutProfiles(data_dir)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
-                                     get_encoder=lambda: self.preferences.encoder, rescan=self.rescan)
+                                     get_encoder=lambda: self.preferences.encoder, rescan=self.rescan,
+                                     get_profile=self.cut_profiles.effective)
         self.management = Management(self, data_dir)
         self.desktop = False
         self.upgrade_channel = False
@@ -133,13 +137,14 @@ class Server(ThreadingHTTPServer):
         with self.lock:
             analysis, automation = self.analysis.status(), self.automation.status()
             settings = self.preferences.status()
+            settings["cutProfiles"] = self.cut_profiles.status()
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "revision": self.revision, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
                     "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
                     "upgradeBusy": bool(self.scanning or self.management.busy or self.management.search.active()
                                         or self.job.get("state") == "running" or analysis["state"] == "running"
-                                        or self.automation.current or automation["gamePaused"]
+                                        or self.media.playback_busy() or self.automation.current or automation["gamePaused"]
                                         or settings["checking"] or settings["download"]["state"] == "running")}
 
     def start_services(self):
@@ -202,6 +207,7 @@ class Server(ThreadingHTTPServer):
         self.management.close()
         self.analysis.close()
         self.automation.close()
+        self.media.close()
         super().server_close()
         with self.lock:
             if self.preview_dir and self.job.get("state") != "running":
@@ -285,6 +291,7 @@ class Server(ThreadingHTTPServer):
                 raise ValueError("音轨或文件大小无效。")
             if type(options.get("normalize", False)) is not bool:
                 raise ValueError("音量均衡选项无效。")
+            self.media.validate_export(options.get("mix"), options.get("sourceFps", False), options["audio"])
             if (options.get("aspect", "source") not in ("source", "4:3", "16:9", "9:16") or
                     options.get("fit", "blur") not in ("blur", "cover", "contain")):
                 raise ValueError("画幅设置无效。")
@@ -331,10 +338,16 @@ class Server(ThreadingHTTPServer):
     def _export(self, clip, options, progress):
         kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
                                options["end"], options.get("ranges"))
-        return self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
-                                 progress, options["audio"], normalize=options.get("normalize", False),
-                                 ranges=options.get("ranges"), aspect=options.get("aspect", "source"),
-                                 fit=options.get("fit", "blur"), encoder=self.preferences.encoder)
+        path = self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
+                                progress, options["audio"], normalize=options.get("normalize", False),
+                                ranges=options.get("ranges"), aspect=options.get("aspect", "source"),
+                                fit=options.get("fit", "blur"), encoder=self.preferences.encoder,
+                                mix=options.get("mix"), source_fps=options.get("sourceFps", False))
+        try:
+            self.cut_profiles.observe(clip["game"], clip["duration"], options)
+        except OSError:
+            logging.warning("Unable to save cut preferences")
+        return path
 
     def _run_export(self, action, *args):
         def progress(value):
@@ -441,6 +454,11 @@ class Handler(BaseHTTPRequestHandler):
         static = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                  "/playback.js": ("playback.js", "application/javascript; charset=utf-8"),
+                  "/playback.css": ("playback.css", "text/css; charset=utf-8"),
+                  "/drafts.js": ("drafts.js", "application/javascript; charset=utf-8"),
+                  "/drafts.css": ("drafts.css", "text/css; charset=utf-8"),
+                  "/cut-style.js": ("cut-style.js", "application/javascript; charset=utf-8"),
                   "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
                   "/manage.css": ("manage.css", "text/css; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
@@ -504,12 +522,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 self.wfile.write(data)
             return
-        match = re.fullmatch(r"/(video|poster|thumb|tracks|audio-options)/([^/]+)", path)
+        match = re.fullmatch(r"/(video|compatible|poster|thumb|tracks|audio-options)/([^/]+)", path)
         if match:
             kind, key = match.groups()
             clip = self.clip(key)
             if kind == "video":
                 return self.send_file(Path(clip["path"]), "video/mp4")
+            if kind == "compatible":
+                return self.send_file(server.media.compatible(clip), "video/mp4")
             if kind == "tracks":
                 return self.send_json(server.media.tracks(clip))
             if kind == "audio-options":
@@ -534,6 +554,15 @@ class Handler(BaseHTTPRequestHandler):
             return save_report(server.media.exports, body)
         if path == "/api/queue":
             return server.automation.control(body)
+        if path == "/api/cut-profile":
+            server.cut_profiles.configure(body)
+            return server.status()
+        if path == "/api/diagnostics":
+            if body:
+                raise ValueError("无效的诊断请求。")
+            return save_diagnostics(server.media.exports, server.status(), server.preferences.path.parent)
+        if path == "/api/playback":
+            return server.media.playback(self.clip(body.get("id")), paused=server.automation.status()["gamePaused"])
         if path == "/api/settings":
             if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder", "closeToTray"}:
                 raise ValueError("无效的设置。")
@@ -564,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请在本地文件选择器中选择音乐。")
             return server.tracks.select(lambda: choose_folder(music=True))
         if path == "/api/montage-plan":
-            return plan_montage(server.archive, server.tracks, body)
+            return plan_montage(server.archive, server.tracks, body, get_profile=server.cut_profiles.effective)
         if path == "/api/montage":
             return server.montage(body)
         if path == "/api/montage-preview":
@@ -612,11 +641,10 @@ class Handler(BaseHTTPRequestHandler):
             server.refresh()
             return result
         if path == "/api/cuts":
-            mode = body.get("mode", "full")
-            if mode not in ("full", "highlights", "clutch"):
-                raise ValueError("请选择有效的剪辑模式。")
             analysis = server.archive.analysis(clip["id"])
-            result = suggestions(clip, analysis, body.get("before", 4), body.get("after", 1.5), mode)
+            profile = server.cut_profiles.effective(clip["game"], body)
+            result = suggestions(clip, analysis, profile=profile)
+            result["profile"] = profile
             result["evidence"] = timeline.evidence(clip, result, analysis)
             return result
         if path == "/api/edit":
@@ -671,7 +699,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求体无效。")
             if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
-                        "/api/export", "/api/report", "/api/updates", "/api/download-update"):
+                        "/api/export", "/api/report", "/api/updates", "/api/download-update",
+                        "/api/cut-profile", "/api/diagnostics", "/api/playback"):
                 with self.server.management.serial():
                     result = self.write(path, body)
             else:

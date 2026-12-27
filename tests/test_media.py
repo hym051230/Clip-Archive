@@ -7,9 +7,12 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
+import av
 import imageio_ffmpeg
 import numpy as np
 
@@ -84,6 +87,7 @@ class MediaTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.media = Media(self.root)
+        self.addCleanup(self.media.close)
         self.clip = clip_for(self.video)
 
     def test_thumbnail_concurrent_cache_and_invalidation(self):
@@ -141,6 +145,125 @@ class MediaTests(unittest.TestCase):
         second = self.media.export(silent, 0, None, 25, lambda p: None)
         self.assertNotEqual(mute, second)
         self.assertEqual(self.media.tracks(clip_for(second)), [])
+
+    def test_mix_stem_levels_and_mute_on_single_and_joined_exports(self):
+        # Stems are a pair of distinct tones. A disabled mic must contribute
+        # no samples, including after a join or loudness normalization.
+        cuts = [dict(start=.25, end=.75), dict(start=2, end=2.5)]
+        for ranges in (None, cuts):
+            for levels in ([80, 40], [0, 100], [100, 0], [0, 0]):
+                with self.subTest(joined=bool(ranges), levels=levels):
+                    out = self.media.export(self.clip, 0, 3, 10, lambda _: None, 0, mix=levels,
+                                            normalize=bool(ranges), ranges=ranges, encoder="cpu")
+                    if not any(levels):
+                        self.assertEqual(self.media.tracks(clip_for(out)), [])
+                        continue
+                    audio = pcm(out)
+                    self.assertAlmostEqual(len(audio)/12000, 1 if ranges else 3, delta=.04)
+                    spectrum = abs(np.fft.rfft(audio[1200:10800]))
+                    bins = spectrum[[352, 704]]  # 0.8 s of 440 Hz and 880 Hz
+                    np.testing.assert_allclose(bins / bins.max(), np.array(levels) / max(levels), atol=.07)
+        for levels in ([100], [10, 100, 20], [True, 50], [0, 151], [-1, 100], "100", [1.0, 1]):
+            with self.assertRaises(ValueError):
+                self.media.export(self.clip, 0, 1, 10, lambda _: None, 0, mix=levels)
+        with self.assertRaises(ValueError):
+            self.media.export(self.clip, 0, 1, 10, lambda _: None, -1, mix=[100, 0])
+
+    def test_optional_source_fps_and_joined_audio_timing(self):
+        source = self.root / "120fps.mp4"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=120:d=3",
+               "-i", str(self.video), "-map", "0:v:0", "-map", "1:a", "-c:v", "libx264",
+               "-preset", "ultrafast", "-c:a", "copy", str(source))
+        clip = dict(clip_for(source), source="NVIDIA")
+        with self.assertRaises(ValueError):
+            self.media.export(clip, 0, 1, 10, lambda _: None, source_fps="true")
+        cuts = [dict(start=.5, end=1), dict(start=2, end=2.5)]
+        for preserve in (False, True):
+            for ranges in (None, cuts):
+                out = self.media.export(clip, 0, 3, 10, lambda _: None, ranges=ranges,
+                                        encoder="cpu", mix=[100, 55], source_fps=preserve)
+                seconds = 1 if ranges else 3
+                with av.open(str(out)) as file:
+                    stream = file.streams.video[0]
+                    self.assertEqual(stream.frames, seconds * (120 if preserve else 60))
+                    if preserve:
+                        self.assertEqual(stream.average_rate, 120)
+                    self.assertAlmostEqual(float(stream.duration * stream.time_base), seconds, delta=.02)
+                self.assertAlmostEqual(len(pcm(out)) / 12000, seconds, delta=.03)
+
+    def test_private_compatibility_playback_and_cleanup(self):
+        self.assertEqual(self.media.playback(self.clip, paused=True)["state"], "paused")
+        self.assertEqual(self.media.playback(dict(self.clip, duration=99999))["state"], "error")
+        with self.assertRaises(FileNotFoundError):
+            self.media.compatible(self.clip)
+        self.assertFalse(self.media.playback_busy())
+        original = self.video.read_bytes()
+        self.assertEqual(self.media.playback(self.clip)["state"], "running")
+        deadline = time.monotonic() + 10
+        while self.media.playback_busy() and time.monotonic() < deadline:
+            time.sleep(.03)
+        self.assertEqual(self.media.playback(self.clip)["state"], "ready")
+        preview = self.media.compatible(self.clip)
+        self.assertNotEqual(preview.parent, self.media.exports)
+        self.assertEqual(self.video.read_bytes(), original)
+        with av.open(str(preview)) as file:
+            self.assertEqual(file.streams.video[0].codec_context.name, "h264")
+            self.assertEqual(len(file.streams.audio), 1)
+            self.assertAlmostEqual(file.duration / av.time_base, 3, delta=.05)
+        with self.assertRaises(FileNotFoundError):
+            self.media.compatible(dict(self.clip, mtime=self.clip["mtime"] + 1))
+        self.media.close()
+        self.assertFalse(preview.exists())
+        self.assertEqual(self.media.playback(self.clip)["state"], "error")
+
+    def test_concurrent_playback_requests_share_work_and_cancel(self):
+        started = threading.Event()
+
+        def block(command, seconds, progress, *, cancel):
+            started.set()
+            for _ in range(500):
+                acceleration.check_cancel(cancel)
+                time.sleep(.01)
+            raise AssertionError("worker did not stop")
+
+        with patch("acceleration.encode", side_effect=block) as encode:
+            self.assertEqual(self.media.playback(self.clip)["state"], "running")
+            self.assertTrue(started.wait(2))
+            self.assertEqual(self.media.playback(self.clip)["state"], "running")
+            self.assertEqual(self.media.playback(dict(self.clip, mtime=0))["state"], "busy")
+            self.media.close()
+            self.assertFalse(self.media.playback_busy())
+            self.assertEqual(encode.call_count, 1)
+            self.assertFalse(Path(encode.call_args.args[0][-1]).parent.exists())
+
+    def test_10bit_hevc_and_av1_compatibility_proxies(self):
+        # Tiny, generated footage exercises the bundled decoders even on a
+        # PC with no GPU or Windows codec extension installed.
+        prior = None
+        for codec, args in [
+            ("libx265", ["-preset", "ultrafast", "-x265-params", "pools=1:log-level=error"]),
+            ("libaom-av1", ["-cpu-used", "8", "-row-mt", "1"]),
+        ]:
+            source = self.root / (codec + ".mp4")
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=12:d=1",
+                   "-pix_fmt", "yuv420p10le", "-an", "-c:v", codec, "-threads", "2", *args, str(source))
+            clip = dict(clip_for(source), duration=1, source="NVIDIA")
+            self.assertEqual(self.media.playback(clip)["state"], "running")
+            deadline = time.monotonic() + 10
+            while self.media.playback_busy() and time.monotonic() < deadline:
+                time.sleep(.03)
+            self.assertEqual(self.media.playback(clip)["state"], "ready")
+            preview = self.media.compatible(clip)
+            if prior:
+                self.assertFalse(prior.exists())
+            prior = preview
+            with av.open(str(preview)) as file:
+                stream = file.streams.video[0]
+                self.assertEqual(stream.codec_context.name, "h264")
+                self.assertEqual(stream.codec_context.format.name, "yuv420p")
+                self.assertEqual(stream.frames, 12)
+                self.assertEqual(len(file.streams.audio), 0)
+                self.assertEqual((stream.codec_context.width, stream.codec_context.height), (160, 120))
 
     def test_concurrent_exports_never_replace_existing_cuts(self):
         clip = dict(self.clip, character="Ash", kills=3, game="r6",

@@ -71,6 +71,17 @@ class FightTests(unittest.TestCase):
         event, = detect([healthy] * 3 + [down] * 3 + [low] * 6)
         self.assertEqual((event["kind"], event["t"]), ("low_health", 1.5))
 
+    def test_recovery_requires_two_stable_levels_and_ignores_panel_transitions(self):
+        low, high = scene(), scene()
+        low[513:517, 90:125] = 238
+        high[513:517, 90:180] = 238
+        for frames, count in (([low, low, high, high], 1), ([low, high, high], 0),
+                              ([low, low, high], 0), ([low, low, loot(), high, high], 0)):
+            detector = FightDetector("apex")
+            for i, frame in enumerate(frames):
+                detector.feed(i / 4, frame)
+            self.assertEqual(len(detector.recoveries()), count)
+
     def test_expansion_not_panning_or_retreat(self):
         event, = detect(moving(0.08))
         self.assertEqual(event["kind"], "push")

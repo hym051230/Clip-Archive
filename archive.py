@@ -319,7 +319,7 @@ def _clip(row, *, automatic=False):
     if row["analysis"]:
         analysis = _read_analysis(row)
         result["hudChecked"] = bool(analysis.get("hudVersion"))
-        result["indexedCombat"] = analysis.get("editVersion", 0) >= 4 and analysis.get("complete", False)
+        result["indexedCombat"] = analysis.get("editVersion", 0) >= 5 and analysis.get("complete", False)
         result["analyzed"] = analysis.get("complete", False)
         result["rating"] = analysis.get("rating")
         if not automatic and row["corrected_events"] is not None:

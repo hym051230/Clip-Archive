@@ -32,12 +32,18 @@
     const upgradeLink=(id,hint)=>`<a class="solid upgrade-link" id="${id}" aria-describedby="${hint}" hidden>${p('立即升级','Upgrade now')}</a>`;
     notice.innerHTML=`
       <div><strong role="status" id="updateTitle"></strong><small id="updateHint"></small></div>
+      <button id="whatChanged" class="subtle">${p('更新内容','What’s new')}</button>
       ${releases}
       <button class="solid" id="downloadNow"></button>
       ${upgradeLink('upgradeNow','updateHint')}
       <button class="square" id="dismissUpdate" aria-label="${p('稍后提醒','Dismiss')}">${icon('x')}</button>`;
     $('dismissUpdate').onclick=()=>{dismissedVersion=state.settings.latest;notice.hidden=true;};
     $('downloadNow').onclick=installerAction;
+    $('whatChanged').onclick=()=>{
+      entry.onclick();
+      $('releaseLog').open=true;
+      $('releaseLog').scrollIntoView({block:'center'});
+    };
     panel.innerHTML=`
       <div class="dialog-head"><b id="prefHeading">${entry.title}</b>
         <button class="square" id="prefClose" aria-label="${p('关闭','Close')}">${icon('x')}</button>
@@ -51,6 +57,9 @@
           ${switchRow('closeToTray',p('关闭窗口时最小化到托盘','Minimize to tray on close'),
             p('点击 × 后继续在后台运行。双击托盘图标可恢复窗口，右键选择「退出」可关闭程序。','Keep running in the background when you click ×. Double-click the tray icon to restore the window or right-click it and choose Quit to exit.'))}
         </div>
+        <button id="prefCut" aria-haspopup="dialog">
+          <span>${p('剪辑偏好','Cut preferences')}</span><span>Apex Legends · R6 Siege</span>${icon('right')}
+        </button>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
         ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('有合适选段时导出评分最高的一段，原画幅，最大 25 MB。仅开启此项时也会按需分析选段。','Save the best detected play at its original aspect ratio, up to 25 MB. This can analyze video on demand.'))}
@@ -58,11 +67,12 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.0.3</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.1.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
           <button class="outline" id="checkNow">${p('立即检查','Check now')}</button></div>
+        <details id="releaseLog"><summary id="releaseLabel"></summary><div id="releaseText"></div></details>
         <div class="pref-row pref-update" id="prefDownload" hidden>
           <span id="prefDownloadHint"></span><button class="solid" id="prefDownloadNow"></button>
           ${upgradeLink('prefUpgradeNow','prefDownloadHint')}
@@ -76,11 +86,27 @@
           </div>
           <small>${projectLink('/issues',p('查看已有反馈 · Issues','Browse issues'))}　${projectLink('/pulls',p('参与开发 · Pull requests','Pull requests'))}</small>
           <small>${p('反馈会公开显示。请隐去个人路径、账号信息和私人录像。','Feedback is public. Leave out personal file paths, account details and private videos.')}</small>
+          <button class="outline" id="saveDiagnostics">${p('导出匿名诊断报告','Export anonymous diagnostics')}</button>
+          <small>${p('仅写入本地导出文件夹。包含版本、编码器、任务状态与错误计数，不含录像、路径或原始日志。','Saved to Exports only. Includes versions, encoders, task states and error counts. Omits recordings, paths and raw logs.')}</small>
+          <div id="diagnosticResult" hidden><small role="status">${p('报告已保存。分享前请检查内容。','Saved. Review before sharing.')}</small><pre id="diagnosticText"></pre>
+            <button class="subtle" id="diagnosticFolder">${p('打开导出文件夹','Open Exports')}</button></div>
         </section>
         <div class="pref-footer" id="prefFooter"></div>
       </div>`;
     $('prefClose').onclick=()=>panel.close();
     $('prefTheme').onclick=()=>window.openThemeStudio();
+    $('prefCut').onclick=()=>window.clipStyle.open();
+    $('diagnosticFolder').onclick=()=>api('exports',{}).catch(handle);
+    $('saveDiagnostics').onclick=async()=>{
+      const button=$('saveDiagnostics');
+      button.disabled=true;
+      try{
+        const {report}=await api('diagnostics',{});
+        $('diagnosticText').textContent=JSON.stringify(report,null,2);
+        $('diagnosticResult').hidden=false;
+      }catch(e){handle(e);}
+      finally{button.disabled=false;}
+    };
     $('prefThemeName').textContent=window.themeCaption();
     $('checkNow').onclick=()=>save('updates',{});
     $('prefDownloadNow').onclick=installerAction;
@@ -119,6 +145,11 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
+    const installed=p('智能剪辑 3.0 · 分游戏设置选段和学习偏好。\nApex 音画辅助交战识别、R6 预瞄与移动分析。\n悬停预览、兼容播放、多轨音量和高帧率导出。\n剪辑与工作室草稿恢复、本地诊断和内置更新日志。',
+      'Smart Editing 3.0 · Per-game cuts and optional learning.\nApex audiovisual cues, R6 pre-aim and motion analysis.\nHover and compatibility previews, track levels and high frame rate exports.\nClip and Studio draft recovery, local diagnostics and release notes.');
+    const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.0');
+    if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;
     if ($('updateTitle').textContent!==newer) $('updateTitle').textContent=newer;

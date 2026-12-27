@@ -13,6 +13,8 @@
   };
   const cues={
     ...kinds, clutch:['残局','Clutch'], penetration:['穿墙候选','Possible wallbang'],
+    burst:['声音峰值','Audio peak'], preaim:['预瞄候选','Possible pre-aim'], approach:['移动接敌','Moving into contact'],
+    swap:['换枪','Weapon swap'], heal:['恢复生命','Healing'],
     longshot:['远距候选','Possible long shot'], weapon:['武器','Weapon'],
     health:['血量','Health'], weapons:['武器','Weapons'], tags:['战斗标签','Combat tags']
   };
@@ -303,7 +305,7 @@
   };
   const source=row=>({
     recorder:t('录制标记','Recorder marker'), manual:t('手动标记','Manual marker'),
-    both:t('录制与画面','Recorder and video')
+    both:t('录制与画面','Recorder and video'), audio:t('音频线索','Audio cue')
   })[row.origin]||t('画面识别','Video analysis');
   const score=row=>!['manual','recorder'].includes(row.origin) && Number.isFinite(row.score) && row.score>=0 && row.score<=1?
     Math.round(row.score*100)+'%':'';

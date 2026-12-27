@@ -25,7 +25,7 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     const string Product = "Clip Archive";
-    internal const string Release = "1.0.3";
+    internal const string Release = "1.1.0";
     const string SetupMutex = @"Local\ClipArchive_Setup";
     static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string T(string zh, string en) { return Chinese ? zh : en; }

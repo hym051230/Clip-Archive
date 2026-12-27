@@ -110,8 +110,10 @@ def _signature(clip):
 class Automation:
     """One monitor and one low-priority worker with durable queue checkpoints."""
 
-    def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None):
+    def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None,
+                 get_profile=None):
         self.analysis, self.archive, self.media = analysis, archive, media
+        self.get_profile = get_profile
         self.changed, self.get_encoder = changed, get_encoder
         self.path = Path(data_dir) / "automation.json"
         self.options = _DEFAULTS.copy()
@@ -466,7 +468,7 @@ class Automation:
                                                         stable=False, observed=time.time())
                 return
             result = self.archive.analysis(job.key)
-            if not clip.get("indexedCombat") and (job.analyze or not suggestions(clip, result)["cuts"]):
+            if not clip.get("indexedCombat") and (job.analyze or not self._cuts(clip, result)):
                 result = self.analysis.automatic(clip, progress, save=job.analyze)
             if self._cancel(job):
                 raise InterruptedError
@@ -503,12 +505,16 @@ class Automation:
             if receipt:
                 self.changed()
 
+    def _cuts(self, clip, result):
+        profile = self.get_profile(clip["game"]) if self.get_profile else None
+        return [c for c in suggestions(clip, result, profile=profile)["cuts"] if not c.get("preserved")]
+
     def _export(self, job, result):
         clip = self.archive.get(job.key)
         if not clip or (clip["mtime"], clip["size"]) != job.version:
             raise ValueError("录像已更改，请重新扫描。")
         check_space(self.path.parent, True)
-        cuts = suggestions(clip, result)["cuts"]
+        cuts = self._cuts(clip, result)
         if not cuts:
             return
         best = max(cuts, key=lambda c: (c["rating"], c["kills"]))

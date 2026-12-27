@@ -14,7 +14,7 @@ from automation import Automation, _game_name
 
 
 def result():
-    return {"complete": True, "editVersion": 4, "labels": {}, "events": [
+    return {"complete": True, "editVersion": 5, "labels": {}, "events": [
         {"kind": "kill", "t": 7., "score": .98}]}
 
 
@@ -65,6 +65,15 @@ class AutomationTests(unittest.TestCase):
     def run_next(self):
         self.bot.scanned()
         self.bot._run(next(iter(self.bot.pending.values())))
+
+    def test_background_respects_safety_and_profile(self):
+        clip = self.add(markers=True)
+        style = dict(mode="full", before=2.5, after=2, merge=True, safe=True)
+        self.bot.get_profile = lambda game: style.copy()
+        self.assertFalse(self.bot._cuts(clip, None))
+        style["safe"] = False
+        cut, = self.bot._cuts(clip, None)
+        self.assertEqual((cut["start"], cut["end"]), (3.5, 8.))
 
     def test_defaults_validation_and_persistence(self):
         self.assertFalse(self.bot.busy())

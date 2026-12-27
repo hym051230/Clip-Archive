@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from http.client import HTTPException
 import logging
+import re
 from pathlib import Path
 import threading
 import time
@@ -18,8 +19,20 @@ INTERVAL = 86400
 UPDATE_ERRORS = (OSError, ValueError, HTTPException, RecursionError)
 
 
-def latest_version(current):
-    return updater.stable_release(current, urlopen)["tag_name"].lstrip("v")
+def _notes(value):
+    if not isinstance(value, str):
+        return ""
+    # Plain text only, with no external images, links or control characters.
+    value = "".join(c for c in value[:12000] if c.isprintable() or c == "\n")
+    value = re.sub(r"!?\[([^\]\n]{0,180})\]\([^\n)]*\)", r"\1", value)
+    return value.replace("**", "").replace("`", "").strip()[:4500]
+
+
+def latest_version(current, notes=None):
+    info = updater.stable_release(current, urlopen)
+    if notes is not None:
+        notes.append(_notes(info.get("body")))
+    return info["tag_name"].lstrip("v")
 
 
 class Preferences:
@@ -43,12 +56,15 @@ class Preferences:
         self.auto_update = data.get("autoUpdate") is not False
         self.close_to_tray = data.get("closeToTray") is True
         self.latest = data["latest"].lstrip("v") if version_key(data.get("latest")) else ""
+        self.notes = _notes(data.get("releaseNotes")) if self.latest else ""
         stamp = data.get("checked")
         self.checked = stamp if type(stamp) is int and 0 <= stamp <= time.time() else 0
 
     def _save(self):
         data = dict(encoder=self.encoder, autoUpdate=self.auto_update, closeToTray=self.close_to_tray,
                     latest=self.latest, checked=self.checked)
+        if self.notes and version_key(self.latest) > version_key(self.version):
+            data["releaseNotes"] = self.notes
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(self.path)
@@ -78,6 +94,7 @@ class Preferences:
                         latest=self.latest, checked=self.checked,
                         checking=self.checking, updateError=self.failed, probing=self.probing,
                         download=self.transfer.copy(), capabilities=self.capabilities,
+                        releaseNotes=self.notes if version_key(self.latest) > version_key(self.version) else "",
                         newer=version_key(self.latest) > version_key(self.version))
 
     def check(self, manual=False):
@@ -101,9 +118,11 @@ class Preferences:
 
     def _check(self):
         try:
-            tag = latest_version(self.version)
+            notes = []
+            tag = latest_version(self.version, notes)
             with self.lock:
                 self.latest, self.checked = tag, int(time.time())
+                self.notes = notes[0] if notes else ""
                 if self.transfer["version"] != tag:
                     self.transfer = dict(state="idle", version="", bytes=0, total=0)
                     self.installer = None

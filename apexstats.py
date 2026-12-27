@@ -119,14 +119,17 @@ def health_percent(frame):
 
 def damage_strip(frame, layout=None):
     """Crop before reducing resolution. Read just a few luma rows, never the full image."""
-    luma = luma_plane(frame)
-    if luma is None:
-        return None
-    layout = layout or Layout(active_rect(luma))
+    if layout is None:
+        luma = luma_plane(frame)
+        if luma is None:
+            return None
+        layout = Layout(active_rect(luma))
     x0, y0, x1, y1 = layout.damage or layout.right_region(1680, 67, 1776, 96)
     if x1 - x0 < 50 or y1 - y0 < 17:
         return None
-    field = luma[y0:y1, x0:x1]
+    field = luma_plane(frame, (x0, y0, x1, y1))
+    if field is None or not field.size:
+        return None
     return cv2.resize(field, (96, 29), interpolation=cv2.INTER_LINEAR)
 
 

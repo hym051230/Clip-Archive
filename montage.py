@@ -130,8 +130,11 @@ def _overlays(posted, clips, total, export):
     return items
 
 
-def _pick(clip, analysis, opts, remaining):
-    choices = suggestions(clip, analysis)["cuts"]
+def _pick(clip, analysis, opts, remaining, profile=None):
+    choices = suggestions(clip, analysis, profile=profile)["cuts"]
+    # A safety fallback must never become a truncated highlight.
+    if choices and all(c.get("preserved") for c in choices):
+        return None
     if opts["preset"] == "week":
         choices = [c for c in choices if c.get("kills")]
     if choices:
@@ -198,7 +201,7 @@ def _align(parts, opts, track, library, analyses):
     return count
 
 
-def plan_montage(archive, tracks, body, *, export=False, today=None):
+def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile=None):
     opts = _validate(body)
     opts["music"], track = tracks.get(body.get("music", ""))
     today = today or date.today()
@@ -234,7 +237,7 @@ def plan_montage(archive, tracks, body, *, export=False, today=None):
                 remaining += min(round(opts["transitionMs"]*.06),
                                  round((parts[-1]["end"]-parts[-1]["start"])*60)//2)
             analyses[key] = archive.analysis(key)
-            part = _pick(clip, analyses[key], opts, remaining)
+            part = _pick(clip, analyses[key], opts, remaining, get_profile(clip["game"]) if get_profile else None)
             if not part:
                 continue
             if montage_duration(parts+[part], opts) <= opts["duration"]:

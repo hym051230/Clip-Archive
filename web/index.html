@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v1.0.3</title>
+<title>Clip Archive · 高光库 v1.1.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -15,9 +15,14 @@
 <link rel="stylesheet" href="/tracks.css">
 <link rel="stylesheet" href="/manage.css">
 <link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/playback.css">
+<link rel="stylesheet" href="/drafts.css">
 <script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
+<script defer src="/cut-style.js"></script>
+<script defer src="/playback.js"></script>
+<script defer src="/drafts.js"></script>
 <script defer src="/tracks.js"></script>
 <script defer src="/montage.js"></script>
 <script defer src="/settings.js"></script>
@@ -56,7 +61,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.0.3　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.1.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -248,14 +253,15 @@
           <strong><i data-icon="bolt"></i>自动剪辑</strong>
           <span id="cutStatus"></span>
           <span class="spacer"></span>
-          <div id="modes" role="group" aria-label="Apex 剪辑模式">
+          <div id="modes" role="group" aria-label="剪辑模式">
             <button data-mode="full" aria-pressed="true">完整交战</button>
             <button data-mode="highlights" aria-pressed="false">精彩瞬间</button>
             <button data-mode="clutch" aria-pressed="false">极限操作</button>
           </div>
           <div class="row" id="padding">
-            <label>击杀前<select id="before"><option value="3">3 秒</option><option value="4" selected>4 秒</option><option value="5">5 秒</option></select></label>
-            <label>击杀后<select id="after"><option value="1">1 秒</option><option value="1.5" selected>1.5 秒</option><option value="2">2 秒</option></select></label>
+            <label><span>前留</span><select id="before"></select></label>
+            <label><span>后留</span><select id="after"></select></label>
+            <button id="editStyle" class="subtle">剪辑偏好</button>
           </div>
           <button id="analyze" class="outline">分析画面</button>
         </div>

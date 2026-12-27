@@ -34,18 +34,19 @@ def _menu(frame):
     return None
 
 
-def _low_health(frame):
+def _health_width(frame):
     # Check only the player's health line, below the segmented shield and
     # separate from the yellow knockdown bar. Require both dark borders.
     bar = frame[513:517, 90:206]
     white = bar.min(axis=2).mean(axis=0) > 172
-    length = int(np.argmax(~white))
-    if not 4 <= length <= 38 or white[length:].sum() > 2:
-        return False
+    length = int(np.argmin(white)) if not white.all() else len(white)
+    if length < 4 or white[length:].sum() > 2:
+        return None
     inner = bar[:, :length].min(axis=2).mean()
     edge = frame[[512, 518], 90:90 + length].min(axis=2).mean()
     tail = bar[:, length + 2:].min(axis=2)
-    return inner - edge > 65 and tail.mean() < 105 and tail.std() < 35
+    if inner - edge > 65 and (not tail.size or (tail.mean() < 105 and tail.std() < 35)):
+        return length
 
 
 _CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 10, 0.1)
@@ -121,6 +122,24 @@ class FightDetector:
         self._empty = None
         self._advanced = -10.
         self._panel = None
+        self._bar = self._confirmed = None
+        self._heals = []
+
+    def _health(self, t, width):
+        if width is None:
+            self._bar = None
+            return
+        if width <= 38:
+            self._observe("low_health", t, "生命条低于约三分之一", 0.88)
+        if self._bar and t - self._bar[0] <= .55 and abs(width - self._bar[1]) <= 2:
+            if self._confirmed:
+                last, old = self._confirmed
+                if (width - old >= 16 and .35 <= t - last <= 9
+                        and (not self._heals or t - self._heals[-1]["t"] > 3)):
+                    self._heals.append(dict(kind="heal", t=round(self._bar[0], 3),
+                                            score=.83, reason="本人生命条稳定回升"))
+            self._confirmed = t, width
+        self._bar = t, width
 
     def _observe(self, kind, t, reason, score, onset=None):
         # Require two observations. Suppress repeats while a panel stays open
@@ -156,13 +175,13 @@ class FightDetector:
             self._observe("menu", t, *menu)
             self._view = None
             self._empty = None
+            self._bar = self._confirmed = None
             self._advanced = -10.
             for kind in ("push", "low_health", "reposition", "reload"):
                 self._last.pop(kind, None)
                 self._pending.pop(kind, None)
             return
-        if _low_health(frame):
-            self._observe("low_health", t, "生命条低于约三分之一", 0.88)
+        self._health(t, _health_width(frame))
         mag = _magazine(frame)
         if mag:
             empty, gun = mag
@@ -191,3 +210,6 @@ class FightDetector:
 
     def events(self):
         return sorted(self._events, key=lambda event: event["t"])
+
+    def recoveries(self):
+        return self._heals.copy()

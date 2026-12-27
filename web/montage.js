@@ -6,6 +6,7 @@
   const value=id=>$(id).value;
   const preset=()=>value('mixPreset');
   const clipById=id=>library.get(id);
+  const {studio,studioDraft}=window.clipDrafts;
 
   const transitions=()=>[
     ['cut',t('直接切换')],['fade',t('淡入淡出')],['crossfade',t('交叉溶解')],
@@ -95,7 +96,7 @@
   };
   const localDay=d=>`${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}`;
   let library=new Map(), filtered=[], manual=[], checked=new Set(), browsePage=1;
-  let parts=[], history=[], music=null, secondsLimit=60, request=0, timer;
+  let parts=[], history=[], music=null, pendingMusic=null, secondsLimit=60, request=0, timer;
   let ready=false, planning=false, importing=false, exporting=false;
   let current=-1, continuous=false, sourceRatio=0;
   const options=()=>{
@@ -152,7 +153,17 @@
     templates();
     showPane('mixSources');
     notice('');
-    if(!filteredMode && saved?.parts.length && [...saved.parts,...saved.overlays].every(p=>library.has(p.id))) {
+    const resume=!filteredMode && saved?.parts.length && saved.sources.every(({id,size,mtime})=>{
+      const c=clipById(id);
+      return c && c.size===size && c.mtime===mtime;
+    });
+    let original=clips, latest=library;
+    studio.open('studio',id=>{
+      if(original!==clips) {original=clips;latest=new Map(clips.map(c=>[c.id,c]));}
+      const prev=clipById(id),current=latest.get(id);
+      return current && prev && current.mtime===prev.mtime && current.size===prev.size?current:null;
+    },recoverDraft,resume && saved.persisted);
+    if(resume && (!saved.persisted || studio.saved)) {
       dialog.showModal();
       restore(saved);showJob();return;
     }
@@ -176,13 +187,16 @@
     dialog.showModal();
     dialog.scrollTop=$('mixSettings').scrollTop=0;
     showJob();
-    plan(false);
+    plan(false,0,null,false);
   }
   $('montageOpen').onclick=()=>launch(false);
   $('montageFiltered').onclick=()=>launch(true);
   window.mixHighlights=rows=>launch(true,rows);
   dialog.onclose=()=>{
+    if(!planning && studio.saved && saved?.persisted) persist();
+    studio.close();
     request++;planning=false;
+    $('mixSettings').inert=false;
     tracks.clear();waves.clear();
     pip.pause();pip.removeAttribute('src');delete pip.dataset.clip;pip.load();
     clearTimeout(timer);
@@ -207,16 +221,23 @@
   // Only validated drafts enter history. The server is authoritative for frame offsets.
   const copyItems=list=>list.map(p=>({...p}));
   const draftFields=['mixTransition','mixTransitionMs','mixIntro','mixMusicAt','mixMusicStart',
-    'mixPreset','mixGame','mixCharacter','mixFrom','mixTo'];
+    'mixPreset','mixGame','mixCharacter','mixFrom','mixTo','mixAspect','mixFit','mixQuality',
+    'mixWatermark','mixGameVolume','mixMusicVolume'];
   function snapshot() {
+    const sources=[...new Set([...parts,...overlays].map(p=>p.id))].map(id=>{
+      const {size,mtime}=clipById(id);
+      return {id,size,mtime};
+    });
     return {parts:copyItems(parts),overlays:copyItems(overlays),duration,selection:{...selection},head,
-      fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),music,manual,secondsLimit,
+      fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),music,pendingMusic,manual,secondsLimit,sources,
       sync:$('mixSync').checked,favorite:$('mixFavorite').checked,matched};
   }
   function restore(s) {
     parts=copyItems(s.parts);overlays=copyItems(s.overlays);duration=s.duration;
     selection={...s.selection};head=s.head;music=s.music;manual=s.manual;secondsLimit=s.secondsLimit;
+    pendingMusic=s.pendingMusic;
     for(const [id,val] of Object.entries(s.fields)) $(id).value=val;
+    for(const type of ['Game','Music']) $('mix'+type+'Value').textContent=value('mix'+type+'Volume')+'%';
     $('mixFavorite').checked=s.favorite;
     $('mixSync').checked=s.sync;
     matched=s.matched;
@@ -230,12 +251,55 @@
     summary();
     if(!planning) refreshEditor();
   }
+  function persist() {
+    if(!saved?.parts.length) return;
+    saved.head=head;
+    studio.save(studioDraft(saved));
+    saved.persisted=studio.saved;
+  }
+  async function recoverDraft(edit) {
+    // Re-run the normal server validation before putting anything from WebView
+    // storage on the timeline. Titles and exact frame offsets come from here.
+    const seq=++request;
+    clearTimeout(timer);
+    stopPreview(true);
+    planning=true;
+    $('mixSettings').inert=true;
+    updateActions();
+    try {
+      const {body,head:cursor,music:relink}=window.clipDrafts.reviewStudio(edit);
+      const result=await api('montage-plan',body);
+      if(!dialog.open || seq!==request || !result.parts.length) throw Error();
+      parts=result.parts;overlays=result.overlays;
+      duration=result.duration;matched=result.matched;head=Math.min(cursor,duration);
+      music=null;pendingMusic=relink;manual=body.ids;secondsLimit=body.duration;
+      selection={lane:'main',index:0};
+      const item=snapshot();
+      Object.assign(item.fields,{
+        mixPreset:'manual',mixGame:'all',mixCharacter:'',mixTransition:body.transition,
+        mixTransitionMs:body.transitionMs,mixIntro:body.intro,mixWatermark:body.watermark,
+        mixAspect:body.aspect,mixFit:body.fit,mixQuality:body.quality,
+        mixGameVolume:body.gameVolume,mixMusicVolume:body.musicVolume,mixMusicAt:0,mixMusicStart:0
+      });
+      history=[];redo=[];
+      restore({...item,sync:false,favorite:false,persisted:true});
+      showPane('mixSources');
+      notice(relink?t('草稿已恢复。请在「声音」中重新选择本地配乐。','Draft restored. Reconnect local music under Audio.'):
+        t('已按原始剪辑顺序恢复草稿。','Draft restored in the original clip order.'));
+    } finally {
+      if(dialog.open && seq===request) {
+        planning=false;
+        $('mixSettings').inert=false;
+        refreshEditor();
+      }
+    }
+  }
   function summary() {
     $('mixScope').textContent=t(`匹配 ${num(matched)} 条`,`${num(matched)} matched`);
     $('mixSummary').textContent=parts.length?
       `${segmentLabel(parts.length)} · ${duration.toFixed(2)} / ${secondsLimit} ${t('秒')}`:t('未选出片段');
   }
-  function plan(keep=false,delay=0,focus=null) {
+  function plan(keep=false,delay=0,focus=null,remember=true) {
     const seq=++request;
     clearTimeout(timer);
     stopPreview(true);
@@ -277,6 +341,7 @@
           history.push(saved);if(history.length>55) history.shift();
         }
         redo=[];saved=snapshot();
+        if(remember && ready) persist();
       } catch(error) {
         if(seq!==request || !dialog.open) return;
         if(saved && (keep || (!problem && saved.parts.length))) restore(saved);
@@ -314,6 +379,7 @@
     if(saved) to.push(saved);
     notice('');
     restore(from.pop());
+    persist();
   }
   $('mixUndo').onclick=()=>stepHistory(history,redo);
   $('mixRedo').onclick=()=>stepHistory(redo,history);
@@ -601,6 +667,14 @@
     plan(parts.length>0);
   };
   $('mixSync').onchange=()=>{if(saved) saved.sync=$('mixSync').checked;};
+  // These controls don't change cut boundaries and need no server round trip.
+  for(const id of ['mixFit','mixAspect','mixQuality','mixWatermark','mixIntro','mixGameVolume','mixMusicVolume','mixSync']) {
+    $(id).addEventListener($(id).tagName==='SELECT' || id==='mixSync'?'change':'input',()=>{
+      if(!ready || planning || !saved) return;
+      if(id!=='mixSync') saved.fields[id]=value(id);
+      persist();
+    });
+  }
 
   // The picker searches local metadata without opening videos or changing favorites.
   function openBrowser(mode='batch') {
@@ -700,11 +774,12 @@
   }
 
   function musicInfo() {
-    const track=music?.name||t('选择本地配乐');
+    const track=music?.name||(pendingMusic?t('重新选择草稿配乐','Reconnect draft music'):t('选择本地配乐'));
     const button=$('mixMusic');
     button.querySelector('span').textContent=importing?t('读取音乐与节拍…'):track;
     button.title=music?track+' · '+time(music.duration):'';
-    $('mixTiming').hidden=$('mixMusicClear').hidden=!music;
+    $('mixTiming').hidden=!music;
+    $('mixMusicClear').hidden=!music && !pendingMusic;
     $('mixMusicVolume').disabled=!music;
     const hasBeats=music?.beats?.length>0;
     $('mixSync').disabled=!hasBeats;
@@ -721,14 +796,17 @@
       const track=await api('music',{});
       if(track.cancelled || !dialog.open) return;
       music=track;
-      $('mixMusicStart').value=$('mixMusicAt').value=0;notifyMusic();
-      $('mixSync').checked=!!music.beats?.length;
+      $('mixMusicStart').value=pendingMusic?.start<track.duration?pendingMusic.start:0;
+      $('mixMusicAt').value=pendingMusic?.at<duration?pendingMusic.at:0;
+      $('mixSync').checked=!!music.beats?.length && (pendingMusic?.sync??true);
+      pendingMusic=null;
+      notifyMusic();
       plan(parts.length>0);
     } catch(error){if(dialog.open) toast(error.message);}
     finally {importing=false;musicInfo();}
   };
   $('mixMusicClear').onclick=()=>{
-    music=null;
+    music=pendingMusic=null;
     $('mixMusicStart').value=$('mixMusicAt').value=0;notifyMusic();
     musicInfo();
     plan(parts.length>0);

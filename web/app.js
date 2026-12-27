@@ -511,6 +511,7 @@ function openClip(id, trim) {
   selectedEnd=null;
   $('videoError').hidden=true;
   player.poster=imageUrl(c,'poster');
+  window.clipPlayback?.open(c, !trim);
   player.src='/video/'+id;
   $('editor').showModal();
   $('editor').scrollTop=0;
@@ -518,11 +519,15 @@ function openClip(id, trim) {
   resetTime();
   window.clipTimeline?.open(c);
   initCuts();
+  window.clipDrafts?.open(c);
   if (!trim) player.play().catch(()=>{});
   loadAudio(id);
   showJob();
 }
 $('editor').onclose=()=>{
+  window.clipDrafts?.close();
+  window.clipPlayback?.close();
+  window.clipStyle?.resetSample();
   window.clipTimeline?.close();
   waiting=null;
   cutRequest++;
@@ -534,7 +539,7 @@ $('editor').onclose=()=>{
   player.load();
   showJob();
 };
-player.onerror=()=>{if(active) $('videoError').hidden=false;};
+player.onerror=()=>{if(active && !window.clipPlayback?.fallback()) $('videoError').hidden=false;};
 player.onloadedmetadata=()=>{
   if (active && !active.duration && Number.isFinite(player.duration)) {
     active.duration=player.duration;
@@ -565,6 +570,7 @@ function setTime(key, value, seek=true) {
   $('length').textContent=t('已选 ','Selected ')+(b-a).toFixed(2)+' '+t('秒');
   selectedEnd=null;
   if (seek) {player.pause();player.currentTime=val;}
+  window.clipDrafts?.changed();
 }
 for(const [key,range] of [['start','inPoint'],['end','outPoint']]){
   $(key).onchange=e=>setTime(key,e.target.value);
@@ -581,6 +587,7 @@ function renderAudio() {
   $('normalize').disabled=muted;
   $('trackInfo').textContent=muted?t('导出时移除所有声音。'):
     (t(option?.reason) || t('正在分析音轨…'))+' '+t('预览使用原片默认音轨。');
+  window.clipPlayback?.tracks(trackOptions);
 }
 function resetAudio() {
   trackOptions=[];
@@ -604,6 +611,8 @@ async function loadAudio(id) {
     renderAudio();
   } catch {
     if (active?.id===id) $('trackInfo').textContent=t('无法辨别音轨，请检查原片或选择静音。');
+  } finally {
+    if(active?.id===id) window.clipDrafts?.audioReady();
   }
 }
 $('audio').onchange=()=>{trackTouched=true;renderAudio();};
@@ -661,6 +670,8 @@ $('export').onclick=async()=>{
   body.fit=$('clipFit').value;
   if(selectedCut?.ranges.length>1) body.ranges=selectedCut.ranges;
   body.normalize=$('normalize').checked && body.audio!==-1;
+  Object.assign(body, window.clipPlayback?.options());
+  window.clipStyle?.sample(body);
   localStorage.setItem('limit',body.limit);
   $('export').disabled=true;
   try {
@@ -823,9 +834,7 @@ function initCuts() {
   $('cuts').replaceChildren();
   $('suggest').hidden=true;
   $('cutHint').textContent=t('正在读取选段…');
-  $('padding').hidden=active.game!=='r6';
-  $('modes').hidden=active.game!=='apex';
-  activateMode('full');
+  window.clipStyle.init(active.game);
   $('analyze').disabled=false;
   $('analyze').textContent=active.analyzed?t('重新分析'):t('分析画面');
   loadCuts().catch(handle);
@@ -857,7 +866,9 @@ function applyCut(range, node) {
   $('cutDetail').textContent=detail.join('　·　');
   $('cutDetail').hidden=!detail.length;
   all('#cuts button').forEach(b=>b.classList.toggle('picked',b===node));
-  node.scrollIntoView({block:'nearest',inline:'nearest'});
+  node?.scrollIntoView({block:'nearest',inline:'nearest'});
+  window.clipStyle?.picked(range);
+  window.clipDrafts?.changed();
 }
 function showLabels(data) {
   const holder=$('suggest');
@@ -912,6 +923,7 @@ async function loadCuts(pick=false) {
   $('cuts').replaceChildren();
   const ranges=data.cuts.filter(c=>c.end-c.start>=.1);
   for (const cut of ranges){
+    cut.profile=data.profile;
     if(!cut.ranges){$('cutHint').textContent=t('请重新启动新版 Clip Archive。');return;}
     const b=document.createElement('button');
     b.className='range';
@@ -935,21 +947,24 @@ async function loadCuts(pick=false) {
     highlights:t('保留交火和击杀前后，跳过长时间空档。'),
     clutch:t('按高光评分优先展示连杀、残血等片段。')
   };
-  const r6Hint=ranges.some(c=>c.favoriteCandidate)?
+  const r6Hint=data.profile?.merge===false?t('每次击杀单独选段。','Each kill gets a separate cut.'):ranges.some(c=>c.favoriteCandidate)?
     t('同回合 ACE 或翻盘候选可跨越较长间隔，请预览确认。','Potential aces and clutches can span longer gaps within a round. Preview before saving.'):
+    mode==='full'?t('同一回合内保留更长的接敌过程，合并相隔不超过 14 秒的连杀。','Keep a longer lead-in and group kills up to 14 seconds apart within the same round.'):
     t('相隔不超过 8 秒的连杀合并，回合结束时分段。');
-  const basic=active.game==='r6'?r6Hint:basics[mode];
+  const basic=ranges.some(c=>c.preserved)?t('证据不足，保留原片。后台不会自动导出这条录像。','Not enough evidence. Keeping the original and skipping automatic export.'):
+    active.game==='r6'?r6Hint:basics[mode];
   const hint=ranges.length?basic+(selectedCut?'':' '+t('点击选段可调整。')):
     active.analyzed?t('没有合适的战斗选段，可切换模式或手动标记起止点。'):t('没有可用的录制标记，点击「分析画面」查找战斗。');
   $('cutHint').textContent=[hint,...(ranges.length?data.warnings:data.warnings.filter(w=>w.includes('排除'))).map(w=>t(w))].join(' ');
 }
 function updateMode(next) {
+  window.clipStyle?.resetSample();
   activateMode(next);
   if(selectedCut) resetTime();
   loadCuts(true).catch(handle);
 }
 for (const b of all('[data-mode]')) b.onclick=()=>updateMode(b.dataset.mode);
-for(const key of ['before','after']) $(key).onchange=()=>updateMode('full');
+for(const key of ['before','after']) $(key).onchange=()=>updateMode(mode);
 $('analyze').onclick=async()=>{
   const id=active.id;
   $('analyze').disabled=true;

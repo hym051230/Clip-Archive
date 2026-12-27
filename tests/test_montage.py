@@ -37,6 +37,14 @@ class Plans(unittest.TestCase):
     def plan(self, **body):
         return plan_montage(self.lib, self.music, body, today=DAY)
 
+    def test_safety_excludes_uncertain_auto_picks_but_allows_manual_ranges(self):
+        style = dict(mode="highlights", before=4, after=1.5, merge=True, safe=True)
+        def select(**body):
+            return plan_montage(self.lib, self.music, body, today=DAY, get_profile=lambda game:style)
+        self.assertFalse(select(preset="today")["parts"])
+        manual = dict(id=self.lib.entries[0]["id"], start=1., end=8.)
+        self.assertEqual(select(preset="today",parts=[manual])["parts"][0]["start"], 1.)
+
     def test_range_and_selection(self):
         self.assertEqual(self.plan(preset="today")["matched"], 3)
         self.assertEqual(self.plan(preset="week")["matched"], 3)

@@ -3,6 +3,8 @@
 import hashlib
 import io
 import os
+import re
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -12,9 +14,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.3"
+VERSION = "1.1.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
+    "cut_profiles.py", "combatintel.py", "diagnostics.py", "web/cut-style.js",
+    "web/playback.js", "web/playback.css", "web/drafts.js", "web/drafts.css",
     "management.py", "cleanup.py", "similarity.py", "backup.py", "web/manage.js", "web/manage.css",
     "reports.py", "web/insights.js", "web/dashboard.js", "web/dashboard.css",
     "web/poster.js", "web/themes.js", "web/themes.css",
@@ -128,6 +132,28 @@ def checksum(exe):
     return path
 
 
+def sign_if_configured(exe):
+    # Select an existing certificate in the builder's Windows personal store.
+    # Never embed a key, a password, or a certificate in the source tree.
+    thumbprint = os.environ.get("CLIP_ARCHIVE_SIGN_CERT")
+    if thumbprint is None:
+        print("Unsigned build. Set CLIP_ARCHIVE_SIGN_CERT to enable Authenticode.")
+        return
+    if not re.fullmatch("[0-9a-fA-F]{40}", thumbprint):
+        raise ValueError("Expected a 40-digit Windows certificate thumbprint")
+    tool = shutil.which("signtool.exe")
+    if not tool:
+        raise FileNotFoundError("Install the Windows SDK and put signtool.exe on PATH")
+    command = [tool, "sign", "/sha1", thumbprint, "/fd", "SHA256"]
+    timestamp = os.environ.get("CLIP_ARCHIVE_TIMESTAMP_URL")
+    if timestamp:
+        if not timestamp.startswith("https://"):
+            raise ValueError("Use an HTTPS timestamp server")
+        command += ["/tr", timestamp, "/td", "SHA256"]
+    subprocess.run([*command, str(exe)], check=True)
+    subprocess.run([tool, "verify", "/pa", "/all", str(exe)], check=True)
+
+
 def main():
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     output = ROOT / "dist" / f"Clip-Archive-v{VERSION}-windows-x64.exe"
@@ -149,6 +175,7 @@ def main():
             str(ROOT / "tools" / "Installation.cs"), str(ROOT / "tools" / "DesktopUpgrade.cs"),
             str(ROOT / "tools" / "TrayWindow.cs"),
         ], cwd=ROOT, check=True)
+    sign_if_configured(output)
     print(output)
     print(checksum(output))
 

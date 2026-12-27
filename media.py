@@ -7,7 +7,9 @@ from itertools import count
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import threading
 import time
 from typing import Callable, Optional
@@ -336,17 +338,60 @@ def _sections(start, end, ranges):
     return parts
 
 
-def _inputs(path, parts, audio_stream, normalize, video, layout=None):
+def _mix_audio(filters, levels):
+    """Use only explicitly audible stems. Preserve per-track delays and levels."""
+    stems = []
+    for index, level in enumerate(levels):
+        if not level:
+            continue
+        label = f"[stem{index}]"
+        filters.append(f"[0:a:{index}]aresample=48000:async=1:first_pts=0,"
+                       f"aformat=channel_layouts=stereo,volume={level / 100:.2f}{label}")
+        stems.append(label)
+    filters.append("".join(stems) + f"amix=inputs={len(stems)}:duration=longest:normalize=0,"
+                   "alimiter=limit=0.97:level=false:latency=true[blend]")
+
+
+def _joined_rate(path):
+    # select/setpts discards the final frame duration from a constant-rate
+    # stream. Tell the muxer its exact rational rate (e.g. 120000/1001),
+    # but leave variable or ambiguous sources on the presentation clock.
+    try:
+        with av.open(path, options={"protocol_whitelist": "file"}) as source:
+            stream = source.streams.video[0]
+            rate = stream.average_rate
+            if rate and 1 <= rate <= 1000 and rate == stream.base_rate:
+                return ["-fps_mode", "cfr", "-r", f"{rate.numerator}/{rate.denominator}"]
+    except (av.error.FFmpegError, OSError, ValueError, IndexError, OverflowError):
+        pass
+    return ["-fps_mode", "passthrough"]
+
+
+def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=None, source_fps=False):
     """Decode the selected span once, regardless of the number of cuts."""
     origin = parts[0][0]
     args = ["-ss", f"{origin:.6f}", "-t", f"{parts[-1][1]-origin:.6f}", "-threads", "4", "-i", path]
     audio = audio_stream >= 0
     fps, scale = _filters(video, layout)
+    # Leave source timestamps intact, including fractional and variable rates.
+    # The ordinary mode still uses the size-aware 24/30/60 fps ceilings.
+    if source_fps:
+        fps = "null"
+    filters = []
+    if audio and mix is not None:
+        _mix_audio(filters, mix)
     # Normalize the joined sound rather than pumping the level at every cut.
     loudness = "aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000"
     if len(parts) == 1:
         args += ["-map", "0:v:0", "-vf", f"{fps},{scale}"]
-        if audio:
+        if source_fps:
+            args += ["-fps_mode", "passthrough"]
+        if filters:
+            if normalize:
+                filters.append(f"[blend]{loudness}[sound]")
+            args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters),
+                     "-map", "[sound]" if normalize else "[blend]"]
+        elif audio:
             args += ["-map", f"0:a:{audio_stream}"]
             if normalize:
                 args += ["-af", loudness]
@@ -358,10 +403,11 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None):
     keep = "+".join(f"gte(t,{a-origin:.6f})*lt(t,{b-origin:.6f})" for a, b in parts)
     gaps = "+".join(f"gte(PTS,{round((a-origin)*1_000_000)})*{a-prev:.6f}"
                     for (_, prev), (a, _) in zip(parts, parts[1:]))
-    filters = [f"[0:v:0]{fps},select='{keep}',settb=AVTB,setpts='PTS-({gaps})/TB',{scale}[picture]"]
+    filters.append(f"[0:v:0]{fps},select='{keep}',settb=AVTB,setpts='PTS-({gaps})/TB',{scale}[picture]")
     if audio:
         count = len(parts)
-        filters.append(f"[0:a:{audio_stream}]aresample=48000:async=1:first_pts=0,asplit={count}"
+        source = "[blend]" if mix is not None else f"[0:a:{audio_stream}]aresample=48000:async=1:first_pts=0,"
+        filters.append(f"{source}asplit={count}"
                        + "".join(f"[y{i}]" for i in range(count)))
         for i, (a, b) in enumerate(parts):
             boundary = f"start={a-origin:.6f}:end={b-origin:.6f}"
@@ -369,7 +415,7 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None):
         labels = "".join(f"[a{i}]" for i in range(count))
         filters.append(f"{labels}concat=n={count}:v=0:a=1" + (f",{loudness}" if normalize else "") + "[sound]")
     args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters), "-map", "[picture]"]
-    args += ["-fps_mode", "passthrough"]
+    args += _joined_rate(path) if source_fps else ["-fps_mode", "passthrough"]
     if audio:
         args += ["-map", "[sound]"]
     return args
@@ -384,6 +430,30 @@ class Media:
             folder.mkdir(parents=True, exist_ok=True)
         self._workers = threading.BoundedSemaphore(2)
         self._locks = [threading.Lock() for _ in range(32)]
+        self._playback = _Playback()
+
+    def playback(self, clip, *, paused=False):
+        """Request or renew a local compatibility preview for the open player."""
+        return self._playback.request(clip, paused)
+
+    def playback_busy(self):
+        return self._playback.busy()
+
+    def compatible(self, clip):
+        return self._playback.file(clip)
+
+    def close(self):
+        self._playback.close()
+
+    @staticmethod
+    def validate_export(mix, source_fps, audio_stream):
+        if type(source_fps) is not bool:
+            raise ValueError("原始帧率选项无效。")
+        if mix is not None and (
+                not isinstance(mix, list) or not 2 <= len(mix) <= 12 or
+                type(audio_stream) is not int or not 0 <= audio_stream < len(mix) or
+                any(type(level) is not int or not 0 <= level <= 150 for level in mix)):
+            raise ValueError("多轨音量设置无效。")
 
     def tracks(self, clip: dict) -> list[str]:
         return list(_audio_tracks(clip["path"], clip["mtime"], clip["size"]))
@@ -445,10 +515,11 @@ class Media:
         progress: Callable[[float], None], audio_stream: int = 0,
         *, normalize: bool = False, ranges: Optional[list[dict]] = None,
         aspect: str = "source", fit: str = "blur",
-        encoder: str = "auto", cancel=None,
+        encoder: str = "auto", cancel=None, mix=None, source_fps: bool = False,
     ) -> Path:
         """Join selected intervals within [start, end). Stream -1 mutes the output."""
         acceleration.check_cancel(cancel)
+        self.validate_export(mix, source_fps, audio_stream)
         if limit_mb not in _LIMITS:
             raise ValueError("请选择支持的文件大小上限。")
         duration = float(clip.get("duration") or 0)
@@ -468,6 +539,11 @@ class Media:
         tracks = self.tracks(clip) if audio_stream != -1 else []
         if type(audio_stream) is not int or not -1 <= audio_stream < max(1, len(tracks)):
             raise ValueError("所选音轨不存在。")
+        if mix is not None:
+            if len(mix) != len(tracks):
+                raise ValueError("录像音轨已变化，请重新打开。")
+            if not any(mix):
+                tracks = []
         seconds = sum(b - a for a, b in parts)
         max_bytes = limit_mb * 1_000_000
         # Reserve space for MP4 tables, packet overhead and encoder variation.
@@ -484,7 +560,8 @@ class Media:
         try:
             for attempt in range(2):
                 command = _command() + ["-progress", "pipe:1"]
-                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video, layout)
+                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video, layout,
+                                   mix=mix, source_fps=source_fps)
                 command += ["-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
                             "-map_chapters", "-1"]
                 if audio:
@@ -513,3 +590,143 @@ class Media:
             raise RuntimeError("导出仍超过大小限制，请缩短片段或提高文件大小上限。")
         finally:
             temporary.unlink(missing_ok=True)
+
+
+class _Playback:
+    """One leased, disposable H.264 proxy. Never store a copy in the library."""
+
+    LIMIT = 384 * 1024 * 1024
+    LEASE = 8
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.thread = self.directory = self.key = None
+        self.stopped = False
+        self.state = "idle"
+        self.expires = 0.
+        self.progress = 0.
+
+    @staticmethod
+    def _key(clip):
+        return clip["path"], clip["mtime"], clip["size"]
+
+    @staticmethod
+    def _matches(key):
+        path, mtime, size = key
+        stat = Path(path).stat()
+        return stat.st_size == size and abs(stat.st_mtime - mtime) < .001
+
+    def busy(self):
+        with self.lock:
+            return self.state == "running"
+
+    def _discard(self):
+        if self.directory:
+            self.directory.cleanup()
+            self.directory = None
+
+    def close(self):
+        with self.lock:
+            self.stopped = True
+            worker = self.thread
+        if worker:
+            worker.join(timeout=5)
+        with self.lock:
+            self._discard()
+
+    def file(self, clip):
+        with self.lock:
+            if (self.state == "ready" and self.directory and self.key == self._key(clip)
+                    and self._matches(self.key)):
+                return Path(self.directory.name) / "preview.mp4"
+        raise FileNotFoundError
+
+    def request(self, clip, paused):
+        key = self._key(clip)
+        seconds = clip.get("duration") or 0
+        now = time.monotonic()
+        with self.lock:
+            if self.stopped or not 0 < seconds <= 7200:
+                return dict(state="error", progress=0)
+            if key == self.key and self.state == "ready":
+                return dict(state="ready", progress=1)
+            if paused:
+                if self.state == "running":
+                    self.expires = 0
+                return dict(state="paused", progress=0)
+            if self.state == "running" and (self.key != key or self.expires < now):
+                return dict(state="busy", progress=0)
+            if key == self.key and self.state == "error" and self.expires > now:
+                return dict(state="error", progress=0)
+            self.expires = now + self.LEASE
+            if self.state != "running":
+                self._discard()
+                self.key = key
+                self.progress = 0.
+                self.state = "running"
+                self.thread = threading.Thread(target=self._convert, args=(key, seconds),
+                                               name="compatible-playback", daemon=True)
+                self.thread.start()
+            return dict(state="running", progress=self.progress)
+
+    def _convert(self, key, seconds):
+        directory = None
+        state = "error"
+        deadline = time.monotonic() + max(60, seconds * 3)
+
+        def cancelled():
+            with self.lock:
+                now = time.monotonic()
+                if now > deadline:
+                    raise TimeoutError
+                return self.stopped or self.expires < now
+
+        def progress(value):
+            with self.lock:
+                self.progress = min(.99, value)
+
+        try:
+            if not self._matches(key):
+                return
+            directory = TemporaryDirectory(prefix="clip-playback-", ignore_cleanup_errors=True)
+            target = Path(directory.name) / "preview.mp4"
+            # Low-priority, two-thread decode and encode. Reserve disk headroom
+            # for a complete file. No preview is exposed until it validates.
+            usable = min(self.LIMIT, shutil.disk_usage(directory.name).free - 128 * 1024 * 1024)
+            kbps = min(1550, int(usable * .88 * 8 / 1000 / seconds) - 96)
+            if kbps < 250:
+                return
+            w, h = (960, 540) if kbps >= 850 else (640, 360)
+            command = _command() + [
+                "-progress", "pipe:1", "-threads", "2", "-i", key[0],
+                "-t", f"{seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?",
+                "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+                "-vf", f"fps='min(source_fps,30)',scale='min(iw,{w})':'min(ih,{h})':"
+                       "force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear",
+                "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "24",
+                "-maxrate", f"{kbps}k", "-bufsize", f"{kbps}k", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "96k",
+                "-fs", str(usable), "-movflags", "+faststart", "-f", "mp4", str(target),
+            ]
+            acceleration.encode(command, seconds, progress, cancel=cancelled)
+            if target.stat().st_size > usable or not self._matches(key):
+                return
+            with av.open(str(target), options={"protocol_whitelist": "file"}) as preview:
+                stream = preview.streams.video[0]
+                if (stream.codec_context.name != "h264" or not stream.duration
+                        or float(stream.duration * stream.time_base) < seconds - .5):
+                    return
+            state = "ready"
+        except InterruptedError:
+            state = "idle"
+        except (OSError, ValueError, IndexError, RuntimeError, av.error.FFmpegError):
+            pass
+        finally:
+            with self.lock:
+                if self.stopped:
+                    state = "idle"
+                if state == "ready":
+                    self.directory = directory
+                elif directory:
+                    directory.cleanup()
+                self.state = state

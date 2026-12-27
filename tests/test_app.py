@@ -103,6 +103,39 @@ class HTTPTests(unittest.TestCase):
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
 
+    def test_v110_profile_in_suggestions_and_successful_exports(self):
+        prefs = self.api("/api/status")["settings"]["cutProfiles"]
+        profile = dict(prefs["apex"]["profile"], before=1, after=.25, learn=True)
+        self.api("/api/cut-profile", dict(game="apex", profile=profile))
+        self.request("/api/cut-profile", dict(game="r6", profile=dict(profile, before=False)), expected=400)
+        self.request("/api/cuts", dict(id=self.clip_id, after=-1), expected=400)
+        info = self.api("/api/cuts", dict(id=self.clip_id))
+        self.assertEqual(info["profile"]["before"], 1)
+        self.assertEqual(self.api("/api/cuts", dict(id=self.clip_id, before=.75))["profile"]["before"], .75)
+        clip = self.server.archive.get(self.clip_id)
+        opts = dict(start=.3, end=1.8, limit=10, audio=0,
+                    adjustedFrom=dict(start=.5, end=1.7, profile=info["profile"]))
+        with patch.object(self.server.media, "export", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                self.server._export(clip, opts, lambda x: None)
+        self.assertEqual(self.server.cut_profiles.status()["apex"]["count"]["before"], 0)
+        with patch.object(self.server.media, "export", return_value=self.video):
+            self.server._export(clip, opts, lambda x: None)
+        self.assertEqual(self.server.cut_profiles.status()["apex"]["count"]["before"], 1)
+
+    def test_diagnostic_report_has_no_user_strings(self):
+        private = "sensitive@example.invalid"
+        self.server.job = dict(title=private, path=str(self.video), error=private, state="error")
+        (self.base / "data" / "app.log").write_text("ERROR:root:Export failed\n" + private, encoding="utf-8")
+        self.request("/api/diagnostics", {"path":private}, expected=400)
+        report = self.api("/api/diagnostics", {})["report"]
+        self.assertEqual(report["recentErrors"]["Export failed"], 1)
+        file, = self.server.media.exports.glob("Clip-Archive-diagnostics-*.json")
+        text = file.read_text("utf-8")
+        self.assertNotIn(private, text)
+        self.assertNotIn(self.base.name, text)
+        self.assertEqual(json.loads(text), report)
+
     def test_grid_matches_library_and_invalidates_on_changes_only(self):
         def grid():
             headers, body = self.request("/api/library?view=grid", headers={"Accept-Encoding":"br, gzip"})
@@ -346,7 +379,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.0.3")
+        self.assertEqual(self.api("/api/status")["version"], "1.1.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from apexstats import damage_strip, health_percent
-from hudlayout import HudNormalizer, Layout, active_rect
+from hudlayout import HudNormalizer, Layout, active_rect, luma_plane
 from recognition import _features
 
 
@@ -95,3 +95,26 @@ class LayoutTests(unittest.TestCase):
         for _ in range(4):
             np.testing.assert_array_equal(norm.normalize(frame), expected)
         self.assertEqual(norm.layout, Layout((0, 0, 1920, 1080)))
+
+    def test_high_bit_depth_padded_hud_and_stretched_geometry(self):
+        original = np.pad(apex(720), ((0, 0), (120, 120), (0, 0)))
+        raw = av.VideoFrame.from_ndarray(original, format="bgr24")
+        for fmt in ("yuv420p10le", "p010le", "yuv420p12le"):
+            with self.subTest(fmt=fmt):
+                frame = raw.reformat(format=fmt)
+                luma = luma_plane(frame)
+                self.assertEqual(luma.dtype, np.uint8)
+                self.assertEqual(active_rect(luma), (120, 0, 840, 540))
+                self.assertEqual(luma.shape, (540, 960))
+                np.testing.assert_array_equal(luma[20:110, 53:137], luma_plane(frame, (53, 20, 137, 110)))
+                normalizer = HudNormalizer("apex")
+                result = normalizer.normalize(frame)
+                self.assertEqual(normalizer.layout.width, 720)
+                self.assertEqual(health_percent(result), 100)
+                full = raw.reformat(width=1920, height=1080, format=fmt)
+                self.assertEqual(damage_strip(full, Layout((240, 0, 1680, 1080), 720)).shape, (29, 96))
+        warped = cv2.resize(siege(720), (960, 540))
+        frame = av.VideoFrame.from_ndarray(warped, format="bgr24").reformat(format="yuv420p10le")
+        norm = HudNormalizer("r6")
+        norm.normalize(frame)
+        self.assertEqual(norm.layout.width, 720)

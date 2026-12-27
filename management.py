@@ -158,7 +158,7 @@ class Management:
         # Avoid touching a recording while either queue or an export owns it.
         s = self.server
         with s.automation.lock:
-            if (s.scanning or s.automation.current or s.job.get("state") == "running" or
+            if (s.scanning or s.media.playback_busy() or s.automation.current or s.job.get("state") == "running" or
                     s.analysis.status()["state"] == "running"):
                 raise ValueError(_BUSY)
             self.busy = s.automation.maintenance = True

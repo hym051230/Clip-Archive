@@ -19,6 +19,9 @@ _ALIASES = {
     "破甲": "破盾 shieldbreak armor break", "换弹": "reload", "拉扯": "reposition",
     "团灭候选": "灭队 squad wipe", "团灭": "灭队 squad wipe", "ACE 候选": "五杀 ace",
     "建议收藏": "推荐收藏 favorite candidate",
+    "换枪": "切枪 weapon swap", "恢复生命": "打药 治疗 heal",
+    "预瞄候选": "预瞄 预架 preaim pre-aim", "移动接敌": "接敌 approach",
+    "音画吻合": "交火 声音 burst",
 }
 
 
@@ -31,7 +34,8 @@ def enrich(clip, analysis):
         # An explicitly corrected kill must not regain deleted bonuses when
         # the library is reopened or a new analysis finishes.
         recorded, visual = clip["eventEdits"], []
-        evidence = [e for e in evidence if e.get("kind") not in ("headshot", "penetration", "longshot")]
+        evidence = [e for e in evidence if e.get("kind") not in (
+            "headshot", "penetration", "longshot", "preaim", "approach", "burst", "swap", "heal")]
     # Recognizer events are separate from the cut planner. Suppress duplicate
     # game credits if the recorder also has timestamps for the same event.
     def times(kind):
@@ -99,13 +103,15 @@ def enrich(clip, analysis):
     # The small subset of clips with unusual kill patterns or bonus evidence
     # uses the same round and timing constraints as the cut planner.
     if kills and (len(kills) >= 2 or any(e["kind"] == "squad_wipe" for e in recorded + visual)
-                  or any(c.get("kind") in ("clutch", "penetration", "longshot") for c in evidence)):
+                  or any(c.get("kind") in ("clutch", "penetration", "longshot", "preaim",
+                                           "approach", "swap", "heal", "burst") for c in evidence)):
         known = {e["kind"] for e in recorded}
         timeline = recorded + [dict(e, origin="vision") for e in visual
                                if e["kind"] not in known and e.get("score", 0) >= .82]
         for cut in plan(clip["game"], clip.get("duration", 24 * 3600), timeline, intel=evidence):
             for tag in cut["tags"]:
-                if tag in ("团灭", "团灭候选", "穿墙候选", "远距候选", "ACE 候选") or tag.endswith("翻盘"):
+                if tag in ("团灭", "团灭候选", "穿墙候选", "远距候选", "ACE 候选", "换枪", "恢复生命",
+                           "音画吻合", "预瞄候选", "移动接敌") or tag.endswith("翻盘"):
                     tags.append(tag)
             if cut.get("favoriteCandidate"):
                 clip["favoriteCandidate"] = True
