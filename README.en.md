@@ -164,10 +164,6 @@ On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The 
 
 The build downloads Microsoft.Web.WebView2 `1.0.3405.78` from NuGet and verifies its pinned SHA-256. For an offline build, set `CLIP_ARCHIVE_WEBVIEW_SDK` to the local path of that exact `.nupkg` before running the build. The same checksum applies. The launcher embeds the two .NET bindings, x64 loader and license for offline extraction. The WebView2 Runtime is a separate system component. The first launch still needs the Python packages listed in the manifest.
 
-### Optional Discord developer activity
-
-Developers can enable [VSCord](https://marketplace.visualstudio.com/items?itemName=LeonardSSH.vscord) in VS Code and merge the [example settings](tools/discord-presence.json) into their local `.vscode/settings.json`. Back up existing settings first. The example shows the version and author under Visual Studio Code and links to the public project. Change the link for your own fork. Running Clip Archive as a player does not enable this activity.
-
 ## Author and license
 
 **往事却寻** developed Clip Archive and releases it under the [MIT License](LICENSE). Python, NumPy, OpenCV, PyAV, imageio-ffmpeg, WebView2 and other bundled or downloaded components retain their own licenses. This independent player tool has no affiliation with the game publishers or recording software vendors.

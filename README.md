@@ -123,14 +123,8 @@ Apex 通过画面运动估计前压，通过界面特征尝试在打开战利品
 
 - 原录像保留在原目录。添加、移除目录及更改收藏和标签只影响本地索引。编辑记录按路径关联，移动原文件后可能要重新标注。
 - Windows 下的索引、封面、识别特征、日志和导出文件都放在 `%LOCALAPPDATA%\ClipArchive`。备份标注时请在程序退出后复制 `archive.sqlite3`。导出文件位于 `exports` 子目录。请勿提交个人数据目录或原片。
-- 日常使用无需 GitHub、Discord、Medal 或 Outplayed 的在线凭据。若在 VS Code 使用 Discord Rich Presence，开发状态由编辑器扩展单独管理，与本程序的录像库无关。
+- 日常使用无需 GitHub、Discord、Medal 或 Outplayed 的在线凭据。
 - 自动任务设置保存在 `automation.json`，编码器和更新偏好保存在 `preferences.json`。检查更新使用固定的 GitHub Releases 接口，不附带录像路径、游戏进程列表、音乐、索引或账号凭据。
-
-## Discord 开发动态（可选）
-
-在 VS Code 中开发时，可通过 [VSCord](https://marketplace.visualstudio.com/items?itemName=LeonardSSH.vscord) 向 Discord 桌面客户端显示项目进度。在本项目工作区启用扩展，将 [动态配置示例](tools/discord-presence.json) 中的设置合并到本地 `.vscode/settings.json`，已有设置请先备份。样例使用 Visual Studio Code 作为应用标题，按编辑、调试、浏览、闲置状态显示版本与作者。按钮固定指向本项目的公开 GitHub 地址，分支项目可以自行修改。
-
-模板不会自动启用动态。普通玩家双击启动器时不会触发开发状态，也不会向 Discord 频道发消息。
 
 ## 开发与测试
 
