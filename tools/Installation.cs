@@ -13,8 +13,9 @@ internal class Installation
 {
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipArchive";
     const string Product = "Clip Archive";
-    readonly string startLink, desktopLink;
+    readonly string startLink, desktopLink, safeLink;
     internal readonly string Entry, Root, Home;
+    internal virtual string SetupMutex { get { return @"Local\ClipArchive_Setup"; } }
 
     internal Installation(string data, string programs, string desktop)
     {
@@ -22,6 +23,7 @@ internal class Installation
         Root = Path.Combine(data, "runtime");
         Home = Path.Combine(Root, Launcher.Release);
         startLink = LinkPath(programs);
+        safeLink = String.IsNullOrEmpty(programs) ? null : Path.Combine(programs, Product + " (Safe Mode).lnk");
         desktopLink = LinkPath(desktop);
     }
 
@@ -187,12 +189,14 @@ internal class Installation
             StringComparison.OrdinalIgnoreCase);
     }
 
-    void WriteLink(string path)
+    void WriteLink(string path, string arguments = "")
     {
         dynamic shortcut = Shortcut(path);
         shortcut.TargetPath = Entry;
+        shortcut.Arguments = arguments;
         shortcut.WorkingDirectory = Path.GetDirectoryName(Entry);
-        shortcut.Description = Product + " · 往事却寻";
+        shortcut.Description = arguments.Length == 0 ? Product + " · 往事却寻" :
+            "Clip Archive · 安全模式 / Safe Mode";
         shortcut.Save();
         if (!OwnLink(path)) throw new IOException(Launcher.T("无法创建快捷方式。", "Unable to create shortcut."));
     }
@@ -252,8 +256,21 @@ internal class Installation
             if (File.Exists(path))
                 throw new IOException(Launcher.T("已存在同名的其他快捷方式，请先重命名。",
                     "A different shortcut already has this name. Rename it first.") + "\n" + path);
-            changes.Set(path, WriteLink);
+            changes.Set(path, next => WriteLink(next));
         }
+    }
+
+    // A pre-existing custom shortcut with this name is not ours to replace.
+    void SafeShortcut(Changes changes, bool wanted)
+    {
+        if (safeLink == null) return;
+        if (!File.Exists(safeLink))
+        {
+            if (wanted) changes.Set(safeLink, next => WriteLink(next, "--safe-mode"));
+            return;
+        }
+        if (!wanted && OwnLink(safeLink) && (string)Shortcut(safeLink).Arguments == "--safe-mode")
+            changes.Set(safeLink, null);
     }
 
     internal void Publish(string source, bool desktop)
@@ -278,6 +295,7 @@ internal class Installation
                 changes.Set(Entry, path => File.Copy(source, path));
             }
             Link(changes, startLink, true);
+            SafeShortcut(changes, true);
             Link(changes, desktopLink, desktop);
             try { Register(Launcher.Release); }
             catch { Register(previous); throw; }
@@ -324,6 +342,7 @@ internal class Installation
         using (var changes = new Changes())
         {
             Link(changes, startLink, false);
+            SafeShortcut(changes, false);
             Link(changes, desktopLink, false);
             changes.Set(Entry, null);
             RemoveRuntime();

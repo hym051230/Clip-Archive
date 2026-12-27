@@ -40,10 +40,11 @@ internal static class Desktop
         }
     }
 
-    static async Task Attach(Form form, string url, string sdk, string profile, Action<string> upgrade)
+    static async Task Attach(Form form, string url, string sdk, string profile, Action<string> upgrade, bool safeMode)
     {
         CoreWebView2Environment.SetLoaderDllFolderPath(sdk);
-        var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+        var options = safeMode ? new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-gpu" } : null;
+        var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
         if (form.IsDisposed) return;
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = form.BackColor };
         form.Controls.Add(view);
@@ -119,7 +120,16 @@ internal static class Desktop
         }
     }
 
-    public static int Run(ProcessStartInfo start, string sdk, string profile)
+    static string Diagnosis(bool safeMode)
+    {
+        return safeMode ? Launcher.T(
+            "安全模式也未能启动。退出后，请运行 Clip Archive.exe --repair 修复运行组件。录像和设置会保留。",
+            "Safe Mode also failed. After closing the app, run Clip Archive.exe --repair to rebuild its runtime. Your recordings and preferences will be kept.") :
+            Launcher.T("请从开始菜单打开 Clip Archive (Safe Mode) 进行排查，安全模式使用单独的显示配置。",
+                       "Try Clip Archive (Safe Mode) from Start. It uses a separate display profile.");
+    }
+
+    public static int Run(ProcessStartInfo start, string sdk, string profile, bool safeMode)
     {
         bool first;
         using (var instance = new Mutex(true, Instance, out first))
@@ -140,7 +150,8 @@ internal static class Desktop
             using (var menu = new ContextMenuStrip())
             using (var timer = new System.Windows.Forms.Timer { Interval = 700 })
             {
-                form.Text = Title + "  ·  v" + Launcher.Release;
+                form.Text = Title + "  ·  v" + Launcher.Release +
+                    (safeMode ? Launcher.T("  ·  安全模式", "  ·  Safe Mode") : "");
                 form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 form.BackColor = Color.FromArgb(12, 14, 17);
                 form.MinimumSize = new Size(840, 570);
@@ -153,6 +164,7 @@ internal static class Desktop
                 });
                 var window = new TrayWindow(form, tray, Path.Combine(Path.GetDirectoryName(profile), "preferences.json"));
                 menu.Items.Add("打开 / Open", null, (s, e) => window.Restore());
+                menu.Items.Add("重置窗口位置 / Reset window position", null, (s, e) => window.Restore(true));
                 menu.Items.Add("退出 / Quit", null, (s, e) => window.Quit());
                 tray.ContextMenuStrip = menu;
                 tray.Text = Title;
@@ -189,7 +201,8 @@ internal static class Desktop
                     if (process.HasExited && !detached) {
                         result = 1;
                         timer.Stop();
-                        MessageBox.Show(form, "本地服务已退出，请重新启动。 / Restart Clip Archive.", Title);
+                        MessageBox.Show(form, Launcher.T("本地服务已退出。", "The local service exited.") +
+                            Environment.NewLine + Diagnosis(safeMode), Title);
                         window.Quit();
                     }
                 };
@@ -197,15 +210,16 @@ internal static class Desktop
                     try {
                         var line = process.StandardOutput.ReadLineAsync();
                         Uri origin;
-                        if (await Task.WhenAny(line, Task.Delay(60000)) != line ||
-                            !Uri.TryCreate(line.Result, UriKind.Absolute, out origin) ||
+                        if (await Task.WhenAny(line, Task.Delay(60000)) != line)
+                            throw new IOException(Launcher.T("本地服务启动超时。", "Local service startup timed out."));
+                        if (!Uri.TryCreate(line.Result, UriKind.Absolute, out origin) ||
                             origin.Scheme != "http" || origin.Host != "127.0.0.1" ||
                             origin.Port < 1024 || !String.IsNullOrEmpty(origin.UserInfo))
-                            throw new IOException("本地服务启动失败。 / Local service unavailable.");
+                            throw new IOException(Launcher.T("本地服务启动失败。", "The local service could not start."));
                         if (form.IsDisposed) return;
                         string url = "http://127.0.0.1:" + origin.Port;
                         timer.Start();
-                        try { await Attach(form, url, sdk, profile, upgrade); }
+                        try { await Attach(form, url, sdk, profile, upgrade, safeMode); }
                         catch (Exception) {
                             if (form.IsDisposed) return;
                             timer.Stop();
@@ -219,7 +233,8 @@ internal static class Desktop
                     catch (Exception ex) {
                         if (form.IsDisposed) return;
                         result = 1;
-                        MessageBox.Show(form, ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(form, ex.Message + Environment.NewLine + Diagnosis(safeMode),
+                            Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
                         window.Quit();
                     }
                 };

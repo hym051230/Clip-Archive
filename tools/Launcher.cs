@@ -1,6 +1,7 @@
 // Clip Archive for Windows. This launcher can only install the pinned resources
 // embedded at build time. It never accepts a remote manifest or an install URL.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -25,8 +26,7 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     const string Product = "Clip Archive";
-    internal const string Release = "1.1.2";
-    const string SetupMutex = @"Local\ClipArchive_Setup";
+    internal const string Release = "1.2.0";
     static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string T(string zh, string en) { return Chinese ? zh : en; }
 
@@ -36,17 +36,67 @@ internal static class Launcher
         return Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
     }
 
-    internal static bool Ready(string home)
+    const string Inventory = "integrity.tsv";
+
+    internal static bool Ready(string home) { return RuntimeIssue(home) == null; }
+
+    // Record the files extracted from the pinned packages and the embedded
+    // payload. Nothing in the library, WebView profiles or exports is indexed.
+    static void WriteInventory(string home)
     {
-        return File.Exists(Path.Combine(home, "ready")) &&
-            File.ReadAllText(Path.Combine(home, "ready")) == Release &&
-            File.Exists(Path.Combine(home, "installed.txt")) &&
-            File.Exists(Path.Combine(home, "desktop", "WebView2Loader.dll")) &&
-            File.Exists(Path.Combine(home, "desktop", "Microsoft.Web.WebView2.Core.dll")) &&
-            File.Exists(Path.Combine(home, "desktop", "Microsoft.Web.WebView2.WinForms.dll")) &&
-            File.Exists(Path.Combine(home, "pythonw.exe")) &&
-            File.Exists(Path.Combine(home, "python.exe")) &&
-            File.Exists(Path.Combine(home, Script));
+        var files = Directory.GetFiles(home, "*", SearchOption.AllDirectories)
+            .Select(path => path.Substring(home.Length + 1)).ToArray();
+        File.WriteAllLines(Path.Combine(home, "installed.txt"), files.Concat(new[] { Inventory }));
+        File.WriteAllLines(Path.Combine(home, Inventory), files.Concat(new[] { "installed.txt" }).Select(name => {
+            var file = new FileInfo(Path.Combine(home, name));
+            return String.Join("\t", name, file.Length.ToString(CultureInfo.InvariantCulture),
+                file.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture), Hash(file.FullName));
+        }));
+    }
+
+    // Fast damage detection, not a substitute for checking the installer
+    // signature. Hash the application, bootstrap and changed dependencies.
+    internal static string RuntimeIssue(string home)
+    {
+        var missing = T("缺少运行组件。", "Runtime files are missing.");
+        var damaged = T("运行组件或清单已损坏。", "Runtime files or the manifest are damaged.");
+        try
+        {
+            var marker = new FileInfo(Path.Combine(home, "ready"));
+            var manifest = new FileInfo(Path.Combine(home, "installed.txt"));
+            var inventory = new FileInfo(Path.Combine(home, Inventory));
+            if (!marker.Exists || !manifest.Exists || !inventory.Exists) return missing;
+            if (marker.Length > 64 || manifest.Length > 2 * 1024 * 1024 || inventory.Length > 4 * 1024 * 1024 ||
+                File.ReadAllText(marker.FullName) != Release) return damaged;
+            var names = new HashSet<string>(File.ReadAllLines(manifest.FullName), StringComparer.OrdinalIgnoreCase);
+            if (!names.Remove(Inventory) || !names.Add("installed.txt") ||
+                !new[] { "ready", "python.exe", "pythonw.exe", Script, @"desktop\WebView2Loader.dll",
+                         @"desktop\Microsoft.Web.WebView2.Core.dll", @"desktop\Microsoft.Web.WebView2.WinForms.dll" }
+                    .All(names.Contains)) return damaged;
+            foreach (var row in File.ReadLines(inventory.FullName))
+            {
+                var fields = row.Split('\t');
+                string name = fields[0];
+                long size, ticks;
+                if (fields.Length != 4 || !names.Remove(name) || fields[3].Length != 64 ||
+                    name.IndexOfAny(new[] { '/', ':' }) >= 0 ||
+                    name.Split('\\').Any(part => part.Length == 0 || part == "." || part == "..") ||
+                    !Int64.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out size) ||
+                    !Int64.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out ticks))
+                    return damaged;
+                var file = new FileInfo(Path.Combine(home, name));
+                if (!file.Exists) return missing;
+                if (file.Length != size || (file.Attributes & FileAttributes.ReparsePoint) != 0) return damaged;
+                if ((file.LastWriteTimeUtc.Ticks != ticks || !name.StartsWith(@"packages\", StringComparison.OrdinalIgnoreCase)
+                    && (file.Length <= 1024 * 1024 || name.StartsWith(@"app\", StringComparison.OrdinalIgnoreCase))) &&
+                    Hash(file.FullName) != fields[3]) return damaged;
+            }
+            return names.Count == 0 ? null : damaged;
+        }
+        catch (ArgumentException) { return damaged; }
+        catch (NotSupportedException) { return damaged; }
+        catch (IOException) { return T("无法读取运行组件。", "Runtime files could not be read."); }
+        catch (UnauthorizedAccessException) { return T("无法访问运行组件。", "Access to runtime files was denied."); }
     }
 
     internal static string Hash(string path)
@@ -168,10 +218,28 @@ internal static class Launcher
         }
     }
 
-    internal static void Prepare(string root, Action<int, string> report)
+    internal static void ActivateWithRollback(string stage, string home)
+    {
+        // Keep the existing directory intact until the replacement is ready.
+        // A damaged runtime may contain additions that setup does not own.
+        string prior = null;
+        if (Directory.Exists(home))
+        {
+            prior = home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            Directory.Move(home, prior);
+        }
+        try { Activate(stage, home); }
+        catch
+        {
+            if (prior != null && !Directory.Exists(home)) Activate(prior, home);
+            throw;
+        }
+    }
+
+    internal static void Prepare(string root, Action<int, string> report, bool rebuild = false)
     {
         string home = Path.Combine(root, Release);
-        if (Ready(home)) { CheckRuntime(home); return; }
+        if (!rebuild && Ready(home)) { CheckRuntime(home); return; }
         Directory.CreateDirectory(root);
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var items = Packages();
@@ -201,14 +269,9 @@ internal static class Launcher
             report(97, T("正在检查视频解码与导出功能…", "Checking video decoding and export…"));
             CheckRuntime(stage);
             File.WriteAllText(Path.Combine(stage, "ready"), Release);
-            var files = Directory.GetFiles(stage, "*", SearchOption.AllDirectories)
-                .Select(path => path.Substring(stage.Length + 1));
-            File.WriteAllLines(Path.Combine(stage, "installed.txt"), files);
+            WriteInventory(stage);
             if (!Ready(stage)) throw new IOException(T("安装文件缺失。", "Missing installation files."));
-            // Preserve an incomplete prior directory. Never change another release.
-            if (Directory.Exists(home))
-                Directory.Move(home, home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Activate(stage, home);
+            ActivateWithRollback(stage, home);
         }
         finally
         {
@@ -236,17 +299,18 @@ internal static class Launcher
         }
     }
 
-    static void Install(Installation app, bool desktop, Action<int, string> report, string previous = null)
+    static void Install(Installation app, bool desktop, Action<int, string> report, string previous = null,
+                        bool rebuild = false)
     {
         bool owner;
-        using (var guard = new Mutex(false, SetupMutex, out owner))
+        using (var guard = new Mutex(false, app.SetupMutex, out owner))
         {
             if (!owner) throw new IOException(T("另一个安装程序正在运行。", "Another installer is running."));
             app.CheckVersion();
             if (previous != null && !app.MatchesEntry(previous))
                 throw new IOException(T("升级前版本已变化，请重新检查更新。", "Installed version changed. Check again."));
             app.RequireIdle(true);
-            Prepare(app.Root, report);
+            Prepare(app.Root, report, rebuild);
             app.RequireIdle(true);
             report(99, T("正在创建启动入口…", "Creating shortcuts…"));
             app.Publish(Application.ExecutablePath, desktop);
@@ -293,7 +357,7 @@ internal static class Launcher
         app.Reopen(Release, Hash(Application.ExecutablePath));
     }
 
-    static bool SetupWindow(Installation app, Process parent = null)
+    static bool SetupWindow(Installation app, Process parent = null, string problem = null)
     {
         var previous = app.RegisteredVersion();
         bool upgrade = previous != null ||
@@ -332,7 +396,9 @@ internal static class Launcher
             window.CancelButton = cancel;
             Action translate = () => {
                 language.Text = T("English", "中文");
-                subtitle.Text = parent != null ? T(
+                subtitle.Text = problem != null ? problem + "\n" + T(
+                    "请先退出 Clip Archive。修复将重新验证缓存并重建程序文件，必要时联网下载。录像、收藏、导出及设置会保留。",
+                    "Quit Clip Archive first. Repair verifies the cache and rebuilds runtime files, downloading only if needed. Your recordings, favorites, exports and settings stay in place.") : parent != null ? T(
                     "正在升级 Clip Archive。完成后会自动打开新版。\n你的录像、收藏、导出和设置都会保留。",
                     "Updating Clip Archive. The app will reopen automatically.\nYour recordings, favorites, exports and settings stay in place.") : previous != null ? T(
                     "请先退出 Clip Archive，直接升级即可，无需卸载。\n新版本将替换原有程序入口并复用已校验的组件。\n录像、收藏、导出和设置都会保留。",
@@ -341,7 +407,7 @@ internal static class Launcher
                     "Installs for your account and adds a Start shortcut. Setup downloads about 127 MB the first time, then reuses verified files.\nQuit any earlier version first. Your recordings, favorites, exports and settings will be kept.");
                 desktop.Text = T("创建桌面快捷方式", "Create a desktop shortcut");
                 launch.Text = T("安装完成后打开 Clip Archive", "Open Clip Archive after setup");
-                install.Text = upgrade ? T("升级", "Upgrade") : T("安装", "Install");
+                install.Text = problem != null ? T("修复", "Repair") : upgrade ? T("升级", "Upgrade") : T("安装", "Install");
                 cancel.Text = T("取消", "Cancel");
             };
             translate();
@@ -364,7 +430,7 @@ internal static class Launcher
                         status.Text = text;
                     }, null);
                     await Task.Run(() => {
-                        if (parent == null) Install(app, shortcut, report);
+                        if (parent == null) Install(app, shortcut, report, rebuild: problem != null);
                         else ApplyUpdate(app, parent, report);
                     });
                     installed = true;
@@ -411,7 +477,7 @@ internal static class Launcher
             Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return 0;
         bool owner;
-        using (var guard = new Mutex(false, SetupMutex, out owner))
+        using (var guard = new Mutex(false, app.SetupMutex, out owner))
         {
             if (!owner) throw new IOException(T("另一个安装程序正在运行。", "Another installer is running."));
             app.RequireIdle(true);
@@ -421,7 +487,15 @@ internal static class Launcher
         return 0;
     }
 
-    static int Start(Installation app, bool browser)
+    internal static ProcessStartInfo Backend(string home, bool safeMode)
+    {
+        var backend = Python(home, "-B " + Script + " --desktop" + (safeMode ? " --safe-mode" : ""), true);
+        backend.RedirectStandardOutput = true;
+        backend.RedirectStandardInput = true;
+        return backend;
+    }
+
+    static int Start(Installation app, bool browser, bool safeMode)
     {
         string home = app.Home;
         if (browser)
@@ -437,10 +511,8 @@ internal static class Launcher
                 return Assembly.LoadFrom(Path.Combine(sdk, name + ".dll"));
             return null;
         };
-        var backend = Python(home, "-B " + Script + " --desktop", true);
-        backend.RedirectStandardOutput = true;
-        backend.RedirectStandardInput = true;
-        return Desktop.Run(backend, sdk, Path.Combine(Path.GetDirectoryName(app.Root), "WebView"));
+        string profile = Path.Combine(Path.GetDirectoryName(app.Root), safeMode ? "WebViewSafe" : "WebView");
+        return Desktop.Run(Backend(home, safeMode), sdk, profile, safeMode);
     }
 
     [STAThread]
@@ -490,7 +562,7 @@ internal static class Launcher
             bool fromEntry = String.Equals(Application.ExecutablePath, app.Entry, StringComparison.OrdinalIgnoreCase);
             if (waitingForConsent)
             {
-                if (args.Length != 1 || app.OpenMutex(SetupMutex)) return 2;
+                if (args.Length != 1 || app.OpenMutex(app.SetupMutex)) return 2;
                 using (File.OpenRead(Application.ExecutablePath))
                 using (var parent = app.UpdateParent())
                 {
@@ -501,25 +573,35 @@ internal static class Launcher
             }
             if (args.Length == 1 && args[0] == "--uninstall") return Uninstall(app, fromEntry);
             bool browser = args.Length == 1 && args[0] == "--browser";
-            if (args.Length > 0 && !browser) return 2;
+            bool safeMode = args.Length == 1 && args[0] == "--safe-mode";
+            bool repair = args.Length == 1 && args[0] == "--repair";
+            if (args.Length > 0 && !browser && !safeMode && !repair) return 2;
             app.CheckVersion();
-            if (app.RegisteredVersion() != Release || !File.Exists(app.Entry) || !Ready(app.Home))
+            bool installed = app.RegisteredVersion() == Release && File.Exists(app.Entry);
+            bool running = installed && app.OpenMutex(Desktop.Instance);
+            if (running && (safeMode || repair)) throw new IOException(T(
+                "请先在系统托盘中退出 Clip Archive，再启动安全模式或修复程序。",
+                "Quit Clip Archive from the system tray before starting Safe Mode or Repair."));
+            // Duplicate shortcuts must always restore the running instance.
+            string issue = !installed || running ? null : repair ?
+                T("重新安装当前版本的运行组件。", "Rebuild this version's runtime files.") : RuntimeIssue(app.Home);
+            if (!installed || issue != null)
             {
-                if (!SetupWindow(app)) return 0;
+                if (!SetupWindow(app, problem: issue)) return 0;
             }
             if (!fromEntry)
             {
-                Process.Start(new ProcessStartInfo(app.Entry, browser ? "--browser" : "") {
+                Process.Start(new ProcessStartInfo(app.Entry, browser ? "--browser" : safeMode ? "--safe-mode" : "") {
                     UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app.Entry)
                 }).Dispose();
                 return 0;
             }
-            if (app.OpenMutex(SetupMutex)) throw new IOException(T("正在安装或卸载，请稍后再试。",
+            if (app.OpenMutex(app.SetupMutex)) throw new IOException(T("正在安装或卸载，请稍后再试。",
                 "Setup is running. Try again when it finishes."));
             // Duplicate clicks restore the desktop window. A browser service
             // may be reopened via --browser but must not get a second writer.
             app.RequireIdle(!browser && !app.OpenMutex(Desktop.Instance));
-            return Start(app, browser);
+            return Start(app, browser, safeMode);
         }
         catch (Exception e)
         {

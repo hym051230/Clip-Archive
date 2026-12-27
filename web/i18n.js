@@ -4,6 +4,17 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["游戏运行中，音轨试听已暂停。","Audio preview paused while gaming."],
+    ["音轨试听参数无效。","Invalid audio preview request."],
+    ["音轨试听繁忙，请稍后重试。","Audio preview is busy. Try again shortly."],
+    ["无法试听该音轨。","Could not preview this track."],
+    ["请为降噪选择已启用的音轨。","Select an active track for noise reduction."],
+    ["游戏运行中，扫描已暂停。","Scanning is paused during gameplay."],
+    ["录像目录与导出目录不能重叠。","Recording and export folders must be separate."],
+    ["请选择现有的本地导出目录。","Choose an existing local export folder."],
+    ["无效的录制来源设置。","Invalid recorder settings."],
+    ["请选择有效的搜索方式。","Choose a valid search mode."],
+    ["请选择有效的本地搜索目录。","Choose an existing local search folder."],
     ["无效的音轨偏好。","Invalid audio preferences."],["音轨偏好","Audio preferences"],
     ["恢复来源默认","Use recorder default"],
     ["原始帧率选项无效。","Invalid frame rate setting."],["多轨音量设置无效。","Invalid track levels."],

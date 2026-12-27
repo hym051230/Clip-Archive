@@ -356,6 +356,9 @@ class Archive:
         data_dir.mkdir(parents=True, exist_ok=True)
         self.profiles = Profiles(data_dir)
         self._file = data_dir / "archive.sqlite3"
+        self.defer_discovery = False
+        self.scan_paused = lambda: False
+        self.exclusions = lambda: set()
         self._scan_lock = threading.Lock()
         with closing(self._connect()) as db:
             db.executescript("""
@@ -399,10 +402,15 @@ class Archive:
                                nested if nested.is_dir() else outplayed])
         return [str(p) for p in dict.fromkeys(candidates) if p.is_dir()]
 
+    def needs_setup(self):
+        with closing(self._connect()) as db:
+            return not db.execute("SELECT 1 FROM settings WHERE key='roots'").fetchone() and not (
+                db.execute("SELECT 1 FROM clips LIMIT 1").fetchone())
+
     def roots(self) -> list[str]:
         with closing(self._connect()) as db:
             stored = db.execute("SELECT value FROM settings WHERE key='roots'").fetchone()
-        return json.loads(stored[0]) if stored else self.discover()
+        return json.loads(stored[0]) if stored else ([] if self.defer_discovery else self.discover())
 
     def root_sources(self) -> dict[str, str]:
         """Explicit overrides only. A v0.9 library has no source settings."""
@@ -454,6 +462,8 @@ class Archive:
             roots = [Path(p) for p in self.roots()]
             sources = self.root_sources()
             subroots = set(roots) if len(roots) > 1 else ()
+            excluded = self.exclusions()
+            subroots = set(subroots) | excluded
             imported = {}
             if metadata:
                 try:
@@ -467,8 +477,12 @@ class Archive:
                 """)}
             changed = []
             for root in roots:
+                if root in excluded or any(p in excluded for p in root.parents):
+                    continue
                 override = sources.get(str(root))
                 for path, info in _recordings(root, subroots):
+                    if self.scan_paused():
+                        return False
                     labels = _classify(path, override)
                     if not labels:
                         continue
@@ -524,11 +538,16 @@ class Archive:
     def clips(self) -> list[dict]:
         return list(self.iter_clips())
 
-    def iter_clips(self):
+    def iter_clips(self, limit=None):
         """Build each public record on demand, in display order."""
         with closing(self._connect()) as db:
-            for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id"):
+            for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id LIMIT ?", (-1 if limit is None else limit,)):
                 yield self.profiles.attach(_clip(row))
+
+    def source_counts(self):
+        with closing(self._connect()) as db:
+            return {row[0]: dict(count=row[1], size=row[2]) for row in db.execute(
+                "SELECT source,count(*),sum(size) FROM clips WHERE active=1 GROUP BY source")}
 
     def recording_versions(self):
         """Lightweight watch list, without loading labels or decoding analysis JSON."""
@@ -611,11 +630,15 @@ class Archive:
                 AND size IN (SELECT size FROM clips WHERE active=1 GROUP BY size HAVING count(*)>1)
             """).fetchall()
             for row in candidates:
+                if self.scan_paused():
+                    break
                 path = Path(row["path"])
                 digest = hashlib.sha256()
                 try:
                     with path.open("rb") as stream:
                         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            if self.scan_paused():
+                                return db.total_changes > 0
                             digest.update(chunk)
                     info = path.stat()
                 except OSError:

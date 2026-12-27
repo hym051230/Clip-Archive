@@ -35,11 +35,14 @@ from cut_profiles import CutProfiles
 from diagnostics import save_diagnostics
 from updater import version_key
 import timeline
+import audition
+from discovery import Discovery
+from recorders import Watcher
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 PORT = 17877
 
 
@@ -103,6 +106,12 @@ class Server(ThreadingHTTPServer):
     def __init__(self, data_dir: Path, port: int = PORT):
         self.archive = Archive(data_dir)
         self.media = Media(data_dir)
+        self.recorders = self.media.recorders
+        self.discovery = Discovery(data_dir)
+        self.watcher = Watcher(self)
+        self.onboarding = self.safe_mode = False
+        self.archive.exclusions = lambda: {Path(data_dir).resolve(), self.media.exports} | {
+            Path(p["destination"]) for p in self.recorders.status().values() if p["destination"]}
         self.audio_profiles = self.media.audio_profiles
         self.tracks = Soundtracks()
         self.lock = threading.RLock()
@@ -118,7 +127,10 @@ class Server(ThreadingHTTPServer):
         self.cut_profiles = CutProfiles(data_dir)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan,
-                                     get_profile=self.cut_profiles.effective, audio_profiles=self.audio_profiles)
+                                     get_profile=self.cut_profiles.effective, audio_profiles=self.audio_profiles,
+                                     recorders=self.recorders)
+        self.media.images_paused = lambda: self.safe_mode or bool(self.automation.game)
+        self.archive.scan_paused = lambda: bool(self.automation.game) or self.closing.is_set()
         self.management = Management(self, data_dir)
         self.desktop = False
         self.upgrade_channel = False
@@ -140,18 +152,33 @@ class Server(ThreadingHTTPServer):
             settings = self.preferences.status()
             settings["cutProfiles"] = self.cut_profiles.status()
             settings["audioProfiles"] = self.audio_profiles.status()
+            settings["recorders"] = self.recorders.status()
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
+                    "welcome": self.onboarding, "safeMode": self.safe_mode, "watching": self.watcher.count,
+                    "newFolders": len(self.watcher.candidates),
                     "revision": self.revision, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
                     "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
                     "upgradeBusy": bool(self.scanning or self.management.busy or self.management.search.active()
+                                        or self.discovery.status()["state"] == "running"
                                         or self.job.get("state") == "running" or analysis["state"] == "running"
                                         or self.media.playback_busy() or self.automation.current or automation["gamePaused"]
                                         or settings["checking"] or settings["download"]["state"] == "running")}
 
-    def start_services(self):
+    def start_services(self, safe_mode=False):
+        self.safe_mode = safe_mode
+        self.onboarding = not safe_mode and self.archive.needs_setup()
+        self.archive.defer_discovery = self.onboarding or safe_mode
+        if safe_mode:
+            return
+        if self.automation.pending or self.automation.failed:
+            self.automation.reconcile()
         self.automation.start()
-        if not self.automation.status()["gamePaused"]:
+        self.watcher.start()
+        if self.onboarding:
+            if not self.automation.status()["gamePaused"]:
+                self.discovery.start()
+        elif not self.automation.status()["gamePaused"]:
             self.rescan()
             self.preferences.check()
 
@@ -206,6 +233,9 @@ class Server(ThreadingHTTPServer):
             self.management.gate.release()
 
     def server_close(self):
+        self.closing.set()
+        self.watcher.close()
+        self.discovery.close()
         self.management.close()
         self.analysis.close()
         self.automation.close()
@@ -247,6 +277,10 @@ class Server(ThreadingHTTPServer):
             return result
 
     def rescan(self, roots=None, sources=None):
+        if self.automation.game and not (self.onboarding and roots == []):
+            if roots is not None:
+                raise ValueError("游戏运行中，扫描已暂停。")
+            return self.status()
         if self.management.busy and roots is None:
             return self.status()
         with self.management.gate, self.lock:
@@ -257,7 +291,17 @@ class Server(ThreadingHTTPServer):
                     raise ValueError("扫描完成后再更改目录。")
                 return self.status()
             if roots is not None:
+                self.recorders.validate_roots(roots)
                 self.archive.set_roots(roots, sources)
+                if self.onboarding:
+                    self.watcher.ignored.update(r["path"] for r in self.discovery.status()["results"])
+                self.onboarding = False
+                self.watcher.ignored.update(self.watcher.candidates)
+                self.watcher.candidates = []
+                self.watcher.refresh.set()
+                if self.automation.game:
+                    self.refresh()
+                    return self.status()
             self.scanning, self.error = True, ""
             threading.Thread(target=self._scan, args=(roots is not None,), daemon=True).start()
             return self.status()
@@ -269,7 +313,7 @@ class Server(ThreadingHTTPServer):
                 self.refresh()
             self.management.search.prune()
             self.automation.scanned()
-            if not self.automation.status()["gamePaused"]:
+            if not self.safe_mode and not self.automation.status()["gamePaused"]:
                 changed = self.archive.dedupe()
         except Exception:
             changed = True
@@ -303,7 +347,8 @@ class Server(ThreadingHTTPServer):
                 raise ValueError("音轨或文件大小无效。")
             if type(options.get("normalize", False)) is not bool:
                 raise ValueError("音量均衡选项无效。")
-            self.media.validate_export(options.get("mix"), options.get("sourceFps", False), options["audio"])
+            self.media.validate_export(options.get("mix"), options.get("sourceFps", False), options["audio"],
+                                       options.get("denoiseTrack"))
             if (options.get("aspect", "source") not in ("source", "4:3", "16:9", "9:16") or
                     options.get("fit", "blur") not in ("blur", "cover", "contain")):
                 raise ValueError("画幅设置无效。")
@@ -355,7 +400,8 @@ class Server(ThreadingHTTPServer):
                                 progress, options["audio"], normalize=options.get("normalize", False),
                                 ranges=options.get("ranges"), aspect=options.get("aspect", "source"),
                                 fit=options.get("fit", "blur"), encoder=self.preferences.encoder,
-                                mix=options.get("mix"), source_fps=options.get("sourceFps", False))
+                                mix=options.get("mix"), source_fps=options.get("sourceFps", False),
+                                denoise_track=options.get("denoiseTrack"))
         try:
             self.cut_profiles.observe(clip["game"], clip["duration"], options)
         except OSError:
@@ -469,6 +515,11 @@ class Handler(BaseHTTPRequestHandler):
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
                   "/playback.js": ("playback.js", "application/javascript; charset=utf-8"),
                   "/playback.css": ("playback.css", "text/css; charset=utf-8"),
+                  "/audition.js": ("audition.js", "application/javascript; charset=utf-8"),
+                  "/audition.css": ("audition.css", "text/css; charset=utf-8"),
+                  "/sources.js": ("sources.js", "application/javascript; charset=utf-8"),
+                  "/sources.css": ("sources.css", "text/css; charset=utf-8"),
+                  "/virtual.js": ("virtual.js", "application/javascript; charset=utf-8"),
                   "/drafts.js": ("drafts.js", "application/javascript; charset=utf-8"),
                   "/drafts.css": ("drafts.css", "text/css; charset=utf-8"),
                   "/cut-style.js": ("cut-style.js", "application/javascript; charset=utf-8"),
@@ -507,6 +558,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(preview, "video/mp4")
         if path == "/api/status":
             return self.send_json(server.status())
+        if path == "/api/discovery":
+            return self.send_json(server.discovery.status())
+        if path == "/api/recorders":
+            return self.send_json(dict(server.library_info(), stats=server.archive.source_counts(),
+                                       options=server.recorders.status(), cache=server.management.clean.cache(),
+                                       candidates=server.watcher.candidates))
+        if path == "/api/recent":
+            clips = list(server.archive.iter_clips(48))
+            for item in clips:
+                item.pop("_hud", None)
+            return self.send_json(dict(server.library_info(), clips=clips))
         if path == "/api/manage":
             return self.send_json(server.management.summary())
         if path == "/api/similarity":
@@ -559,6 +621,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/audition":
+            return audition.preview(self.clip(body.get("id")), body, paused=bool(server.automation.game))
+        if path == "/api/discovery":
+            if body == {"action": "cancel"}:
+                return server.discovery.cancel()
+            if body == {"action": "dismiss"}:
+                server.watcher.ignored.update(server.watcher.candidates)
+                server.watcher.candidates = []
+                return server.status()
+            if set(body) - {"action", "roots"} or body.get("action") not in ("quick", "deep"):
+                raise ValueError("请选择有效的搜索方式。")
+            if server.automation.game:
+                raise ValueError("游戏运行中，扫描已暂停。")
+            return server.discovery.start(deep=body["action"] == "deep", roots=body.get("roots"))
+        if path == "/api/recorders":
+            server.recorders.configure(body, server.archive.roots())
+            server.automation.reconcile()
+            server.watcher.refresh.set()
+            return server.status()
         if path in ("/api/hold", "/api/restore-held", "/api/clear-cache", "/api/similarity",
                     "/api/backup", "/api/backup-apply"):
             return server.management.action(path, body)
@@ -640,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("无效的目录列表。")
             return server.rescan(body["roots"], body.get("sources"))
         if path == "/api/exports":
-            reveal(server.media.exports)
+            reveal(server.recorders.destination(body.get("source")) if body.get("source") else server.media.exports)
             return {}
         if path == "/api/result":
             job = server.status()["job"]
@@ -722,7 +803,8 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
                         "/api/export", "/api/report", "/api/updates", "/api/download-update",
-                        "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback"):
+                        "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback",
+                        "/api/discovery", "/api/recorders"):
                 with self.server.management.serial():
                     result = self.write(path, body)
             else:
@@ -763,6 +845,7 @@ def main():
     args.add_argument("--no-browser", action="store_true", help="Start without opening a tab")
     args.add_argument("--stay-open", action="store_true", help="Keep serving after all tabs are closed")
     args.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    args.add_argument("--safe-mode", action="store_true", help="Skip automatic scans, previews and background jobs")
     args.add_argument("--data", type=Path, default=DATA)
     args.add_argument("--choose", type=Path, help=argparse.SUPPRESS)
     args.add_argument("--choose-music", type=Path, help=argparse.SUPPRESS)
@@ -799,7 +882,7 @@ def main():
             server.upgrade_channel = os.environ.pop("CLIP_ARCHIVE_UPGRADE", "") == "1"
             print(server.url, flush=True)
             threading.Thread(target=server.watch_window, daemon=True).start()
-        server.start_services()
+        server.start_services(safe_mode=opts.safe_mode)
         if not opts.no_browser and not opts.desktop:
             webbrowser.open(server.url + "/")
         server.timeout = 1
@@ -815,9 +898,13 @@ def main():
                     and server.job.get("state") != "running"
                     and server.analysis.status()["state"] != "running"):
                 break
-            if server.automation.status()["gamePaused"]:
+            if server.safe_mode or server.automation.status()["gamePaused"]:
                 continue
             server.preferences.check()
+            if server.onboarding:
+                if server.discovery.status()["state"] == "idle":
+                    server.discovery.start()
+                continue
             if (not server.scanning and now - server.last_scan > 120 and
                     (server.automation.busy() or server.desktop or now - server.last_access < 120)):
                 server.rescan()

@@ -1,5 +1,6 @@
 """Exercise Windows installation without touching a user's registry, menu or library."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from zipfile import ZipFile
 
 from tools import build_windows
 
@@ -15,22 +17,73 @@ ROOT = build_windows.ROOT
 CSC = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 
-def compile_harness(folder):
+def make_inventory(home, owned=None):
+    """Create a temporary installer's file manifest and runtime checksums."""
+    home = Path(home)
+    if owned is None:
+        owned = [p.relative_to(home) for p in home.rglob("*")
+                 if p.is_file() and p.name not in {"installed.txt", "integrity.tsv"}]
+    files = sorted(str(Path(name)) for name in owned)
+    (home / "installed.txt").write_text("\n".join([*files, "integrity.tsv"]), encoding="utf-8")
+    rows = []
+    for name in [*files, "installed.txt"]:
+        path = home / name
+        ticks = path.stat().st_mtime_ns // 100 + 621355968000000000
+        rows.append(f"{name}\t{path.stat().st_size}\t{ticks}\t{hashlib.sha256(path.read_bytes()).hexdigest()}")
+    (home / "integrity.tsv").write_text("\n".join(rows), encoding="utf-8")
+
+
+def compile_harness(folder, *, mock_payload=False):
     exe = folder / "Sandbox.exe"
     subprocess.run([
         str(CSC), "/nologo", "/target:exe", "/define:PREVIOUS_LAUNCHER", "/platform:x64",
         "/codepage:65001", f"/out:{folder / 'Previous.exe'}", str(ROOT / "tests/InstallerHarness.cs"),
     ], cwd=folder, check=True, timeout=60)
+    resources = [f"/resource:{ROOT / 'tools/windows.lock'},windows.lock"]
+    if mock_payload:
+        # A self-contained cache lets the real staging and repair code run
+        # without requesting a runtime, registering an app or opening a UI.
+        archive = folder / "python.zip"
+        with ZipFile(archive, "w") as package:
+            for name in ("python.exe", "pythonw.exe"):
+                package.write(folder / "Previous.exe", name)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        runtime = folder / "ClipArchive" / "runtime"
+        runtime.mkdir(parents=True)
+        shutil.copyfile(archive, runtime / (digest + ".download"))
+        (folder / "mock.lock").write_text(
+            f"Python/test {archive.stat().st_size} {digest} https://www.python.org/unused.zip\n", encoding="ascii")
+        with ZipFile(folder / "desktop.zip", "w") as package:
+            for name in ("WebView2Loader.dll", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"):
+                package.writestr(name, "fixture")
+        with ZipFile(folder / "app.zip", "w") as package:
+            package.writestr("app.py", "fixture")
+            package.writestr("web/index.html", "fixture")
+        resources = ["/resource:mock.lock,windows.lock", "/resource:desktop.zip,desktop.zip", "/resource:app.zip,app.zip"]
     subprocess.run([
         str(CSC), "/nologo", "/target:exe", "/main:InstallerHarness", "/platform:x64", "/codepage:65001",
         *[f"/reference:{name}.dll" for name in build_windows.REFERENCES],
-        f"/resource:{ROOT / 'tools/windows.lock'},windows.lock", f"/out:{exe}",
+        *resources, f"/out:{exe}",
         str(ROOT / "tools/Launcher.cs"), str(ROOT / "tools/Installation.cs"), str(ROOT / "tests/InstallerHarness.cs"),
     ], cwd=folder, check=True, timeout=60)
     return exe
 
 
 class InstallerTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
+    def test_offline_stage_and_repair_leave_private_files_alone(self):
+        with tempfile.TemporaryDirectory(prefix="Clip 修复 ") as tmp:
+            path = Path(tmp)
+            exe = compile_harness(path, mock_payload=True)
+            (path / ".isolated-clip-archive-test").touch()
+            data = path / "ClipArchive"
+            prefs = data / "preferences.json"
+            prefs.write_bytes(b"must survive")
+            result = subprocess.run([exe, "test-repair"], cwd=path, capture_output=True, timeout=35)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(prefs.read_bytes(), b"must survive")
+            self.assertFalse((data / "Clip Archive.exe").exists())
+
     def test_release_includes_new_installer_and_update_code(self):
         launcher = (ROOT / "tools/Launcher.cs").read_text(encoding="utf-8")
         self.assertIn(f'const string Release = "{build_windows.VERSION}"', launcher)
@@ -40,7 +93,7 @@ class InstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_rollback_uninstall(self):
-        self.run_upgrade("1.1.1")
+        self.run_upgrade("1.1.2")
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_does_not_remove_an_unverified_runtime(self):
@@ -54,7 +107,7 @@ class InstallerTests(unittest.TestCase):
             data = path / "ClipArchive"
             runtime = data / "runtime"
             home = runtime / build_windows.VERSION
-            previous = runtime / "1.1.1"
+            previous = runtime / "1.1.2"
             # A small fake runtime avoids any network or media activity.
             owned = ["ready", "python.exe", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                      "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"]
@@ -63,7 +116,7 @@ class InstallerTests(unittest.TestCase):
                     file = directory / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(version, encoding="utf-8")
-            preserve = old_marker != "1.1.1"
+            preserve = old_marker != "1.1.2"
             if preserve:
                 (path / ".keep-previous").touch()
             personal = [data / name for name in ("library.db", "preferences.json", "audio-profiles.json",
@@ -76,7 +129,7 @@ class InstallerTests(unittest.TestCase):
                 file.write_bytes(b"must survive")
             # A malformed manifest must not let removal escape the runtime.
             manifest = home / "installed.txt"
-            manifest.write_text("\n".join(str(Path(name)) for name in owned + ["../../library.db"]), encoding="utf-8")
+            make_inventory(home, owned)
             extra = ["../../library.db", "app/unknown.txt", str(data / "preferences.json")]
             (previous / "installed.txt").write_text("\n".join(str(Path(name)) for name in owned + extra),
                                                     encoding="utf-8")
@@ -86,7 +139,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             for file in personal:
                 self.assertEqual(file.read_bytes(), b"must survive")
-            for file in [manifest, cache, *(home / name for name in owned)]:
+            for file in [manifest, home / "integrity.tsv", cache, *(home / name for name in owned)]:
                 self.assertFalse(file.exists(), file)
             for name in owned + ["installed.txt"]:
                 self.assertEqual((previous / name).exists(), preserve, name)
@@ -108,13 +161,14 @@ class InstallerTests(unittest.TestCase):
             shutil.copyfile(exe, installer)
             shutil.copyfile(path / "Previous.exe", entry)
             registered = path / "registered"
-            registered.write_text("1.1.1")
+            registered.write_text("1.1.2")
             for name in ("ready", "installed.txt", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                          "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"):
                 file = home / name
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(build_windows.VERSION)
             shutil.copyfile(path / "Previous.exe", home / "python.exe")
+            make_inventory(home)
             result = path / "result"
             reopened = data / "reopened"
 
@@ -133,7 +187,7 @@ class InstallerTests(unittest.TestCase):
             (updates / "Clip-Archive-other.exe").rename(installer)
             registered.write_text(build_windows.VERSION)
             parent("deny")
-            registered.write_text("1.1.1")
+            registered.write_text("1.1.2")
             self.assertFalse(result.exists() or reopened.exists())
             self.assertEqual(entry.read_bytes(), (path / "Previous.exe").read_bytes())
             for fail in (True, False):

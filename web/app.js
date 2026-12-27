@@ -298,7 +298,10 @@ function draw() {
   $('sortLabel').hidden=weekly;
   renderHero(rows);
   $('cards').classList.toggle('weekly',weekly);
-  $('cards').innerHTML=entries.slice((page-1)*perPage,page*perPage).map(item=>weekly?weekBlock(item):card(item)).join('');
+  const continuous=!weekly && entries.length>pageSize*2 && !!window.clipGrid;
+  window.clipGrid?.clear();
+  if(continuous) window.clipGrid.show($('cards'),entries,card);
+  else $('cards').innerHTML=entries.slice((page-1)*perPage,page*perPage).map(item=>weekly?weekBlock(item):card(item)).join('');
   $('empty').hidden = !!rows.length;
   if (!rows.length) {
     const empty = !clips.length, filtered = n || terms.length || selected.length;
@@ -310,7 +313,7 @@ function draw() {
       filtered?`<button class="outline" data-clear>${t('清空筛选与搜索')}</button>`:`<button class="outline" data-back>${t('浏览全部高光')}</button>`;
     $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${hint}${action}`;
   }
-  document.querySelector('footer').hidden = pages===1;
+  document.querySelector('footer').hidden = continuous || pages===1;
   $('page').textContent = `${page} / ${pages}`;
   $('prevPage').disabled = page===1;
   $('nextPage').disabled = page===pages;
@@ -345,10 +348,12 @@ function navigate(key, selection=null) {
   window.scrollTo(0,0);
 }
 function layout(mode) {
-  $('cards').className = mode;
+  $('cards').classList.remove('grid','list');
+  $('cards').classList.add(mode);
   $('cards').classList.toggle('weekly',section==='weekly');
   all('[data-layout]').forEach(b => b.classList.toggle('on',b.dataset.layout===mode));
   localStorage.setItem('layout',mode);
+  window.clipGrid?.measure();
 }
 layout(localStorage.getItem('layout')==='list'?'list':'grid');
 $('filter').onclick = () => {
@@ -359,7 +364,12 @@ for(const key of [...fields,'sort']) $(key).onchange = () => {
   if (key==='game') choices();
   refreshView();
 };
-$('query').oninput = () => {refreshView(); window.scrollTo(0,0);};
+let searchDelay;
+$('query').oninput = () => {
+  clearTimeout(searchDelay);
+  const run=()=>{refreshView();window.scrollTo(0,0);};
+  if(clips.length>1000) searchDelay=setTimeout(run,100); else run();
+};
 $('reset').onclick = resetFilters;
 $('prevPage').onclick = () => {page--;draw();window.scrollTo(0,0);};
 $('nextPage').onclick = () => {page++;draw();window.scrollTo(0,0);};
@@ -506,7 +516,7 @@ function openClip(id, trim) {
   $('clipAspect').value='source';
   $('clipFit').value='blur';
   $('clipFit').disabled=true;
-  $('limit').value = localStorage.getItem('limit') || '10';
+  $('limit').value = lastStatus?.settings?.recorders?.[c.source]?.limit || localStorage.getItem('limit') || '10';
   setHeart();
   selectedEnd=null;
   $('videoError').hidden=true;
@@ -728,7 +738,7 @@ $('export').onclick=async()=>{
   body.normalize=$('normalize').checked && body.audio!==-1;
   Object.assign(body, window.clipPlayback?.options());
   window.clipStyle?.sample(body);
-  localStorage.setItem('limit',body.limit);
+  if(!lastStatus?.settings?.recorders?.[active.source]?.limit) localStorage.setItem('limit',body.limit);
   $('export').disabled=true;
   try {
     currentJob=await api('export',body);
@@ -787,8 +797,9 @@ function openSettings() {
   $('rootInput').value='';
   showRoots();
   $('settings').showModal();
+  window.clipSources?.refresh();
 }
-function addRoot(s, recorder='') {
+function addRoot(s, recorder='', refresh=true) {
   s=s.trim().replace(/^"|"$/g,'');
   if (!s) return;
   const canonical=path=>path.replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
@@ -796,7 +807,7 @@ function addRoot(s, recorder='') {
   if (!known) pendingRoots.push(s);
   if (recorder) pendingSources.set(known||s,recorder);
   $('rootInput').value='';
-  showRoots();
+  if(refresh) showRoots();
 }
 $('folders').onclick=openSettings;
 $('add').onclick=()=>addRoot($('rootInput').value);
@@ -810,6 +821,7 @@ async function browseRoot(recorder='') {
 $('addNvidia').onclick=()=>browseRoot('NVIDIA');
 $('browse').onclick=()=>browseRoot();
 $('detect').onclick=async()=>{
+  if(window.clipSources) return window.clipSources.open(false);
   try {for (const root of await api('discover',{})) addRoot(root);toast(t('已查找常用录制目录'));}
   catch(error){handle(error);}
 };
@@ -831,8 +843,10 @@ $('rescan').onclick=async()=>{
 let timer,lastStatus;
 function schedule(ms) {clearTimeout(timer);timer=setTimeout(poll,ms);}
 function setStatus(info) {
-  window.dispatchEvent(new CustomEvent('archivestatus',{detail:info}));
+  const resumed=lastStatus?.automation?.gamePaused && !info.automation?.gamePaused;
   lastStatus=info;
+  window.dispatchEvent(new CustomEvent('archivestatus',{detail:info}));
+  if(resumed) draw();
   displayAnalysis(info.analysis || {state:'idle'});
   scanning=info.scanning;
   $('rescan').disabled=scanning;
@@ -847,6 +861,16 @@ function setStatus(info) {
   }
 }
 window.reloadManagedLibrary=async()=>{
+  if(revision<0 && !clips.length && !lastStatus?.welcome) {
+    const recent=await api('recent');
+    if(revision<0 && recent.clips.length===48) {
+      clips=recent.clips;
+      roots=recent.roots;
+      rootSources=recent.rootSources;
+      draw();
+      await new Promise(done=>setTimeout(done,20));
+    }
+  }
   const data=await api('library?view=grid');
   if(data.revision<=revision) return;
   clips=data.clips;

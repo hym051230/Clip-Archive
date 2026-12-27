@@ -1,0 +1,89 @@
+/* The recorder dialogs use the current library accent and keyboard focus. */
+#finder,#sourcePrefs,#settings{background:var(--panel);max-height:min(95dvh,980px)}
+#finder{width:746px}
+#settings{width:758px}
+#sourcePrefs{width:522px}
+#finder[open],#sourcePrefs[open]{display:flex;flex-direction:column}
+.find-brand,.find-footer,.find-actions,.find-state,.rec-meta,.rec-toggle,#sourceNotice{
+  display:flex;gap:10px;align-items:center
+}
+.find-brand,.find-footer,#sourcePrefs .dialog-head{flex:none}
+.find-brand{font-weight:650;font-size:16px;padding:19px 26px 0}
+.find-brand img{width:27px;height:27px}
+.find-brand small{font-size:12px;color:var(--dim);font-weight:400}
+.find-brand button{height:31px}
+.find-body,#sourcePrefs>section{padding:22px 26px;overflow:auto;min-height:0;overscroll-behavior:contain}
+#finder h2{font-size:27px;letter-spacing:-.6px;line-height:1.28;margin:0 0 8px}
+#finder p,#sourcePrefs p,.rec-summary small,.rec-toggle small,.found-item small,#findPath,.rec-meta{
+  font-size:12px;line-height:1.6;color:var(--dim);font-weight:400
+}
+#finder .find-body>p{font-size:13px}
+.rec-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0 16px}
+.rec-summary>div,.rec-summary>button{padding:14px;background:var(--bg);border:1px solid var(--line);border-radius:12px;
+  text-align:left;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 9px;min-width:0}
+.rec-summary>button:hover{border-color:var(--accent)}
+.rec-summary>button>.right{color:var(--dim);width:14px}
+.rec-summary b{font-size:14px}
+.rec-summary small{grid-column:1/-1}
+.rec-badge{display:grid;place-items:center;width:30px;height:30px;background:var(--panel);border-radius:9px}
+.rec-badge .icon{width:19px;height:19px}
+.rec-badge .nvidia{color:#94d600}
+.rec-badge .outplayed{color:#bb9cff}
+.rec-badge .medal{color:#ffc44c}
+.find-state,.rec-meta{justify-content:space-between;font-size:13px}
+.find-state{min-height:28px;margin-bottom:6px}
+.find-state button{font-size:12px;color:var(--accent)}
+.find-progress{height:3px;background:var(--line);overflow:hidden;border-radius:2px}
+.find-progress i{display:block;height:3px;background:var(--accent);width:35%;animation:findslide 1.5s infinite ease-in-out alternate}
+@keyframes findslide{to{transform:translateX(186%)}}
+#findPath{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:5px 0}
+#foundList{max-height:min(31dvh,305px);overflow:auto;scrollbar-gutter:stable}
+.found-item{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding:12px 0}
+.found-item label{display:flex;align-items:center;flex:1;min-width:0;gap:12px;cursor:pointer;color:var(--ink)}
+.found-item label span{min-width:0;flex:1}
+.found-item strong{display:block;font-weight:500;overflow-wrap:anywhere;font-size:13px}
+.found-item small{display:block;margin-top:2px}
+.found-item select{width:134px;min-height:34px;font-size:12px;padding-inline:6px}
+.found-item input,.rec-toggle input{accent-color:var(--accent);width:17px;height:17px;min-height:0;margin:0;flex:none;cursor:pointer}
+.find-hint,#deepChoices{padding:15px;background:var(--bg);border-radius:10px}
+#deepChoices{margin-top:12px}
+.find-actions{flex-wrap:wrap;margin-top:14px;gap:8px}
+.find-actions button,.rec-meta button{font-size:12px}
+.find-actions .outline{padding-inline:10px;min-height:34px}
+.find-footer{border-top:1px solid var(--line);padding:15px 26px;background:var(--sidebar)}
+#findError:not(:empty),#recError:not(:empty){margin-top:10px;line-height:1.5}
+#sourcePrefs h2{font-size:18px;margin:0 0 12px}
+#sourcePrefs>section>label,.rec-fields label{display:block;font-size:13px}
+#sourcePrefs input:not([type=checkbox]),.rec-fields select{margin-top:7px;font-size:13px}
+#sourcePrefs .rec-toggle{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:12px 0;cursor:pointer}
+.found-item label,#sourcePrefs .rec-toggle{flex-direction:row;align-items:center;color:var(--ink)}
+.rec-toggle span{flex:1}
+.rec-toggle small{display:block;margin-top:3px}
+.rec-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
+#sourcePrefs p{margin-top:12px}
+#sourceNotice{border-left:3px solid var(--accent);background:var(--panel);padding:12px 18px;border-radius:10px;margin-bottom:18px}
+#sourceNotice .folder{color:var(--accent)}
+#recorderHub .rec-summary{margin:14px 0 5px}
+.rec-meta{font-size:12px}
+#cards.windowed{overflow-anchor:none}
+#cards.windowed article{overflow:hidden}
+#cards.windowed.list .card{height:100%}
+#cards.windowed.grid .still{flex-shrink:0}
+#cards.windowed.grid .caption{gap:8px;padding:12px 14px}
+@media(max-width:620px){
+  .rec-summary>div,.rec-summary>button{grid-template-columns:1fr;gap:3px;padding:9px}
+  .rec-summary>button>.right{display:none}
+  .rec-summary b{font-size:12px}
+  .rec-summary{gap:5px}
+  .rec-summary small{font-size:11px;overflow-wrap:anywhere}
+  .find-body,.find-footer,#sourcePrefs>section,#settings>section{padding:14px}
+  .find-brand{padding:12px 14px 0;font-size:14px}
+  #finder h2{font-size:21px}
+  .found-item{flex-wrap:wrap;gap:6px}
+  .found-item label{flex:1 1 100%}
+  .found-item select{width:calc(100% - 29px);margin-left:29px}
+  .rec-meta,.find-footer{flex-wrap:wrap;gap:4px}
+  #sourceNotice{flex-wrap:wrap}
+  #sourceNotice>span{flex:1 1 60%}
+  #sourceNotice .spacer{display:none}
+}

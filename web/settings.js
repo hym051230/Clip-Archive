@@ -65,12 +65,12 @@
         </button>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
-        ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('有合适选段时导出评分最高的一段，原画幅，最大 25 MB。仅开启此项时也会按需分析选段。','Save the best detected play at its original aspect ratio, up to 25 MB. This can analyze video on demand.'))}
+        ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('按需分析并导出评分最高的一段。默认上限 25 MB，可在录像目录中按来源调整。','Analyze on demand and save the best play. The default 25 MB limit can be changed for each recorder in Folders.'))}
         <p class="pref-note">${p('仅处理开启后发现的新录像。检测到 Apex 或 R6 时暂停，退出游戏后继续。','Only new recordings are processed. Tasks pause during Apex or R6 and resume when the game closes.')}</p>
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.1.2</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.2.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('托盘恢复修复\n最小化或关闭到托盘后，双击桌面快捷方式或托盘图标即可恢复原窗口。\n窗口会保留原来的大小和最大化状态。若原位置在屏幕外，窗口会回到可见区域。',
-      'Tray restore fix\nAfter minimizing or closing to the tray, double-click the desktop shortcut or tray icon to restore the same window.\nThe window keeps its size and maximized state. Off-screen windows return to a visible area.');
+    const installed=p('智能导入与音轨试听\n首次启动自动查找 Medal、Outplayed 和 NVIDIA 录像。录像目录支持深度搜索和分来源设置。\n剪辑时可独听音轨、实时调整混音和选择降噪轨。大型库优先展示最近录像，支持实时监听和虚拟滚动。\n新增启动检查、安全模式和托盘窗口重置。',
+      'Smart import and audio preview\nFind Medal, Outplayed and NVIDIA recordings on first launch. Open Folders for deep search and recorder settings.\nSolo tracks, preview a live mix and reduce microphone noise. Large libraries show recent clips first, watch folders and render visible rows.\nIncludes startup checks, safe mode and window reset.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.2');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.2.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

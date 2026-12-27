@@ -103,6 +103,46 @@ class HTTPTests(unittest.TestCase):
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
 
+    def test_discovery_does_not_change_imported_folders(self):
+        self.request("/api/discovery", dict(action="quick", roots=[]), expected=400)
+        self.request("/api/discovery", dict(action="deep", roots=["relative"]), expected=400)
+        self.api("/api/discovery", dict(action="deep", roots=[str(self.base)]))
+        self.server.discovery.worker.join(3)
+        result = self.api("/api/discovery")
+        self.assertEqual(result["state"], "done")
+        self.assertEqual([(r["source"], r["count"]) for r in result["results"]], [("Outplayed", 1)])
+        self.assertEqual(self.server.archive.roots(), [str(self.root)])
+        self.assertEqual(self.api("/api/recorders")["stats"]["Outplayed"]["count"], 1)
+        recent = self.api("/api/recent")["clips"]
+        self.assertEqual([c["id"] for c in recent], [self.clip_id])
+        self.assertNotIn("_hud", recent[0])
+
+    def test_game_blocks_search_and_audition_but_allows_deferring_welcome(self):
+        self.server.automation.game = "Apex Legends"
+        self.server.onboarding = True
+        self.request("/api/discovery", dict(action="quick"), expected=400)
+        self.request("/api/audition", dict(id=self.clip_id, track=0, start=0, seconds=1), expected=400)
+        self.request("/api/roots", dict(roots=[str(self.root)]), expected=400)
+        state = self.api("/api/roots", dict(roots=[]))
+        self.assertFalse(state["welcome"] or state["scanning"])
+
+    def test_audio_preview_and_per_recorder_export(self):
+        request = dict(id=self.clip_id, track=0, start=0, seconds=.25, denoise=True)
+        sample = self.api("/api/audition", request)
+        self.assertEqual(sample["frames"], sample["rate"] // 4)
+        self.request("/api/audition", dict(request, seconds=9), expected=400)
+        folder = self.base / "rendered"
+        folder.mkdir()
+        options = dict(destination=str(folder), height=720, limit=10)
+        self.api("/api/recorders", dict(source="Outplayed", options=options))
+        self.request("/api/roots", dict(roots=[" " + str(folder) + " "]), expected=400)
+        clip = self.server.archive.get(self.clip_id)
+        self.server.preferences.encoder = "cpu"
+        path = self.server._export(clip, dict(start=0, end=1.5, audio=0, limit=10), lambda x: None)
+        self.assertEqual(Path(path).parent, folder)
+        self.assertGreater(Path(path).stat().st_size, 0)
+        self.assertNotEqual(self.server.recorders.destination("Medal"), folder)
+
     def test_audio_preferences_api_and_single_export_override(self):
         url = f"/audio-options/{self.clip_id}"
         profile = dict(mode="mute", levels=[100, 0])
@@ -401,7 +441,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.1.2")
+        self.assertEqual(self.api("/api/status")["version"], "1.2.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

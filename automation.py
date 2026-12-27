@@ -112,8 +112,9 @@ class Automation:
     """One monitor and one low-priority worker with durable queue checkpoints."""
 
     def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None,
-                 get_profile=None, audio_profiles=None):
+                 get_profile=None, audio_profiles=None, recorders=None):
         self.analysis, self.archive, self.media = analysis, archive, media
+        self.recorders = recorders
         self.audio_profiles = audio_profiles if audio_profiles is not None else AudioProfiles(data_dir)
         self.get_profile = get_profile
         self.changed, self.get_encoder = changed, get_encoder
@@ -161,12 +162,31 @@ class Automation:
             self.roots = tuple(meta.get("roots", ()))
             self.state = "waiting" if self.pending else "error"
 
-    def _enabled(self, job):
-        adjusted = replace(job, analyze=job.analyze and self.options["autoAnalyze"],
-                           export=job.export and self.options["autoClip"])
+    def _enabled(self, job, clip=None):
+        policy = self.recorders.get(clip["source"]) if self.recorders and clip else {}
+        adjusted = replace(job, analyze=job.analyze and self.options["autoAnalyze"] and policy.get("autoAnalyze", True),
+                           export=job.export and self.options["autoClip"] and policy.get("autoClip", True))
         if not adjusted.analyze and not adjusted.export:
             return None
         return job if adjusted == job else adjusted
+
+    def reconcile(self):
+        with self.lock:
+            keys = list(self.pending) + list(self.failed)
+        clips = {key: self.archive.get(key) for key in keys}
+        with self.lock:
+            for group in (self.pending, self.failed):
+                for key in list(group):
+                    if clips.get(key):
+                        job = self._enabled(group[key], clips[key])
+                        if job:
+                            group[key] = job
+                        else:
+                            del group[key]
+            if not self.pending:
+                self.state = "error" if self.failed else "idle"
+            self._save()
+            self.wake.set()
 
     def _save(self, receipt=None):
         meta = dict(mode=self.mode, paused=self.held, last=self.last, done=self.done,
@@ -356,6 +376,11 @@ class Automation:
                     if not analyze and not export:
                         continue
                     job = _Job(key, version, analyze, export)
+                job = self._enabled(job, clip)
+                if not job:
+                    if self.pending.pop(key, None):
+                        dirty = True
+                    continue
                 signature = _signature(clip)
                 if job.version != version or job.signature != signature:
                     updated = replace(job, version=version, title=clip["title"], signature=signature,
@@ -533,7 +558,10 @@ class Automation:
             with self.lock:
                 self.progress = round(start + (1 - start) * value, 3)
 
-        path = self.media.export(dict(clip, export_kills=kills), best["start"], best["end"], 25,
+        policy = self.recorders.get(clip["source"]) if self.recorders else {}
+        if policy.get("destination"):
+            check_space(self.recorders.destination(clip["source"]), True)
+        path = self.media.export(dict(clip, export_kills=kills), best["start"], best["end"], policy.get("limit") or 25,
                                  report, selection["audio"], mix=selection["mix"], normalize=True, ranges=best["ranges"],
                                  encoder=self.get_encoder(), cancel=lambda: self._cancel(job))
         with self.lock:

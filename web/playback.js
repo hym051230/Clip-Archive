@@ -107,7 +107,7 @@
     $('mixToggle').querySelector('span').textContent=t('分轨调节导出音量','Mix audio tracks on export');
     $('sourceRate').querySelector('span').textContent=t('按原始帧率导出','Keep source frame rate');
     $('sourceRate').title=t('保留高帧率。大小上限不变时，单帧细节可能减少。','Keeps high frame rates. A fixed size limit can reduce detail per frame.');
-    $('stemPanel').querySelector('p').textContent=t('仅影响导出。0% 移除该轨，分享前请确认语音。','Export only. 0% omits a track. Check for voice chat before sharing.');
+    $('stemPanel').querySelector('p').textContent=t('试听混音时可实时调节。0% 移除该轨。','Adjust live while previewing the mix. 0% omits a track.');
   }
   labels();
   function renderTracks(levels=null) {
@@ -119,8 +119,7 @@
     $('audio').disabled=mix.checked;
     $('trackInfo').hidden=mix.checked;
     sliders.replaceChildren();
-    if(!mix.checked) return;
-    for(const track of tracks) {
+    if(mix.checked) for(const track of tracks) {
       const row=document.createElement('label');
       const name=document.createElement('span');
       name.textContent=t(track.label);
@@ -137,11 +136,12 @@
       row.append(name,value,input);
       sliders.append(row);
     }
+    window.clipAudition?.sync(tracks);
   }
   mix.addEventListener('change',()=>renderTracks());
   function options() {
     const levels=mix.checked?[...sliders.querySelectorAll('input')].map(i=>Number(i.value)):deferred;
-    return {mix:levels??null,sourceFps:fps.checked};
+    return {mix:levels??null,sourceFps:fps.checked,denoiseTrack:window.clipAudition?.selection()??null};
   }
   function restore(data={}) {
     fps.checked=data.sourceFps===true;
@@ -153,6 +153,7 @@
       renderTracks(deferred);
       deferred=null;
     }
+    window.clipAudition?.restore(data);
   }
   function updateTracks(rows) {
     tracks=rows;

@@ -7,7 +7,7 @@ using System.Diagnostics;
 
 #if PREVIOUS_LAUNCHER
 [assembly: AssemblyProduct("Clip Archive")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
 static class PreviousLauncher
 {
     static int Main(string[] args)
@@ -54,7 +54,7 @@ static class PreviousLauncher
 static class Desktop
 {
     internal const string Instance = @"Local\ClipArchive_Desktop";
-    internal static int Run(ProcessStartInfo start, string sdk, string profile)
+    internal static int Run(ProcessStartInfo start, string sdk, string profile, bool safeMode)
     {
         throw new Exception("Unexpected desktop launch");
     }
@@ -63,6 +63,8 @@ static class Desktop
 sealed class InstallerHarness : Installation
 {
     string version;
+    readonly string testMutex = @"Local\ClipArchive_Test_" + Guid.NewGuid().ToString("N");
+    internal override string SetupMutex { get { return testMutex; } }
     bool failRegistration, legacyRunning, desktopRunning;
     internal override string RegisteredVersion() { return version; }
     internal override void Register(string value)
@@ -96,7 +98,11 @@ sealed class InstallerHarness : Installation
     {
         var source = Assembly.GetExecutingAssembly().Location;
         var menu = Path.Combine(path, "Start", "Clip Archive.lnk");
+        var safe = Path.Combine(path, "Start", "Clip Archive (Safe Mode).lnk");
         Require(Launcher.Ready(Home), "test payload unavailable");
+        Require(Launcher.Backend(Home, true).Arguments == @"-B app\app.py --desktop --safe-mode" &&
+                Launcher.Backend(Home, false).Arguments == @"-B app\app.py --desktop", "wrong backend arguments");
+        CheckIntegrity(path);
         legacyRunning = true;
         Blocked(() => RequireIdle(true));
         Blocked(() => RequireIdle(false));
@@ -112,9 +118,13 @@ sealed class InstallerHarness : Installation
         // Upgrade the old portable release, with no existing registration.
         Publish(source, false);
         Require(File.Exists(menu) && !HasDesktop && version == Launcher.Release, "Start-only install failed");
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+        dynamic shortcut = shell.CreateShortcut(safe);
+        Require(File.Exists(safe) && (string)shortcut.TargetPath == Entry &&
+            (string)shortcut.Arguments == "--safe-mode", "Safe Mode shortcut missing");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
-        // The registered 1.1.1 launcher shares the fixed path and shortcuts.
-        version = "1.1.1";
+        // The registered 1.1.2 launcher shares the fixed path and shortcuts.
+        version = "1.1.2";
         var prior = Path.Combine(Root, version);
         var cache = Path.Combine(Root, Launcher.Packages()[0][2] + ".download");
         var program = Path.Combine(prior, "app", "app.py");
@@ -122,7 +132,7 @@ sealed class InstallerHarness : Installation
         string original = Launcher.Hash(Entry);
         failRegistration = true;
         Blocked(() => Publish(source, true));
-        Require(version == "1.1.1" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+        Require(version == "1.1.2" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
             File.Exists(program) && File.Exists(Path.Combine(prior, "installed.txt")) && File.Exists(cache),
             "incomplete rollback");
         failRegistration = false;
@@ -135,9 +145,33 @@ sealed class InstallerHarness : Installation
         Require(version == Launcher.Release && File.Exists(menu) && HasDesktop, "upgrade failed");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "old launcher still active");
         Blocked(() => Remove(menu));
+        File.AppendAllText(Path.Combine(Home, "installed.txt"), "\n..\\..\\library.db");
         Remove(source);
-        Require(!File.Exists(menu) && !HasDesktop && !File.Exists(Entry) && version == null,
+        Require(!File.Exists(menu) && !File.Exists(safe) && !HasDesktop && !File.Exists(Entry) && version == null,
             "entry points left behind");
+    }
+
+    void CheckIntegrity(string path)
+    {
+        string script = Path.Combine(Home, "app", "app.py");
+        var stamp = File.GetLastWriteTimeUtc(script);
+        var original = File.ReadAllBytes(script);
+        var altered = (byte[])original.Clone();
+        altered[0] ^= 1;
+        File.WriteAllBytes(script, altered);
+        File.SetLastWriteTimeUtc(script, stamp);
+        Require(!Launcher.Ready(Home), "same-size app damage went undetected");
+        File.Delete(script);
+        Require(!Launcher.Ready(Home), "missing app accepted");
+        File.WriteAllBytes(script, original);
+        string inventory = Path.Combine(Home, "integrity.tsv");
+        byte[] rows = File.ReadAllBytes(inventory);
+        File.WriteAllText(inventory, "..\\outside\t1\t1\tbroken");
+        Require(!Launcher.Ready(Home), "corrupt inventory accepted");
+        File.WriteAllBytes(inventory, rows);
+        Require(Launcher.Ready(Home), "repaired app rejected");
+        Blocked(() => Launcher.ActivateWithRollback(Path.Combine(path, "missing-stage"), Home));
+        Require(Launcher.Ready(Home), "failed activation did not restore previous runtime");
     }
 
     [STAThread]
@@ -154,6 +188,18 @@ sealed class InstallerHarness : Installation
         Require(path.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase) &&
             File.Exists(Path.Combine(path, ".isolated-clip-archive-test")), "Not an isolated test directory");
         var harness = new InstallerHarness(path);
+        if (args.Length == 1 && args[0] == "test-repair")
+        {
+            Launcher.Prepare(harness.Root, (p, text) => { });
+            Require(Launcher.Ready(harness.Home), "freshly staged runtime failed validation");
+            string page = Path.Combine(harness.Home, "app", "web", "index.html");
+            File.Delete(page);
+            Require(!Launcher.Ready(harness.Home), "missing web content accepted");
+            Launcher.Prepare(harness.Root, (p, text) => { });
+            Require(Launcher.Ready(harness.Home) && File.ReadAllText(page) == "fixture",
+                    "repair failed to replace missing web content");
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--apply-update")
         {
             harness.version = File.ReadAllText(Path.Combine(path, "registered"));

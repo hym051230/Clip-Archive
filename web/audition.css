@@ -1,0 +1,48 @@
+#audition {
+  margin:10px 0 0;
+  border:1px solid var(--line);
+  border-radius:9px;
+  font-size:12px;
+  background:var(--bg);
+}
+#audition summary {
+  padding:9px 11px;
+  cursor:pointer;
+  color:var(--accent);
+  font-size:13px;
+}
+#audition summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#audition small {float:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+#audition .listen-body {padding:0 10px 10px}
+#listenMix,#listenSave {width:100%;font-size:12px;height:auto;min-height:31px}
+#listenSave {margin-top:4px}
+#listenMix[aria-pressed=true] {color:var(--accent);border-color:var(--accent)}
+#audition progress {
+  display:block;
+  accent-color:var(--accent);
+  width:100%;
+  height:4px;
+  margin:5px 0 8px;
+}
+#listenTracks {display:grid;gap:3px;margin-bottom:8px}
+#listenTracks button {
+  display:grid;
+  padding:6px 8px;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:6px 8px;
+  text-align:left;
+  border-radius:6px;
+  background:var(--panel);
+}
+#listenTracks button:before {content:"";border:5px solid transparent;border-left:7px solid var(--accent);border-right:none}
+#listenTracks button[aria-pressed=true]:before {width:8px;height:8px;background:var(--accent);border:0}
+#listenTracks button[aria-pressed=true],#listenTracks button:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+#listenTracks output {font-variant-numeric:tabular-nums;color:var(--accent)}
+#listenTracks i {grid-column:1/-1;height:4px;background:var(--line);overflow:hidden;border-radius:3px}
+#listenTracks b {display:block;height:100%;background:var(--accent);transform:scaleX(0);transform-origin:left}
+#audition label {font-size:12px;gap:5px;margin:0}
+#denoiseTrack {font-size:12px;min-height:31px}
+#audition p,#listenWarning {text-align:left;margin-top:7px;line-height:1.55}
+#listenWarning {color:#f0c783}
+#listenStatus {color:var(--accent)}
+#listenStatus:empty {display:none}

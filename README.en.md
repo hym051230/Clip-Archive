@@ -8,13 +8,21 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.1.2 stable** · [Tray restore fix](#tray-restore-fix) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v1.2.0 stable** · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+
+### Smart import and audio preview
+
+1. **First launch**　An empty library checks Windows Videos, common locations and available recorder path settings. Review folders, games, counts and sizes for Medal, Outplayed and NVIDIA. Correct any recorder in the dropdown. Choose **Import selected** to index files locally or **Set up later** to skip. Existing libraries keep their folders and favorites on upgrade.
+2. **Custom paths**　Open **Folders → Find folders → Deep search**. Pick a folder, an external drive or all local fixed drives. Cancel anytime to keep partial results. Choose **Add selected → Save and scan**. Searches skip network shares, directory links, system folders and configured export destinations. Search depth and item counts are bounded. Narrow the search or browse manually if something is missing. File or folder names must identify Apex or R6.
+3. **Per recorder**　Select a recorder card under **Folders** to control change notifications, automatic analysis and clipping, and the destination, resolution and file size limits for individual exports. Automation also requires the global switches in **Settings & updates**. Periodic scans continue with notifications off. Mixed folders share a watcher. Keep input and output folders separate.
+4. **Listen before exporting**　Open **Listen & denoise** in the single-clip editor. Seek to a conversation, then solo a track or adjust a custom mix while listening. Preview up to 8 seconds at a time. Meters show levels before adjustments. Save tracks and levels as the recorder default for future manual and automatic clips. Microphone noise reduction applies to the current clip and its draft only. Voices already mixed with game audio on one track cannot be adjusted separately.
+5. **Large libraries and recovery**　The latest 48 clips appear first. Large grids and lists render visible rows and a small buffer. Use **Folders → Manage image cache** to review or clear thumbnails. Game detection pauses background searches, scans and automation. Use **Reset window position** in the tray menu to recover an off-screen window. Follow the repair prompt if a startup check detects damaged components. For troubleshooting, quit from the tray, then launch **Clip Archive (Safe Mode)** from Start to pause background work and new thumbnails.
 
 ### Tray restore fix
 
 v1.1.2 fixes a Windows issue that could leave Clip Archive off-screen after minimizing to the system tray. Double-click the desktop shortcut or tray icon to bring back the running window. It keeps its previous size, position and maximized state. If the previous position is off-screen, Clip Archive brings the window back into view.
 
-**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.1.2 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.2) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
+**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.2.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.2.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
 
 ### Audio preferences
 
@@ -54,17 +62,17 @@ Open **Settings & updates → Cut preferences**, or use **Cut preferences** in t
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.1.2-windows-x64.exe` under **Assets** on the [v1.1.2 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.2). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.1.2-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.2.0-windows-x64.exe` under **Assets** on the [v1.2.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.2.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.2.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
-3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Under **Folders**, use **Find folders**, **Browse…** or paste a local path. Choose **Save and scan**. Once installed, the app can organize and export clips offline.
+3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Review detected folders and click **Import selected**. To add other paths later, open **Folders** and choose **Save and scan** after adding them. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2, v1.0.3, v1.1.0 or v1.1.1?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1 or v1.1.2?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v1.1.2**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v1.2.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -171,7 +179,7 @@ Click the sliders button **Settings & updates** in the top bar. Under **New reco
 | Switch | What happens |
 | --- | --- |
 | **Analyze automatically** | Checks new clips for combat events and fills missing tags. Manual edits take priority. |
-| **Export automatically** | Saves the highest-rated suggested play from each new clip at its original aspect ratio, up to 25 MB. Clips with no suitable cut are skipped. The export uses the recorder’s audio preference with volume leveling. |
+| **Export automatically** | Saves the highest-rated suggested play from each new clip at its original aspect ratio using the recorder’s size limit (25 MB by default). Clips with no suitable cut are skipped. The export uses the recorder’s audio preference with volume leveling. |
 | **Export automatically** alone | Uses existing events when possible. If needed, it analyzes footage to choose a cut without saving that analysis to the library. |
 
 Settings persist across launches. The app uses file modification times to consider only new recordings made while it is running and the relevant switch is on. Adding a folder establishes a new starting point. To process older recordings, use [batch analysis](#analyze-and-correct-tags) or open a clip manually.
@@ -345,7 +353,7 @@ py -3 -m venv .venv
 
 With the flags above, open [the library](http://127.0.0.1:17877/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
-Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
+Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js tests/audition.test.js tests/virtual.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -355,6 +363,9 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 | `frames.py`, `hudlayout.py`, `recognition.py` | Decoding, HUD alignment and local reference matching |
 | `apex*.py`, `r6vision.py`, `siegeintel.py`, `weaponvision.py`, `fightvision.py` | Game-specific visual signals and event detection |
 | `autoclip.py`, `cuts.py`, `highlights.py` | Analysis queue, suggested cuts, scoring and search tags |
+| `discovery.py`, `recorders.py` | Folder discovery, recorder settings and Windows change notifications |
+| `audition.py`, `web/audition.js` | Local preview, denoising and level meters |
+| `web/virtual.js` | Windowed grid and list rendering |
 | `audio_profiles.py` | Stores recorder preferences and selects tracks or a mix for each clip |
 | `media.py`, `montage.py`, `montage_render.py`, `music.py` | FFmpeg exports, montage planning, speed changes, multitrack rendering, local waveforms and beat detection |
 | `web/montage.js`, `web/tracks.js`, `web/tracks.css` | Montage Studio, timeline controls and waveform drawing |
@@ -371,7 +382,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v1.1.2`. Attach the matching `Clip-Archive-v1.1.2-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v1.2.0`. Attach the matching `Clip-Archive-v1.2.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 

@@ -125,6 +125,15 @@ sealed class TrayWindowHarness : Form
                 window.Restore();
                 view.CheckRestored(tray, FormWindowState.Normal, "offscreen");
                 Require(initial == view.NativeBounds(), "offscreen recovery lost original bounds");
+                view.WindowState = FormWindowState.Maximized;
+                view.MinimizeToTray(tray);
+                window.Restore(true);
+                view.CheckRestored(tray, FormWindowState.Normal, "reset window position");
+                var centered = view.NativeBounds();
+                var area = Screen.PrimaryScreen.WorkingArea;
+                Require(centered.Width == Math.Min(area.Width, 1480) && centered.Height == Math.Min(area.Height, 960) &&
+                    centered.X == area.X + (area.Width - centered.Width) / 2 &&
+                    centered.Y == area.Y + (area.Height - centered.Height) / 2, "manual reset not centered");
                 window.Upgrading = true;
                 view.Close();
                 Require(view.Visible && !view.IsDisposed, "close interrupted update");

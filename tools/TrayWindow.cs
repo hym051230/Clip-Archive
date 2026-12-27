@@ -78,8 +78,13 @@ internal sealed class TrayWindow
         if (OnScreen(normalBounds)) return normalBounds;
         // A formerly connected monitor may be gone.
         var area = Screen.FromRectangle(normalBounds).WorkingArea;
-        int width = Math.Min(area.Width, normalBounds.IsEmpty ? 1480 : normalBounds.Width);
-        int height = Math.Min(area.Height, normalBounds.IsEmpty ? 960 : normalBounds.Height);
+        return Centered(area, normalBounds.Size);
+    }
+
+    static Rectangle Centered(Rectangle area, Size size)
+    {
+        int width = Math.Min(area.Width, size.IsEmpty ? 1480 : size.Width);
+        int height = Math.Min(area.Height, size.IsEmpty ? 960 : size.Height);
         return new Rectangle(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2,
                              width, height);
     }
@@ -119,7 +124,7 @@ internal sealed class TrayWindow
         window.Hide();
     }
 
-    internal void Restore()
+    internal void Restore(bool resetPosition = false)
     {
         if (exiting || restoring || window.IsDisposed) return;
         restoring = true;
@@ -129,12 +134,12 @@ internal sealed class TrayWindow
             // WinForms and the native window may disagree after Hide().
             const int SW_RESTORE = 9;
             if (IsIconic(window.Handle)) ShowWindow(window.Handle, SW_RESTORE);
-            if (window.WindowState == FormWindowState.Minimized || !OnScreen(window.Bounds))
+            if (resetPosition || window.WindowState == FormWindowState.Minimized || !OnScreen(window.Bounds))
             {
                 window.WindowState = FormWindowState.Normal;
-                window.Bounds = RecoveryBounds();
+                window.Bounds = resetPosition ? Centered(Screen.PrimaryScreen.WorkingArea, Size.Empty) : RecoveryBounds();
             }
-            if (previous == FormWindowState.Maximized) window.WindowState = previous;
+            if (!resetPosition && previous == FormWindowState.Maximized) window.WindowState = previous;
             tray.Visible = false;
         }
         finally { restoring = false; }

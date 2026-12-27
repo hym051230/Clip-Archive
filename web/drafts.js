@@ -16,6 +16,7 @@
   }
   function clipDraft(edit,c) {
     const {ranges,aspect,fit,limit,audio,normalize,mix,sourceFps}=edit;
+    if(edit.denoiseTrack!=null && !integer(edit.denoiseTrack,0,11)) return null;
     if(!Array.isArray(ranges) || !ranges.length || ranges.length>16 ||
        !['source','16:9','9:16','4:3'].includes(aspect) || !['blur','contain','cover'].includes(fit) ||
        ![10,25,50,100,500].includes(limit) || !(audio===null || integer(audio,-1,255)) ||
@@ -29,7 +30,8 @@
       last=end;
       pieces.push({start,end});
     }
-    return {ranges:pieces,aspect,fit,limit,audio,normalize,mix,sourceFps};
+    return {ranges:pieces,aspect,fit,limit,audio,normalize,mix,sourceFps,
+      ...(edit.denoiseTrack!=null?{denoiseTrack:edit.denoiseTrack}:{})};
   }
 
   // Always reopen a reviewed timeline as an explicit selection, even if its
@@ -264,7 +266,7 @@
   let source=null, queued=false, restoring=false, loaded=false, waiting=null;
   function applyAudio() {
     if(!waiting || !loaded) return;
-    const {audio,mix,sourceFps}=waiting;
+    const {audio,mix,sourceFps,denoiseTrack}=waiting;
     waiting=null;
     const missing=audio!==null && audio>=0 &&
       (!trackOptions.some(track=>track.index===audio) || (mix && mix.length!==trackOptions.length));
@@ -273,7 +275,7 @@
       trackTouched=true;
       renderAudio();
     }
-    window.clipPlayback?.restore({mix:missing?null:mix,sourceFps});
+    window.clipPlayback?.restore({mix:missing?null:mix,sourceFps,denoiseTrack:missing?null:denoiseTrack});
     if(missing) toast(t('未找到草稿音轨，已将导出设为静音。','Draft tracks unavailable. Export set to mute.'));
   }
   function recoverClip(edit) {
@@ -311,7 +313,7 @@
     const media=waiting || window.clipPlayback?.options();
     const draft=clipDraft({ranges,aspect:$('clipAspect').value,fit:$('clipFit').value,limit:+$('limit').value,
       audio:waiting?waiting.audio:(loaded || trackTouched)?+$('audio').value:null,normalize:$('normalize').checked,
-      mix:media?.mix??null,sourceFps:media?.sourceFps===true},active);
+      mix:media?.mix??null,denoiseTrack:media?.denoiseTrack,sourceFps:media?.sourceFps===true},active);
     editor.save(draft);
   }
   function changed() {

@@ -23,6 +23,8 @@ import numpy as np
 import acceleration
 import archive
 from audio_profiles import AudioProfiles
+from audition import DENOISE, STEREO
+from recorders import Recorders
 
 
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -339,15 +341,15 @@ def _sections(start, end, ranges):
     return parts
 
 
-def _mix_audio(filters, levels, source=0, prefix=""):
+def _mix_audio(filters, levels, source=0, prefix="", denoise_track=None):
     """Use only explicitly audible stems. Preserve per-track delays and levels."""
     stems = []
     for index, level in enumerate(levels):
         if not level:
             continue
         label = f"[{prefix}stem{index}]"
-        filters.append(f"[{source}:a:{index}]aresample=48000:async=1:first_pts=0,"
-                       f"aformat=channel_layouts=stereo,volume={level / 100:.2f}{label}")
+        chain = STEREO + ("," + DENOISE if index == denoise_track else "")
+        filters.append(f"[{source}:a:{index}]{chain},volume={level / 100:.2f}{label}")
         stems.append(label)
     filters.append("".join(stems) + f"amix=inputs={len(stems)}:duration=longest:normalize=0,"
                    f"alimiter=limit=0.97:level=false:latency=true[{prefix}blend]")
@@ -368,7 +370,8 @@ def _joined_rate(path):
     return ["-fps_mode", "passthrough"]
 
 
-def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=None, source_fps=False):
+def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=None,
+            source_fps=False, denoise_track=None):
     """Decode the selected span once, regardless of the number of cuts."""
     origin = parts[0][0]
     args = ["-ss", f"{origin:.6f}", "-t", f"{parts[-1][1]-origin:.6f}", "-threads", "4", "-i", path]
@@ -380,7 +383,7 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=Non
         fps = "null"
     filters = []
     if audio and mix is not None:
-        _mix_audio(filters, mix)
+        _mix_audio(filters, mix, denoise_track=denoise_track)
     # Normalize the joined sound rather than pumping the level at every cut.
     loudness = "aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000"
     if len(parts) == 1:
@@ -394,8 +397,11 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=Non
                      "-map", "[sound]" if normalize else "[blend]"]
         elif audio:
             args += ["-map", f"0:a:{audio_stream}"]
+            chain = [STEREO, DENOISE] if denoise_track is not None else []
             if normalize:
-                args += ["-af", loudness]
+                chain.append(loudness)
+            if chain:
+                args += ["-af", ",".join(chain)]
         return args
 
     # Remove exact gap lengths on the presentation clock. Joining each cut's
@@ -408,6 +414,8 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=Non
     if audio:
         count = len(parts)
         source = "[blend]" if mix is not None else f"[0:a:{audio_stream}]aresample=48000:async=1:first_pts=0,"
+        if mix is None and denoise_track is not None:
+            source = f"[0:a:{audio_stream}]{STEREO},{DENOISE},"
         filters.append(f"{source}asplit={count}"
                        + "".join(f"[y{i}]" for i in range(count)))
         for i, (a, b) in enumerate(parts):
@@ -425,6 +433,8 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=Non
 class Media:
     def __init__(self, data_dir: Path):
         self.audio_profiles = AudioProfiles(data_dir)
+        self.recorders = Recorders(data_dir)
+        self.images_paused = lambda: False
         self.cache = data_dir / "thumbnails"
         self.posters = data_dir / "posters"
         self.exports = data_dir / "exports"
@@ -448,7 +458,7 @@ class Media:
         self._playback.close()
 
     @staticmethod
-    def validate_export(mix, source_fps, audio_stream):
+    def validate_export(mix, source_fps, audio_stream, denoise_track=None):
         if type(source_fps) is not bool:
             raise ValueError("原始帧率选项无效。")
         if mix is not None and (
@@ -456,6 +466,11 @@ class Media:
                 type(audio_stream) is not int or not 0 <= audio_stream < len(mix) or
                 any(type(level) is not int or not 0 <= level <= 150 for level in mix)):
             raise ValueError("多轨音量设置无效。")
+        if denoise_track is not None and (
+                type(denoise_track) is not int or not 0 <= denoise_track < 12
+                or (mix is None and denoise_track != audio_stream)
+                or (mix is not None and (denoise_track >= len(mix) or not mix[denoise_track]))):
+            raise ValueError("请为降噪选择已启用的音轨。")
 
     def tracks(self, clip: dict) -> list[str]:
         return list(_audio_tracks(clip["path"], clip["mtime"], clip["size"]))
@@ -492,6 +507,8 @@ class Media:
             duration = clip.get("duration") or 0
             seek = duration * 0.4 if poster else min(10.0, duration * 0.3)
             with self._workers:
+                if self.images_paused():
+                    raise FileNotFoundError
                 try:
                     for offset in ([seek, 0] if seek > 0 else [0]):
                         result = subprocess.run(
@@ -518,10 +535,11 @@ class Media:
         *, normalize: bool = False, ranges: Optional[list[dict]] = None,
         aspect: str = "source", fit: str = "blur",
         encoder: str = "auto", cancel=None, mix=None, source_fps: bool = False,
+        denoise_track=None,
     ) -> Path:
         """Join selected intervals within [start, end). Stream -1 mutes the output."""
         acceleration.check_cancel(cancel)
-        self.validate_export(mix, source_fps, audio_stream)
+        self.validate_export(mix, source_fps, audio_stream, denoise_track)
         if limit_mb not in _LIMITS:
             raise ValueError("请选择支持的文件大小上限。")
         duration = float(clip.get("duration") or 0)
@@ -557,13 +575,17 @@ class Media:
 
         backend = acceleration.resolve(encoder, cancel)
         stem = export_stem(clip)
-        temporary = self.exports / f".{uuid4().hex}.part"
+        recorder = self.recorders.get(clip.get("source"))
+        destination = self.recorders.destination(clip.get("source")) if recorder["destination"] else self.exports
+        temporary = destination / f".{uuid4().hex}.part"
+        # Keep the requested bitrate. Only lower the dimensions chosen by _filters.
+        scale_budget = min(video, 5499) if recorder["height"] == 720 else video
         progress(0.0)
         try:
             for attempt in range(2):
                 command = _command() + ["-progress", "pipe:1"]
-                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video, layout,
-                                   mix=mix, source_fps=source_fps)
+                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, min(scale_budget, video), layout,
+                                   mix=mix, source_fps=source_fps, denoise_track=denoise_track)
                 command += ["-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
                             "-map_chapters", "-1"]
                 if audio:
