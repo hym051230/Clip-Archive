@@ -10,11 +10,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "apex_counter.py", "apexvision.py", "app.py", "archive.py", "autoclip.py",
-    "cuts.py", "frames.py", "media.py", "metadata.py", "r6vision.py", "recognition.py",
+    "cuts.py", "fightvision.py", "frames.py", "media.py", "metadata.py", "r6vision.py", "recognition.py",
     "web/app.js", "web/index.html", "web/mark.svg", "web/style.css",
     "LICENSE", "README.md", "requirements.txt",
 )

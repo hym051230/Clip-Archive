@@ -65,11 +65,22 @@ def _timed_events(duration, markers):
     """Reject invalid markers instead of shifting them to a boundary."""
     if not _number(duration) or duration <= 0:
         return []
-    return sorted(
-        ({"kind": kind, "t": float(t)} for kind, t in markers
-         if kind in _EVENT_TYPES and _number(t) and 0 <= t < duration),
-        key=lambda event: event["t"],
-    )
+    events = []
+    headshots = set()
+    for kind, t in markers:
+        if not _number(t) or not 0 <= t < duration:
+            continue
+        if kind == "headshot":
+            headshots.add(t)
+        elif kind in _EVENT_TYPES:
+            events.append({"kind": kind, "t": float(t)})
+    for event in events:
+        # A headshot alone is not necessarily a kill. Only credit an explicit
+        # companion marker at the same time and never count the kill twice.
+        if event["kind"] == "kill" and event["t"] in headshots:
+            event["headshot"] = True
+            headshots.discard(event["t"])
+    return sorted(events, key=lambda event: event["t"])
 
 
 def _outplayed_events(clip: dict) -> list:
@@ -78,10 +89,15 @@ def _outplayed_events(clip: dict) -> list:
     start, end = clip.get("startTime"), clip.get("endTime")
     if clip.get("type") != "replay" or not (_number(start) and _number(end)):
         return []
-    return _timed_events(end - start, (
-        (event["type"].casefold(), event["time"] / 1000)
-        for event in clip["events"] if _number(event.get("time"))
-    ))
+    markers = []
+    for event in clip["events"]:
+        if not _number(event.get("time")):
+            continue
+        kind, t = event["type"].casefold(), event["time"] / 1000
+        markers.append((kind, t))
+        if kind == "kill" and (event.get("headshot") is True or event.get("isHeadshot") is True):
+            markers.append(("headshot", t))
+    return _timed_events(end - start, markers)
 
 
 def _outplayed(backup: Path):

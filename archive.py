@@ -14,6 +14,7 @@ import threading
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from cuts import plan
 
 try:
     import metadata
@@ -195,10 +196,12 @@ def _clip(row):
     result["analyzed"] = False
     result["sampled"] = bool(row["analysis"])
     result["vision"] = {}
+    result["rating"] = None
     result["pending"] = False
     if row["analysis"]:
         analysis = json.loads(row["analysis"])
         result["analyzed"] = analysis.get("complete", False)
+        result["rating"] = analysis.get("rating")
         for key, label in analysis["labels"].items():
             if key in edits or result[key] not in ("", None):
                 continue
@@ -206,6 +209,9 @@ def _clip(row):
                 result["pending"] = True
                 continue
             result["vision"][key] = result[key] = label["value"]
+    if result["events"] and not result["analyzed"]:
+        suggestions = plan(result["game"], result["duration"], result["events"])
+        result["rating"] = max((cut["rating"] for cut in suggestions), default=None)
     return result
 
 

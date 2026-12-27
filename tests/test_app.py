@@ -127,6 +127,29 @@ class HTTPTests(unittest.TestCase):
         self.assertIsNone(response["clip"]["kills"])
         self.assertEqual(response["cuts"], [])
 
+    def test_modes_and_validated_audio_and_ranges(self):
+        self.assertEqual(self.api("/api/status")["version"], "0.2.0")
+        choices = self.api(f"/audio-options/{self.clip_id}")
+        self.assertEqual([o["index"] for o in choices], [0])
+        for mode in ("full", "highlights", "clutch"):
+            result = self.api("/api/cuts", {"id": self.clip_id, "mode": mode})
+            self.assertEqual(result["cuts"], [])
+        self.request("/api/cuts", {"id": self.clip_id, "mode": ["bad"]}, expected=400)
+        base = {"id": self.clip_id, "start": 0, "end": 1.9, "limit": 10, "audio": 0}
+        self.request("/api/export", dict(base, normalize=1), expected=400)
+        for invalid in ([], [True], [{"start": 0, "end": 2.5}],
+                        [{"start": 0, "end": .9}, {"start": .5, "end": 1.5}]):
+            self.request("/api/export", dict(base, ranges=invalid), expected=400)
+        base.update(normalize=True, ranges=[{"start": 0, "end": .5}, {"start": 1.4, "end": 1.9}])
+        job = self.api("/api/export", base)
+        deadline = time.monotonic() + 15
+        while job["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(.05)
+            job = self.api("/api/status")["job"]
+        self.assertEqual(job["state"], "done", job)
+        from archive import _duration
+        self.assertAlmostEqual(_duration(Path(job["path"]), job["size"]), 1, delta=.08)
+
     def test_stream_and_seek(self):
         path = f"/video/{self.clip_id}"
         video = self.video.read_bytes()

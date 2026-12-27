@@ -24,7 +24,8 @@ from media import Media
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-PORT = 17867
+VERSION = "0.2.0"
+PORT = 17868
 
 
 def reveal(path: Path):
@@ -106,7 +107,7 @@ class Server(ThreadingHTTPServer):
 
     def status(self):
         with self.lock:
-            return {"app": "Clip Archive", "scanning": self.scanning, "error": self.error,
+            return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "revision": self.revision, "job": self.job.copy(),
                     "analysis": self.analysis.status()}
 
@@ -142,10 +143,25 @@ class Server(ThreadingHTTPServer):
             if self.job.get("state") == "running":
                 raise ValueError("正在导出上一个片段，请稍候。")
             for key in ("start", "end", "limit", "audio"):
-                if type(options.get(key)) not in (int, float):
+                if type(options.get(key)) not in (int, float) or not -1 <= options[key] <= 10**8:
                     raise ValueError("导出参数无效。")
             if type(options["audio"]) is not int or type(options["limit"]) is not int:
                 raise ValueError("音轨或文件大小无效。")
+            if type(options.get("normalize", False)) is not bool:
+                raise ValueError("音量均衡选项无效。")
+            ranges = options.get("ranges")
+            if ranges is not None:
+                if not isinstance(ranges, list) or not 1 <= len(ranges) <= 16:
+                    raise ValueError("请选择 1 至 16 个时间段。")
+                last = options["start"]
+                for part in ranges:
+                    if not isinstance(part, dict) or any(type(part.get(k)) not in (int, float)
+                                                        for k in ("start", "end")):
+                        raise ValueError("选段参数无效。")
+                    start, end = part["start"], part["end"]
+                    if not (0 <= last <= start < end <= options["end"] and end-start >= .099999):
+                        raise ValueError("时间段不能重叠或超出选区。")
+                    last = end
             self.job = {"id": clip["id"], "title": clip["title"], "progress": 0, "state": "running"}
             threading.Thread(target=self._export, args=(clip, options), daemon=False).start()
             return self.job.copy()
@@ -156,7 +172,8 @@ class Server(ThreadingHTTPServer):
                 self.job["progress"] = value
         try:
             path = self.media.export(clip, options["start"], options["end"], options["limit"],
-                                     progress, options["audio"])
+                                     progress, options["audio"], normalize=options.get("normalize", False),
+                                     ranges=options.get("ranges"))
             with self.lock:
                 self.job.update(state="done", path=str(path), size=path.stat().st_size, progress=1)
         except Exception as exc:
@@ -251,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library":
             return self.send_json(dict(server.status(), clips=server.archive.clips(),
                                        roots=server.archive.roots(), exports=str(server.media.exports)))
-        match = re.fullmatch(r"/(video|poster|thumb|tracks)/([^/]+)", path)
+        match = re.fullmatch(r"/(video|poster|thumb|tracks|audio-options)/([^/]+)", path)
         if match:
             kind, key = match.groups()
             clip = self.clip(key)
@@ -259,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(Path(clip["path"]), "video/mp4")
             if kind == "tracks":
                 return self.send_json(server.media.tracks(clip))
+            if kind == "audio-options":
+                return self.send_json(server.media.audio_options(clip))
             method = server.media.poster if kind == "poster" else server.media.thumbnail
             return self.send_file(method(clip), "image/jpeg")
         raise FileNotFoundError
@@ -294,8 +313,11 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         clip = self.clip(body.get("id"))
         if path == "/api/cuts":
+            mode = body.get("mode", "full")
+            if mode not in ("full", "highlights", "clutch"):
+                raise ValueError("请选择有效的剪辑模式。")
             return suggestions(clip, server.archive.analysis(clip["id"]),
-                               body.get("before", 4), body.get("after", 1.5))
+                               body.get("before", 4), body.get("after", 1.5), mode)
         if path == "/api/edit":
             result = server.archive.update(clip["id"], body.get("fields"))
             if result is None:

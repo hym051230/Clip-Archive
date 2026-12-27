@@ -48,9 +48,11 @@ class TestSuggestions(unittest.TestCase):
         detected = [event("kill", 10.3), event("assist", 21.2), event("victory", 35.3),
                     event("kill", 51, .2), event("kill", 55, .97)]
         merged, warnings = autoclip.reconcile(clip, detected)
-        self.assertEqual([(e["t"], e["origin"]) for e in merged],
+        self.assertEqual([(e["t"], e["origin"]) for e in merged if e["kind"] == "kill"],
                          [(10, "both"), (47, "recorder"), (55, "vision")])
-        self.assertLess(merged[1]["score"], .92)
+        self.assertEqual([(e["kind"], e["t"]) for e in merged if e["kind"] != "kill"],
+                         [("victory", 35.3)])
+        self.assertLess(merged[2]["score"], .92)
         self.assertTrue(warnings)
         self.assertEqual(len(warnings), len(set(warnings)))
 
@@ -77,9 +79,10 @@ class TestSuggestions(unittest.TestCase):
         clip = {"game": "r6", "duration": 10, "kills": None}
         recognizer = Mock()
         recognizer.predict.side_effect = lambda *_: {}
-        with patch("autoclip.R6Detector", return_value=detector), patch(
+        with patch("autoclip.FightDetector") as context, patch("autoclip.R6Detector", return_value=detector), patch(
             "autoclip.samples", side_effect=lambda _: ((t, object()) for t in range(10))
         ):
+            context.return_value.events.return_value = []
             out = autoclip.analyze(clip, recognizer, Mock())
             self.assertEqual(out["labels"]["kills"]["value"], 1)
             self.assertTrue(out["labels"]["kills"]["auto"])
@@ -257,6 +260,28 @@ class TestAnalysisStore(unittest.TestCase):
         candidate = self.archive.analysis(clip["id"])["labels"]["character"]
         self.assertEqual(candidate["value"], "Wraith")
         self.assertFalse(candidate["auto"])
+
+    def test_priority_during_long_analysis_resumes_at_next_frame(self):
+        slow = self.add("slow", character="Loba", map="A")
+        fast = self.add("fast", character="Loba", map="A", kills=0)
+        queue = self.queue()
+        order = []
+
+        def stream(clip, recognizer, progress):
+            order.append(clip["id"])
+            if clip["id"] == slow["id"]:
+                queue.start(fast["id"])
+                progress(.5)
+                self.assertEqual(queue.status()["id"], slow["id"])
+                self.assertEqual(queue.status()["progress"], .5)
+                order.append("resumed")
+            return result()
+
+        with patch("autoclip.analyze", side_effect=stream):
+            queue.start()
+            self.run_worker()
+        self.assertEqual(order, [slow["id"], fast["id"], "resumed"])
+        self.assertEqual(queue.status()["failed"], 0)
 
     def test_priority_added_while_draining_the_last_request(self):
         a, b = [self.add(name, character="Loba", map="A", kills=0) for name in ("a", "b")]

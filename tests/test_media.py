@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import imageio_ffmpeg
+import numpy as np
 
 from media import Media
 
@@ -26,6 +27,11 @@ def clip_for(path):
     stat = path.stat()
     return dict(id="abc", path=str(path), size=stat.st_size, mtime=stat.st_mtime,
                 duration=3, game="apex", title='测试 / clip : "1"')
+
+
+def pcm(path):
+    raw = ffmpeg("-i", str(path), "-vn", "-ac", "1", "-ar", "12000", "-f", "f32le", "-")
+    return np.frombuffer(raw, dtype="<f4")
 
 
 class MediaTests(unittest.TestCase):
@@ -130,4 +136,120 @@ class MediaTests(unittest.TestCase):
             commands = [call.args[0] for call in encode.call_args_list]
             rates = [int(cmd[cmd.index("-maxrate") + 1][:-1]) for cmd in commands]
             self.assertLess(rates[1], rates[0])
+        self.assertEqual(list(self.media.exports.iterdir()), [])
+
+    def test_join_cuts_and_sync_selected_audio(self):
+        # Black / gray / white with pitch changes at the same two transitions.
+        # Drop all of the middle second, including its unrelated sound.
+        source = self.root / "three.mp4"
+        ffmpeg(
+            "-f", "lavfi", "-i", "color=black:s=160x90:r=30:d=3,"
+            "drawbox=color=gray:t=fill:enable='gte(t,1)',drawbox=color=white:t=fill:enable='gte(t,2)'",
+            "-f", "lavfi", "-i", "sine=frequency=120:duration=3",
+            "-f", "lavfi", "-i", "aevalsrc='0.15*sin(2*PI*t*if(lt(t,1),440,if(lt(t,2),640,880)))':d=3",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a", "aac",
+            "-metadata:s:a:0", "handler_name=Mic (personal device)",
+            "-metadata:s:a:1", "handler_name=Game Audio", str(source),
+        )
+        before = source.read_bytes()
+        clip = clip_for(source)
+        options = self.media.audio_options(clip)
+        self.assertNotIn("personal device", str(options))
+        self.assertEqual([o["index"] for o in options if o["recommended"]], [1])
+        self.assertIn("麦克风", options[0]["label"])
+        sections = [{"start": .2, "end": .9}, {"start": 2.1, "end": 2.9}]
+        for normalize in [True, False]:
+            progress = []
+            result = self.media.export(clip, .1, 3, 10, progress.append, 1,
+                                       normalize=normalize, ranges=sections)
+            self.assertEqual(progress, sorted(progress))
+            self.assertEqual((progress[0], progress[-1]), (0, 1))
+            self.assertLessEqual(result.stat().st_size, 10_000_000)
+            self.assertEqual(len(self.media.tracks(clip_for(result))), 1)
+            frames = ffmpeg("-i", str(result), "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-")
+            self.assertAlmostEqual(len(frames) / 30, 1.5, delta=.04)
+            self.assertTrue(all(v < 30 for v in frames[:21]))
+            self.assertTrue(all(v > 225 for v in frames[21:]))
+            signal = pcm(result)
+            self.assertAlmostEqual(len(signal) / 12000, 1.5, delta=.04)
+            for start, end, hz in ((.04, .68, 440), (.72, 1.46, 880)):
+                part = signal[round(start * 12000):round(end * 12000)]
+                crossings = np.count_nonzero((part[:-1] < 0) & (part[1:] >= 0))
+                self.assertAlmostEqual(crossings / (end - start), hz, delta=8)
+            self.assertGreater(np.std(signal[8100:8700]), .02)
+        self.assertEqual(before, source.read_bytes())
+
+    def test_joined_mute_and_source_without_audio(self):
+        sections = [{"start": 0, "end": .5}, {"start": 2.5, "end": 3}]
+        muted = self.media.export(self.clip, 0, 3, 10, lambda _: None, -1,
+                                  normalize=True, ranges=sections)
+        self.assertEqual(self.media.audio_options(clip_for(muted)), [])
+        silent = dict(clip_for(muted), duration=1)
+        joined = self.media.export(silent, 0, 1, 10, lambda _: None, normalize=True,
+                                   ranges=[{"start": .1, "end": .4}, {"start": .6, "end": .9}])
+        self.assertEqual(self.media.tracks(clip_for(joined)), [])
+        frames = ffmpeg("-i", str(joined), "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-")
+        self.assertAlmostEqual(len(frames) / 30, .6, delta=.04)
+
+    def test_many_off_grid_intervals_do_not_insert_silence(self):
+        parts = [dict(start=i*.18 + .014, end=i*.18 + .119) for i in range(16)]
+        output = self.media.export(self.clip, 0, 3, 10, lambda _: None, 1, ranges=parts)
+        samples = pcm(output)
+        self.assertAlmostEqual(len(samples) / 12000, .105 * len(parts), delta=.025)
+        # A stereo sine should not contain any silent 4 ms windows at the joins.
+        for i in range(48, len(samples) - 240, 48):
+            self.assertGreater(np.std(samples[i:i+48]), .015)
+        with self.assertRaises(ValueError):
+            self.media.export(self.clip, 0, 3, 10, lambda _: None,
+                              ranges=parts + [{"start": 2.85, "end": 3}])
+
+    def test_normalization_quiet_and_loud(self):
+        source = self.root / "levels.mp4"
+        ffmpeg("-i", str(self.video), "-filter_complex", "[0:a:0]volume=0.08[quiet];[0:a:0]volume=2[loud]",
+               "-map", "0:v", "-map", "[quiet]", "-map", "[loud]", "-c:v", "copy", "-c:a", "aac",
+               str(source))
+        clip = clip_for(source)
+        for normalize in (False, True):
+            levels = []
+            for index in (0, 1):
+                out = self.media.export(clip, 0, 3, 10, lambda _: None, index, normalize=normalize)
+                samples = pcm(out)
+                self.assertAlmostEqual(len(samples) / 12000, 3, delta=.04)
+                self.assertLess(float(np.max(np.abs(samples))), 1.)
+                levels.append(20 * np.log10(float(np.std(samples))))
+            if normalize:
+                self.assertLess(abs(levels[1] - levels[0]), 2)
+                self.assertGreater(min(levels), -24)
+            else:
+                self.assertGreater(levels[1] - levels[0], 22)
+
+    def test_anonymous_medal_stems_and_silent_placeholders(self):
+        source = self.root / "multi.mp4"
+        ffmpeg(
+            "-i", str(self.video), "-f", "lavfi", "-i",
+            "aevalsrc=0.2*sin(2*PI*330*t)|0.2*sin(2*PI*550*t):s=48000:d=3",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=3",
+            "-filter_complex", "[1:a][0:a:0]amix=inputs=2[mix]",
+            "-map", "0:v", "-map", "[mix]", "-map", "1:a", "-map", "2:a",
+            "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", str(source),
+        )
+        clip = dict(clip_for(source), source="Medal")
+        options = self.media.audio_options(clip)
+        self.assertEqual([o["index"] for o in options if o["recommended"]], [1])
+        for option, role in zip(options, ("混音", "疑似游戏", "静音", "疑似语音")):
+            self.assertIn(role, option["label"])
+            self.assertTrue(option["reason"])
+        self.assertFalse(any(o["recommended"] for o in self.media.audio_options(self.clip)))
+
+    def test_reject_invalid_intervals(self):
+        for sections in [
+            [], {}, [None], [{"start": True, "end": 2}], [{"start": 1, "end": float("nan")}],
+            [{"start": 0, "end": 1}], [{"start": 1, "end": 2.5}], [{"start": 1, "end": 1.01}],
+            [{"start": 1, "end": 1.5}, {"start": .5, "end": 1}],
+            [{"start": .5, "end": 1.5}, {"start": 1, "end": 2}],
+        ]:
+            with self.subTest(sections=sections), self.assertRaises(ValueError):
+                self.media.export(self.clip, .5, 2, 10, lambda _: None, ranges=sections)
+        with self.assertRaises(ValueError):
+            self.media.export(self.clip, 0, 3, 10, lambda _: None, normalize=1)
         self.assertEqual(list(self.media.exports.iterdir()), [])

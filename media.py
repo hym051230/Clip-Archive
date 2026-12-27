@@ -2,15 +2,17 @@
 
 from functools import lru_cache
 import hashlib
-import math
 from pathlib import Path
 import re
 import subprocess
 import threading
+import time
 from typing import Callable, Optional
 from uuid import uuid4
 
+import av
 import imageio_ffmpeg
+import numpy as np
 
 
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -40,6 +42,103 @@ def _audio_tracks(path: str, mtime: float, size: int) -> tuple:
     return tuple(tracks)
 
 
+def _audio_role(stream):
+    # Convert the handful of known stream tags to generic labels. Device names
+    # and arbitrary metadata may contain a player's real name.
+    tags = " ".join(stream.metadata.get(k, "") for k in ("handler_name", "title")).casefold()
+    mic = bool(re.search(r"\b(?:mic|micphone|microphone|voice|chat|discord|communications)\b|麦克风|语音", tags))
+    game = bool(re.search(r"\b(?:game|gameplay|gameaudio)\b|游戏", tags))
+    system = bool(re.search(r"\b(?:system|desktop|speakers|headphones)\b|系统|桌面", tags))
+    if re.search(r"\b(?:mix|mixed|master|all audio|combined)\b|混音", tags) or (mic and (game or system)):
+        return "混音"
+    return "麦克风 / 语音" if mic else "游戏" if game else "系统声音" if system else ""
+
+
+def _sample_audio(container, streams, duration):
+    """Compare up to three short windows, aligned by timestamps across tracks."""
+    if not 0 < duration <= 86400 or not 1 <= len(streams) <= 12:
+        return None
+    rate = 12000
+    length = min(duration, 1.25)
+    offsets = [0.] if duration <= 4 else [(duration - length) * f for f in (.15, .5, .85)]
+    width = int(rate * length)
+    samples = np.zeros((len(streams), 2, width * len(offsets)), dtype=np.float32)
+    start = (container.start_time or 0) / av.time_base
+    index = {s.index: i for i, s in enumerate(streams)}
+    deadline = time.monotonic() + 1.5
+    for window, offset in enumerate(offsets):
+        t = start + offset
+        container.seek(int(t / streams[0].time_base), stream=streams[0])
+        converters = [av.AudioResampler(format="fltp", layout="stereo", rate=rate) for _ in streams]
+        for count, packet in enumerate(container.demux(streams)):
+            if count >= 1800 or time.monotonic() > deadline:
+                return None
+            if packet.pts is not None and float(packet.pts * packet.time_base) > t + length + .15:
+                break
+            i = index[packet.stream.index]
+            for raw in packet.decode():
+                for frame in converters[i].resample(raw):
+                    if frame.time is None:
+                        continue
+                    pos = round((frame.time - t) * rate)
+                    lo, hi = max(0, pos), min(width, pos + frame.samples)
+                    if hi > lo:
+                        base = window * width
+                        samples[i, :, base + lo:base + hi] = frame.to_ndarray()[:, lo-pos:hi-pos]
+    return samples
+
+
+@lru_cache(maxsize=256)
+def _audio_hints(path, mtime, size, duration, source, count):
+    # Cache classifications only. PCM and the raw metadata never leave this call.
+    roles = [""] * count
+    silent = set()
+    try:
+        with av.open(path, options={"protocol_whitelist": "file"}) as container:
+            streams = list(container.streams.audio)
+            if count == len(streams) and count:
+                roles = [_audio_role(s) for s in streams]
+                samples = _sample_audio(container, streams, duration)
+                if samples is not None and samples.shape[-1]:
+                    levels = np.sqrt(np.mean(samples**2, axis=(1, 2)))
+                    silent = {i for i, rms in enumerate(levels) if rms < .0003}
+                    if source == "Medal" and count >= 3 and not roles[0] and 0 not in silent:
+                        # A true stereo component correlated with the first
+                        # track is a possible game stem. Reject ambiguous ties.
+                        corr = np.mean(samples * samples[0], axis=(1, 2)) / np.maximum(levels * levels[0], 1e-12)
+                        side = np.std(samples[:, 0] - samples[:, 1], axis=1) / np.maximum(levels, 1e-9)
+                        candidates = [i for i in range(1, count) if i not in silent
+                                      and corr[i] > .4 and side[i] > .12]
+                        if len(candidates) == 1 and not roles[candidates[0]]:
+                            roles[0] = "疑似混音"
+                            roles[candidates[0]] = "疑似游戏"
+                        for i in range(1, count):
+                            if not roles[i] and i not in silent and side[i] < .04:
+                                roles[i] = "疑似语音"
+    except (av.error.FFmpegError, OSError, ValueError, IndexError, TypeError, OverflowError):
+        # Optional probing must never prevent selecting a track by its index.
+        pass
+    candidates = [i for i, role in enumerate(roles) if role == "游戏" and i not in silent]
+    if not candidates:
+        candidates = [i for i, role in enumerate(roles) if role == "疑似游戏" and i not in silent]
+    hints = []
+    for i, role in enumerate(roles):
+        if i in silent:
+            role, reason = "采样近静音", "短时采样未听到明显声音，其他时段仍可能有声。"
+        elif role == "疑似游戏":
+            reason = "立体声与首轨混音高度相关，可能仍有语音，请试听确认。"
+        elif role == "疑似混音":
+            reason = "与其他音轨的信号重合，可能包含语音。"
+        elif role == "疑似语音":
+            reason = "左右声道几乎相同，可能是麦克风或聊天声。"
+        elif role:
+            reason = f"录制标签指向{role}，分享前请确认是否含语音。"
+        else:
+            role, reason = "未识别", "没有足够证据判断声源，请试听确认。"
+        hints.append((role, reason, candidates == [i]))
+    return tuple(hints)
+
+
 def _medal_cover(video: Path) -> Optional[Path]:
     for folder in video.parents:
         if folder.name.casefold() == "clips" and folder.parent.name.casefold() == "medal":
@@ -54,7 +153,7 @@ def _medal_cover(video: Path) -> Optional[Path]:
     return None
 
 
-def _filters(kbps: int) -> str:
+def _filters(kbps: int) -> tuple[str, str]:
     # Spend available bits on detail at lower rates and motion at higher rates.
     for threshold, width, height, fps in (
         (5500, 1920, 1080, 60), (3000, 1280, 720, 60), (1450, 1280, 720, 30),
@@ -62,10 +161,68 @@ def _filters(kbps: int) -> str:
     ):
         if kbps >= threshold:
             return (
-                f"fps='min(source_fps,{fps})',"
+                f"fps='min(source_fps,{fps})'",
                 f"scale='min(iw,{width})':'min(ih,{height})':"
                 "force_original_aspect_ratio=decrease:force_divisible_by=2"
             )
+
+
+def _sections(start, end, ranges):
+    if ranges is None:
+        return [(start, end)]
+    if not isinstance(ranges, list) or not 1 <= len(ranges) <= 16:
+        raise ValueError("每次可导出 1 至 16 段。")
+    parts = []
+    previous = start
+    for item in ranges:
+        if not isinstance(item, dict):
+            raise ValueError("选段格式无效。")
+        a, b = item.get("start"), item.get("end")
+        if (type(a) not in (int, float) or type(b) not in (int, float)
+                or not previous <= a < b <= end or b - a < .1 - 1e-8):
+            raise ValueError("选段须在所选范围内依次排列、互不重叠，且每段至少 0.1 秒。")
+        parts.append((a, b))
+        previous = b
+    return parts
+
+
+def _inputs(path, parts, audio_stream, normalize, video):
+    """Decode the selected span once, regardless of the number of cuts."""
+    origin = parts[0][0]
+    args = ["-ss", f"{origin:.6f}", "-t", f"{parts[-1][1]-origin:.6f}", "-threads", "4", "-i", path]
+    audio = audio_stream >= 0
+    fps, scale = _filters(video)
+    # Normalize the joined sound rather than pumping the level at every cut.
+    loudness = "aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000"
+    if len(parts) == 1:
+        args += ["-map", "0:v:0", "-vf", f"{fps},{scale}"]
+        if audio:
+            args += ["-map", f"0:a:{audio_stream}"]
+            if normalize:
+                args += ["-af", loudness]
+        return args
+
+    # Remove exact gap lengths on the presentation clock. Joining each cut's
+    # rounded video duration with its audio would insert a little silence at
+    # each seam and could trim the end of a long sequence.
+    keep = "+".join(f"gte(t,{a-origin:.6f})*lt(t,{b-origin:.6f})" for a, b in parts)
+    gaps = "+".join(f"gte(PTS,{round((a-origin)*1_000_000)})*{a-prev:.6f}"
+                    for (_, prev), (a, _) in zip(parts, parts[1:]))
+    filters = [f"[0:v:0]{fps},select='{keep}',settb=AVTB,setpts='PTS-({gaps})/TB',{scale}[picture]"]
+    if audio:
+        count = len(parts)
+        filters.append(f"[0:a:{audio_stream}]aresample=48000:async=1:first_pts=0,asplit={count}"
+                       + "".join(f"[y{i}]" for i in range(count)))
+        for i, (a, b) in enumerate(parts):
+            boundary = f"start={a-origin:.6f}:end={b-origin:.6f}"
+            filters.append(f"[y{i}]atrim={boundary},asetpts=PTS-STARTPTS[a{i}]")
+        labels = "".join(f"[a{i}]" for i in range(count))
+        filters.append(f"{labels}concat=n={count}:v=0:a=1" + (f",{loudness}" if normalize else "") + "[sound]")
+    args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters), "-map", "[picture]"]
+    args += ["-fps_mode", "passthrough"]
+    if audio:
+        args += ["-map", "[sound]"]
+    return args
 
 
 def _encode(command: list, seconds: float, progress: Callable[[float], None]):
@@ -99,6 +256,15 @@ class Media:
 
     def tracks(self, clip: dict) -> list[str]:
         return list(_audio_tracks(clip["path"], clip["mtime"], clip["size"]))
+
+    def audio_options(self, clip: dict) -> list[dict]:
+        tracks = self.tracks(clip)
+        if not tracks:
+            return []
+        hints = _audio_hints(clip["path"], clip["mtime"], clip["size"],
+                             clip.get("duration") or 0, clip.get("source"), len(tracks))
+        return [{"index": i, "label": f"音轨 {i+1} · {role}", "reason": reason,
+                 "recommended": recommended} for i, (role, reason, recommended) in enumerate(hints)]
 
     def thumbnail(self, clip: dict) -> Path:
         source = Path(clip["path"])
@@ -146,21 +312,26 @@ class Media:
     def export(
         self, clip: dict, start: float, end: Optional[float], limit_mb: int,
         progress: Callable[[float], None], audio_stream: int = 0,
+        *, normalize: bool = False, ranges: Optional[list[dict]] = None,
     ) -> Path:
-        """Trim to [start, end) seconds. Audio streams are zero-based, -1 mutes."""
+        """Join selected intervals within [start, end). Stream -1 mutes the output."""
         if limit_mb not in _LIMITS:
             raise ValueError("请选择支持的文件大小上限。")
         duration = float(clip.get("duration") or 0)
         end = duration if end is None else end
-        if (not math.isfinite(start) or not math.isfinite(end) or start < 0
-                or end - start < 0.1 or (duration > 0 and end > duration + 0.1)):
+        if (type(start) not in (int, float) or type(end) not in (int, float)
+                or not 0 <= start < end <= 2**53 or end - start < .1 - 1e-8
+                or (duration > 0 and end > duration + 0.1)):
             raise ValueError("请选择视频内至少 0.1 秒的片段。")
+        parts = _sections(start, end, ranges)
+        if type(normalize) is not bool:
+            raise ValueError("响度参数无效。")
         if not Path(clip["path"]).is_file():
             raise FileNotFoundError("找不到原录像，请重新扫描。")
         tracks = self.tracks(clip) if audio_stream != -1 else []
-        if not isinstance(audio_stream, int) or not -1 <= audio_stream < max(1, len(tracks)):
+        if type(audio_stream) is not int or not -1 <= audio_stream < max(1, len(tracks)):
             raise ValueError("所选音轨不存在。")
-        seconds = end - start
+        seconds = sum(b - a for a, b in parts)
         max_bytes = limit_mb * 1_000_000
         # Reserve space for MP4 tables, packet overhead and encoder variation.
         budget = int(max_bytes * 8 * 0.92 / seconds / 1000)
@@ -177,15 +348,16 @@ class Media:
         progress(0.0)
         try:
             for attempt in range(2):
-                command = _command() + [
-                    "-progress", "pipe:1", "-ss", str(start), "-threads", "4", "-i", clip["path"],
-                    "-t", str(seconds), "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1",
-                    "-vf", _filters(video), "-c:v", "libx264", "-preset", "veryfast",
+                command = _command() + ["-progress", "pipe:1"]
+                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video)
+                command += [
+                    "-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
+                    "-map_chapters", "-1", "-c:v", "libx264", "-preset", "veryfast",
                     "-threads", "6", "-pix_fmt", "yuv420p", "-crf", "19",
                     "-maxrate", f"{video}k", "-bufsize", f"{video}k",
                 ]
                 if audio:
-                    command += ["-map", f"0:a:{audio_stream}", "-c:a", "aac", "-ac", "2",
+                    command += ["-c:a", "aac", "-ac", "2",
                                 "-ar", "48000", "-b:a", f"{audio}k"]
                 else:
                     command += ["-an"]

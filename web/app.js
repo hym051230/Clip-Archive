@@ -131,7 +131,7 @@ function card(c) {
       <span class="still">
         <img loading="lazy" decoding="async" src="${imageUrl(c,'thumb')}" alt="">
         <span class="source-tag">${sourceIcon(c)}${esc(c.source)}</span>
-        <span class="duration">${Object.keys(c.vision||{}).length?icon('bolt'):''}${time(c.duration)}</span>
+        <span class="duration">${c.rating!=null?`<em class="rating">${c.rating} 分</em>`:''}${Object.keys(c.vision||{}).length?icon('bolt'):''}${time(c.duration)}</span>
         <span class="play-on-hover">${icon('play')}</span>
       </span>
       <span class="caption">
@@ -157,6 +157,7 @@ function draw() {
     return terms.every(t=>tags.includes(t));
   });
   const sorts = {
+    rating:(a,b)=>(b.rating??-1)-(a.rating??-1),
     oldest:(a,b)=>a.mtime-b.mtime, kills:(a,b)=>(b.kills??-1)-(a.kills??-1),
     longest:(a,b)=>b.duration-a.duration, shortest:(a,b)=>a.duration-b.duration, size:(a,b)=>b.size-a.size
   };
@@ -306,7 +307,7 @@ function openClip(id, trim) {
     $(key+'s').replaceChildren(...values.map(v=>new Option(v,v)));
   }
   $('reveal').title=c.path;
-  $('audio').replaceChildren(new Option('默认音轨','0'), new Option('静音','-1'));
+  resetAudio();
   $('limit').value = localStorage.getItem('limit') || '10';
   setHeart();
   selectedEnd=null;
@@ -318,17 +319,13 @@ function openClip(id, trim) {
   resetTime();
   initCuts();
   if (!trim) player.play().catch(()=>{});
-  fetch('/tracks/'+id).then(r=>r.json()).then(tracks=>{
-    if (active?.id!==id || !Array.isArray(tracks)) return;
-    const muted = $('audio').value==='-1';
-    $('audio').replaceChildren(...tracks.map((s,i)=>new Option(s,String(i))), new Option('静音','-1'));
-    if (muted) $('audio').value='-1';
-  }).catch(()=>{});
+  loadAudio(id);
   showJob();
 }
 $('editor').onclose=()=>{
   waiting=null;
   cutRequest++;
+  clearSelection();
   active=null;
   player.pause();
   player.removeAttribute('src');
@@ -351,7 +348,7 @@ function resetTime() {
   setTime('start',0,false);
 }
 function setTime(key, value, seek=true) {
-  all('#cuts .picked').forEach(b=>b.classList.remove('picked'));
+  clearSelection();
   const max=Number($('end').max);
   const start = key==='start';
   const lower = start ? 0 : Number($('start').value)+.1;
@@ -374,20 +371,90 @@ for(const [key,range] of [['start','inPoint'],['end','outPoint']]){
 $('markIn').onclick=()=>setTime('start',player.currentTime,false);
 $('markOut').onclick=()=>setTime('end',player.currentTime,false);
 $('allTime').onclick=resetTime;
+let selectedCut=null, previewIndex=-1, mode='full', trackOptions=[], trackTouched=false, previewFrame=null;
+function renderAudio() {
+  const option=trackOptions.find(o=>o.index===Number($('audio').value));
+  const muted=$('audio').value==='-1';
+  $('normalize').disabled=muted;
+  $('trackInfo').textContent=muted?'导出时移除所有声音。':
+    (option?.reason || '正在分析音轨…')+' 预览使用原片默认音轨。';
+}
+function resetAudio() {
+  trackOptions=[];
+  trackTouched=false;
+  $('audio').replaceChildren(new Option('默认音轨','0'),new Option('静音','-1'));
+  $('normalize').checked=localStorage.getItem('normalize')!=='off';
+  renderAudio();
+}
+async function loadAudio(id) {
+  try {
+    const r=await fetch('/audio-options/'+id);
+    if(!r.ok) throw Error();
+    const tracks=await r.json();
+    if(active?.id!==id) return;
+    const preferred=tracks.find(t=>t.recommended);
+    const value=trackTouched?$('audio').value:String(preferred?.index??tracks[0]?.index??-1);
+    trackOptions=tracks;
+    const items=tracks.map(t=>new Option(`${t.label}${t.recommended?' · 推荐':''}`,String(t.index)));
+    $('audio').replaceChildren(...items,new Option('静音','-1'));
+    $('audio').value=items.length?value:'-1';
+    renderAudio();
+  } catch {
+    if (active?.id===id) $('trackInfo').textContent='无法辨别音轨，请检查原片或选择静音。';
+  }
+}
+$('audio').onchange=()=>{trackTouched=true;renderAudio();};
+$('normalize').onchange=()=>localStorage.setItem('normalize',$('normalize').checked?'on':'off');
+function clearSelection() {
+  selectedCut=null;
+  $('slices').replaceChildren();
+  $('selection').hidden=false;
+  $('cutDetail').hidden=true;
+  all('#cuts .picked').forEach(b=>b.classList.remove('picked'));
+  stopPreview();
+}
+function stopPreview() {
+  selectedEnd=null;
+  previewIndex=-1;
+  if(previewFrame!==null) cancelAnimationFrame(previewFrame);
+  previewFrame=null;
+}
+function previewTick() {
+  if(selectedEnd===null) return;
+  if(player.currentTime>=selectedEnd && !player.seeking) {
+    const next=selectedCut?.ranges[previewIndex+1];
+    if(!next) {player.pause();stopPreview();return;}
+    previewIndex++;
+    selectedEnd=next.end;
+    player.currentTime=next.start;
+  }
+  if(!player.paused) previewFrame=requestAnimationFrame(previewTick);
+}
+player.onplaying=()=>{
+  if(selectedEnd!==null && previewFrame===null) previewTick();
+};
+player.onpause=()=>{
+  if(previewFrame!==null) cancelAnimationFrame(previewFrame);
+  previewFrame=null;
+};
+player.onended=stopPreview;
 $('preview').onclick=()=>{
-  player.currentTime=Number($('start').value);
-  selectedEnd=Number($('end').value);
-  player.play().catch(()=>toast('无法预览此片段'));
+  stopPreview();
+  previewIndex=0;
+  const first=selectedCut?.ranges[0];
+  player.currentTime=first?.start??Number($('start').value);
+  selectedEnd=first?.end??Number($('end').value);
+  player.play().then(()=>{
+    if(previewFrame===null) previewTick();
+  }).catch(()=>{stopPreview();toast('无法预览此片段');});
 };
 player.ontimeupdate=()=>{
   $('needle').style.left=Math.min(100,100*player.currentTime/(player.duration||1))+'%';
-  if(selectedEnd!==null && player.currentTime>=selectedEnd){
-    player.pause();
-    selectedEnd=null;
-  }
 };
 $('export').onclick=async()=>{
   const body={id:active.id,start:Number($('start').value),end:Number($('end').value),limit:Number($('limit').value),audio:Number($('audio').value)};
+  if(selectedCut?.ranges.length>1) body.ranges=selectedCut.ranges;
+  body.normalize=$('normalize').checked && body.audio!==-1;
   localStorage.setItem('limit',body.limit);
   $('export').disabled=true;
   try {
@@ -495,6 +562,10 @@ let analysisState={state:'idle'}, waiting=null, cutRequest=0;
 const labelNames={character:'角色',map:'地图',kills:'击杀'};
 const inputs={character:'editCharacter',map:'editMap',kills:'editKills'};
 const seconds=n=>`${time(Math.round(n*100)/100)}.${two(Math.round(n*100)%100)}`;
+function activateMode(next) {
+  mode=next;
+  all('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+}
 function initCuts() {
   waiting=null;
   $('cutStatus').textContent='';
@@ -502,18 +573,39 @@ function initCuts() {
   $('suggest').hidden=true;
   $('cutHint').textContent='正在读取选段…';
   $('padding').hidden=active.game!=='r6';
+  $('modes').hidden=active.game!=='apex';
+  activateMode('full');
   $('analyze').disabled=false;
   $('analyze').textContent=active.analyzed?'重新分析':'分析画面';
   loadCuts().catch(handle);
 }
 function applyCut(range, node) {
   player.pause();
-  selectedEnd=null;
   $('end').value=$('end').max;
   setTime('start',range.start,false);
   setTime('end',range.end,false);
   player.currentTime=range.start;
+  selectedCut=range;
+  const pieces=range.ranges;
+  const skip=range.end-range.start-range.kept;
+  if (pieces.length>1) {
+    $('selection').hidden=true;
+    $('length').textContent=`${pieces.length} 段 · ${range.kept.toFixed(2)} 秒`;
+    for (const piece of pieces) {
+      const slice=document.createElement('div');
+      const duration=Number($('end').max)||1;
+      slice.style.left=100*piece.start/duration+'%';
+      slice.style.width=100*(piece.end-piece.start)/duration+'%';
+      slice.title=`${seconds(piece.start)} – ${seconds(piece.end)}`;
+      $('slices').append(slice);
+    }
+  }
+  const detail=[...range.tags];
+  if(skip>.05) detail.push(`跳过 ${skip.toFixed(1)} 秒空档，手动调整后改为连续选段`);
+  $('cutDetail').textContent=detail.join('　·　');
+  $('cutDetail').hidden=!detail.length;
   all('#cuts button').forEach(b=>b.classList.toggle('picked',b===node));
+  node.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function showLabels(data) {
   const holder=$('suggest');
@@ -548,7 +640,7 @@ function showLabels(data) {
 }
 async function loadCuts(pick=false) {
   const seq=++cutRequest;
-  const data=await api('cuts',{id:active.id,before:Number($('before').value),after:Number($('after').value)});
+  const data=await api('cuts',{id:active.id,mode,before:Number($('before').value),after:Number($('after').value)});
   if(seq!==cutRequest || active?.id!==data.clip.id) return;
   for (const [key,field] of Object.entries(inputs)) {
     if ($(field).value===String(active[key]??'')) $(field).value=data.clip[key]??'';
@@ -558,24 +650,40 @@ async function loadCuts(pick=false) {
   $('cuts').replaceChildren();
   const ranges=data.cuts.filter(c=>c.end-c.start>=.1);
   for (const cut of ranges){
+    if(!cut.ranges){$('cutHint').textContent='请重新启动新版 Clip Archive。';return;}
     const b=document.createElement('button');
     b.className='range';
-    b.innerHTML=`<b>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(cut.reason)}</span>`;
+    b.innerHTML=`<b><em class="rating" title="高光评分，满分 100">${cut.rating} 分</em>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(cut.reason)}</span>`;
+    b.title=[...(cut.tags||[]),`成片 ${cut.kept.toFixed(2)} 秒`].join(' · ');
     b.onclick=()=>applyCut(cut,b);
     $('cuts').append(b);
   }
   if(pick && ranges.length){
-    const best=ranges.reduce((a,b)=>b.kills>a.kills?b:a);
+    const best=ranges.reduce((a,b)=>b.rating>a.rating?b:a);
     applyCut(best,$('cuts').children[ranges.indexOf(best)]);
+  } else if (selectedCut) {
+    const i=ranges.findIndex(c=>JSON.stringify(c.ranges)===JSON.stringify(selectedCut.ranges));
+    if(i>=0) $('cuts').children[i].classList.add('picked');
   }
   $('cutStatus').textContent=ranges.length?`${ranges.length} 段`:'';
   $('analyze').textContent=active.analyzed?'重新分析':'分析画面';
-  const basic=active.game==='r6'?'间隔不超过 8 秒的连杀合并为一段。':'从首次伤害追踪到交战结束，保留中途前压。';
-  const hint=ranges.length?basic+' 点击选段可调整。':
-    active.analyzed?'未识别到可靠的战斗选段，可以手动标记起止点。':'没有可用的录制标记，点击「分析画面」查找战斗。';
+  const basics={
+    full:'从首次伤害追踪到交战结束，保留中途前压。',
+    highlights:'保留交火和击杀前后，跳过长时间空档。',
+    clutch:'按高光评分优先展示连杀、残血等片段。'
+  };
+  const basic=active.game==='r6'?'相隔不超过 8 秒的连杀合并，回合结束时分段。':basics[mode];
+  const hint=ranges.length?basic+(selectedCut?'':' 点击选段可调整。'):
+    active.analyzed?'没有合适的战斗选段，可切换模式或手动标记起止点。':'没有可用的录制标记，点击「分析画面」查找战斗。';
   $('cutHint').textContent=[hint,...(ranges.length?data.warnings:data.warnings.filter(w=>w.includes('排除')))].join(' ');
 }
-for(const key of ['before','after']) $(key).onchange=()=>loadCuts(true).catch(handle);
+function updateMode(next) {
+  activateMode(next);
+  if(selectedCut) resetTime();
+  loadCuts(true).catch(handle);
+}
+for (const b of all('[data-mode]')) b.onclick=()=>updateMode(b.dataset.mode);
+for(const key of ['before','after']) $(key).onchange=()=>updateMode('full');
 $('analyze').onclick=async()=>{
   const id=active.id;
   $('analyze').disabled=true;
