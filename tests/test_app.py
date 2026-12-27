@@ -100,6 +100,25 @@ class HTTPTests(unittest.TestCase):
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
 
+    def test_music_and_montage(self):
+        self.request("/montage.js")
+        self.request("/api/music", {"path": str(self.video)}, expected=400)
+        with patch("app.choose_folder", return_value=""):
+            self.assertTrue(self.api("/api/music", {})["cancelled"])
+        body = dict(preset="selection", ids=[self.clip_id], quality="720", aspect="4:3")
+        draft = self.api("/api/montage-plan", body)
+        self.assertEqual(draft["matched"], 1)
+        self.request("/api/montage", body, expected=400)
+        job = self.api("/api/montage", dict(body, parts=draft["parts"]))
+        self.assertEqual(job["kind"], "montage")
+        for _ in range(200):
+            job = self.api("/api/status")["job"]
+            if job["state"] != "running":
+                break
+            time.sleep(.1)
+        self.assertEqual(job["state"], "done", job)
+        self.assertTrue(Path(job["path"]).is_file())
+
     def test_library_and_media(self):
         library = self.api("/api/library")
         self.assertEqual(library["roots"], [str(self.root)])
@@ -128,7 +147,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.3.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.4.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

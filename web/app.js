@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  film:'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v18M17 3v18M3 8h4m-4 8h4M17 8h4m-4 8h4M3 12h18',
+  music:'M9 18V5l12-2v13M9 9l12-2M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   trophy:'M6 3h12v6a6 6 0 0 1-12 0V3ZM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v6M8 21h8',
   search:'M17 17l4 4 M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0',
   folder:'M3 6q0-2 2-2h5l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6Z',
@@ -74,6 +76,7 @@ const pageSize = 48;
 const selectedTags=new Set();
 let tagsExpanded=false;
 let clips = [], roots = [], revision = -1, section = 'all', page = 1, featured = 0;
+let filteredClips = [];
 let active, selectedEnd, currentJob = {}, dismissed = false, scanning = false;
 const matchesSection = (c,key) => key === 'all' || (key === 'favorite' && c.favorite) ||
   (key === 'vision' && Object.keys(c.vision||{}).length>0) ||
@@ -261,6 +264,9 @@ function draw() {
   if (!weekly && sorts[$('sort').value]) rows.sort(sorts[$('sort').value]);
   if (section==='duplicate') rows.sort((a,b)=>a.duplicate.localeCompare(b.duplicate));
   const entries=weekly?weeklyPicks(rows):rows;
+  // Keep the entire sorted result set, including rows beyond this page.
+  filteredClips=weekly?entries.flatMap(([,items])=>items):entries;
+  $('montageFiltered').disabled=!filteredClips.length;
   const perPage=weekly?8:pageSize;
   const pages = Math.max(1,Math.ceil(entries.length/perPage));
   page = Math.max(1,Math.min(page,pages));
@@ -466,6 +472,9 @@ function openClip(id, trim) {
   }
   $('reveal').title=c.path;
   resetAudio();
+  $('clipAspect').value='source';
+  $('clipFit').value='blur';
+  $('clipFit').disabled=true;
   $('limit').value = localStorage.getItem('limit') || '10';
   setHeart();
   selectedEnd=null;
@@ -610,8 +619,11 @@ $('preview').onclick=()=>{
 player.ontimeupdate=()=>{
   $('needle').style.left=Math.min(100,100*player.currentTime/(player.duration||1))+'%';
 };
+$('clipAspect').onchange=()=>{$('clipFit').disabled=$('clipAspect').value==='source';};
 $('export').onclick=async()=>{
   const body={id:active.id,start:Number($('start').value),end:Number($('end').value),limit:Number($('limit').value),audio:Number($('audio').value)};
+  body.aspect=$('clipAspect').value;
+  body.fit=$('clipFit').value;
   if(selectedCut?.ranges.length>1) body.ranges=selectedCut.ranges;
   body.normalize=$('normalize').checked && body.audio!==-1;
   localStorage.setItem('limit',body.limit);
@@ -626,9 +638,13 @@ $('export').onclick=async()=>{
 function showJob() {
   const inside=$('insideJob'), outside=$('outsideJob'), job=currentJob;
   $('export').disabled=job.state==='running';
-  const host=active?inside:outside;
-  (active?outside:inside).replaceChildren();
-  if (!job.state || dismissed) {host.replaceChildren();return;}
+  const mixer=$('montage').open;
+  const host=active?inside:mixer?$('mixJob'):outside;
+  for (const node of [inside,outside,$('mixJob')]) if(node!==host) node.replaceChildren();
+  if (mixer) $('mixExport').disabled=job.state==='running' || $('mixExport').dataset.ready!=='true';
+  if (!job.state || dismissed || (mixer && job.kind!=='montage' && job.state!=='running')) {
+    host.replaceChildren();return;
+  }
   const output=job.state==='running'?`<span>正在导出　${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
     job.state==='done'?`<span>导出完成 · ${size(job.size)}</span><button class="subtle" data-result>查看文件 ${icon('external')}</button>`:
       `<span class="error">${esc(job.error)}</span>`;

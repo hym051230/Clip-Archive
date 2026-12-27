@@ -16,15 +16,17 @@ from typing import Callable
 from uuid import uuid4
 from zipfile import BadZipFile
 
+import av
 import cv2
 import imageio_ffmpeg
 import numpy as np
+from hudlayout import FIT_FILTER, HudNormalizer
 
 
 _FIELDS = ("character", "map")
 # Desired clips per class, plus a hard bound in case of many one-off labels.
 _BUDGET = {"apex": (4, 13, 88), "r6": (3, 9, 172)}
-_CACHE_VERSION = "hud-v1"
+_CACHE_VERSION = "hud-v2"
 
 
 def _label(clip, field):
@@ -105,14 +107,24 @@ def _key(clip):
 
 def _extract(clip):
     """Decode isolated keyframes. Keep only the two HUD feature vectors."""
+    from frames import keyframes
+    try:
+        rows = [np.concatenate(_features(clip["game"], frame))
+                for frame in keyframes(clip, (.18, .78))]
+        if rows:
+            return np.stack(rows)
+    except (OSError, ValueError, IndexError, av.error.FFmpegError):
+        pass
+    # Standalone decoder fallback, with the same layout selection as queries.
     rows = []
+    normalizer = HudNormalizer(clip["game"])
     for fraction in (0.18, 0.78):
         command = [
             imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
             "-protocol_whitelist", "file", "-ss", str(clip["duration"] * fraction),
             "-noaccurate_seek", "-threads", "2", "-filter_threads", "1",
             "-i", clip["path"], "-map", "0:v:0", "-frames:v", "1",
-            "-vf", "scale=960:540:flags=bilinear", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            "-vf", FIT_FILTER, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
         try:
             output = subprocess.run(
@@ -122,7 +134,7 @@ def _extract(clip):
         except (OSError, subprocess.TimeoutExpired):
             continue
         if len(output) == 960 * 540 * 3:
-            frame = np.frombuffer(output, np.uint8).reshape(540, 960, 3)
+            frame = normalizer.normalize(np.frombuffer(output, np.uint8).reshape(540, 960, 3))
             rows.append(np.concatenate(_features(clip["game"], frame)))
     return np.stack(rows) if rows else None
 

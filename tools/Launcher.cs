@@ -18,8 +18,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Clip Archive")]
 [assembly: AssemblyCompany("往事却寻")]
 [assembly: AssemblyCopyright("Copyright © 2026 往事却寻")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 
 internal static class Launcher
 {
@@ -27,7 +27,7 @@ internal static class Launcher
     static readonly string Root = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "ClipArchive", "runtime");
-    static readonly string Home = Path.Combine(Root, "0.3.0");
+    static readonly string Home = Path.Combine(Root, "0.4.0");
     static readonly string Script = Path.Combine("app", "app.py");
     static Stream Resource(string name)
     {
@@ -65,7 +65,7 @@ internal static class Launcher
         var request = WebRequest.CreateHttp(url);
         request.Timeout = 60000;
         request.ReadWriteTimeout = 60000;
-        request.UserAgent = "ClipArchive/0.3.0";
+        request.UserAgent = "ClipArchive/0.4.0";
         request.AllowAutoRedirect = false;
         using (var response = (HttpWebResponse)request.GetResponse())
         using (var stream = response.GetResponseStream())
@@ -127,7 +127,7 @@ internal static class Launcher
 
     static void Prepare(Action<int, string> report)
     {
-        using (var mutex = new Mutex(false, @"Local\ClipArchive_Windows_v030"))
+        using (var mutex = new Mutex(false, @"Local\ClipArchive_Windows_v040"))
         {
             try
             {
@@ -166,7 +166,7 @@ internal static class Launcher
                         zip.ExtractToDirectory(Path.Combine(stage, "app"));
                     report(97, "正在检查视频解码与导出功能…");
                     CheckRuntime(stage);
-                    File.WriteAllText(Path.Combine(stage, "ready"), "0.3.0");
+                    File.WriteAllText(Path.Combine(stage, "ready"), "0.4.0");
                     // Preserve any incomplete prior directory. Never touch the library or exports.
                     if (Directory.Exists(Home))
                         Directory.Move(Home, Home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -204,7 +204,7 @@ internal static class Launcher
                 Location = new Point(28, 78), AutoSize = true };
             var status = new Label { Text = "准备中…", Location = new Point(28, 113), AutoSize = true };
             var progress = new ProgressBar { Location = new Point(30, 144), Size = new Size(420, 10) };
-            var credit = new Label { Text = "v0.3.0   ·   开发者  往事却寻", Location = new Point(28, 178),
+            var credit = new Label { Text = "v0.4.0   ·   开发者  往事却寻", Location = new Point(28, 178),
                 ForeColor = Color.Silver, AutoSize = true };
             window.Controls.AddRange(new Control[] { heading, subtitle, status, progress, credit });
             Exception failure = null;
@@ -234,6 +234,21 @@ internal static class Launcher
         try
         {
             Application.EnableVisualStyles();
+            if (args.Length == 1 && args[0] == "--choose-music")
+            {
+                using (var picker = new OpenFileDialog())
+                {
+                    picker.Title = "选择本地音乐";
+                    picker.Filter = "音频文件|*.wav;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.flac";
+                    picker.CheckFileExists = true;
+                    if (picker.ShowDialog() == DialogResult.OK)
+                    {
+                        byte[] bytes = Encoding.UTF8.GetBytes(picker.FileName);
+                        using (var stdout = Console.OpenStandardOutput()) stdout.Write(bytes, 0, bytes.Length);
+                    }
+                }
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--choose")
             {
                 using (var picker = new FolderBrowserDialog())

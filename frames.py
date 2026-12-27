@@ -9,6 +9,7 @@ import numpy as np
 import av
 
 from media import _command, _HIDDEN
+from hudlayout import FIT_FILTER, HudNormalizer
 
 
 def samples(clip, fps=4, observe=None):
@@ -18,6 +19,7 @@ def samples(clip, fps=4, observe=None):
     if not 0 < clip["duration"] <= 24 * 3600:
         raise ValueError("无法读取录像时长。")
     count = 0
+    normalizer = HudNormalizer(clip.get("game"))
     try:
         with av.open(clip["path"], options={"protocol_whitelist": "file"}) as container:
             stream = container.streams.video[0]
@@ -34,10 +36,10 @@ def samples(clip, fps=4, observe=None):
                 stamp = frame.time - start
                 if stamp + 0.001 < count / fps:
                     continue
+                image = normalizer.normalize(frame)
                 if observe is not None:
-                    observe(frame)
-                yield stamp, frame.reformat(width=960, height=540, format="bgr24",
-                                            interpolation="BILINEAR").to_ndarray()
+                    observe(frame, normalizer.layout)
+                yield stamp, image
                 count = int((stamp + 0.001) * fps) + 1
     except (OSError, ValueError, IndexError, av.error.FFmpegError):
         if count:
@@ -50,7 +52,7 @@ def samples(clip, fps=4, observe=None):
     command = _command() + [
         "-threads", "6", "-skip_frame", "noref", "-skip_loop_filter", "all",
         "-i", clip["path"], "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-vf", f"setpts=PTS-STARTPTS,fps={fps},scale=960:540:flags=bilinear",
+        "-vf", f"setpts=PTS-STARTPTS,fps={fps},{FIT_FILTER}",
         "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",
     ]
     flags = _HIDDEN | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
@@ -63,7 +65,7 @@ def samples(clip, fps=4, observe=None):
                 data = p.stdout.read(size)
                 if len(data) != size:
                     break
-                yield i / fps, np.frombuffer(data, np.uint8).reshape(540, 960, 3)
+                yield i / fps, normalizer.normalize(np.frombuffer(data, np.uint8).reshape(540, 960, 3))
                 i += 1
             if p.wait() or not i or i / fps < clip["duration"] - max(2, .05 * clip["duration"]):
                 raise ValueError("无法完整解码录像，请检查文件或等待录制结束。")
@@ -72,19 +74,19 @@ def samples(clip, fps=4, observe=None):
                 p.kill()
 
 
-def keyframes(clip):
+def keyframes(clip, fractions=(.16, .39, .62, .84)):
     """Seek directly to distant keyframes for a quick first pass over the library."""
     with av.open(clip["path"], options={"protocol_whitelist": "file"}) as container:
         stream = container.streams.video[0]
         stream.codec_context.thread_count = 2
         stream.codec_context.skip_frame = "NONKEY"
         seen = set()
-        for fraction in (.16, .39, .62, .84):
+        normalizer = HudNormalizer(clip.get("game"))
+        for fraction in fractions:
             pos = int(clip["duration"] * fraction / stream.time_base) + (stream.start_time or 0)
             container.seek(pos, stream=stream)
             frame = next(container.decode(stream), None)
             if frame is None or frame.pts in seen:
                 continue
             seen.add(frame.pts)
-            yield frame.reformat(width=960, height=540, format="bgr24",
-                                 interpolation="BILINEAR").to_ndarray()
+            yield normalizer.normalize(frame)

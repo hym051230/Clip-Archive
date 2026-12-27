@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.3.0</title>
+<title>Clip Archive · 高光库 v0.4.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <script defer src="/app.js"></script>
+<script defer src="/montage.js"></script>
 </head>
 <body>
 <aside>
@@ -16,6 +17,7 @@
     <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
     <button data-nav="favorite"><i data-icon="heart"></i>我的收藏<small></small></button>
     <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
+    <button id="montageOpen"><i data-icon="film"></i>自动合集</button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
     <button data-nav="duplicate"><i data-icon="layers"></i>重复片段<small></small></button>
     <h3>游戏</h3>
@@ -31,7 +33,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.3.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.4.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
@@ -48,6 +50,7 @@
     <div class="library-head">
       <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
       <div class="spacer"></div>
+      <button id="montageFiltered" class="outline" title="用当前筛选的片段制作合集"><i data-icon="film"></i><span>自动合集</span></button>
       <button class="outline" id="filter"><i data-icon="filter"></i><span>筛选</span></button>
       <label class="outline sort" id="sortLabel"><i data-icon="sort"></i>
         <select id="sort" aria-label="排序">
@@ -81,6 +84,104 @@
     <footer hidden><button id="prevPage" class="outline"><i data-icon="left"></i>上一页</button><span id="page"></span><button id="nextPage" class="outline">下一页<i data-icon="right"></i></button></footer>
   </div>
 </main>
+<dialog id="montage" aria-labelledby="mixTitle">
+  <div class="dialog-head">
+    <i data-icon="film"></i><b id="mixTitle">自动合集</b>
+    <span id="mixSummary"></span>
+    <button class="square" data-close aria-label="关闭合集工作台"><i data-icon="x"></i></button>
+  </div>
+  <div class="mix-layout">
+    <section class="mix-stage">
+      <div id="mixMonitor">
+        <div id="mixPlaceholder"><i data-icon="film"></i><strong>从高光库中挑选片段</strong></div>
+        <div id="mixFrame" hidden>
+          <canvas id="mixBackdrop" aria-hidden="true" width="240" height="135"></canvas>
+          <video id="mixPreview" preload="metadata" playsinline controls></video>
+          <span id="mixMark"></span>
+        </div>
+      </div>
+      <div class="mix-transport row">
+        <button id="mixPlay" class="outline" disabled><i data-icon="play"></i>连播选段</button>
+        <div><strong id="mixNow">选段预览</strong><p id="mixHint">预览使用原片音轨，片头、转场和配乐在导出时合成。</p></div>
+      </div>
+      <div class="mix-sequence">
+        <div class="row">
+          <h2>剪辑顺序</h2><span id="mixCount"></span><div class="spacer"></div>
+          <button id="mixUndo" class="subtle" disabled>撤销</button>
+          <button id="mixRefresh" class="subtle"><i data-icon="refresh"></i>重新选段</button>
+        </div>
+        <p id="mixNotice" role="status"></p>
+        <ol id="mixParts" aria-label="按导出顺序排列的选段"></ol>
+      </div>
+    </section>
+    <section id="mixSettings" aria-label="合集设置">
+      <fieldset>
+        <legend>选片范围</legend>
+        <div class="mix-two">
+          <label>合集主题<select id="mixPreset">
+            <option value="today">今日最佳</option><option value="week" selected>本周击杀</option>
+            <option value="character">角色专属</option><option value="custom">自定义日期</option>
+            <option value="filtered">当前筛选</option><option value="manual">手选片段</option>
+          </select></label>
+          <label>游戏<select id="mixGame"><option value="all">全部游戏</option><option value="apex">Apex Legends</option><option value="r6">R6 Siege</option></select></label>
+        </div>
+        <label id="mixCharacterField" hidden>角色 / 干员<select id="mixCharacter"></select></label>
+        <div class="mix-two" id="mixDates" hidden>
+          <label>起始日期<input id="mixFrom" type="date"></label>
+          <label>结束日期<input id="mixTo" type="date"></label>
+        </div>
+        <button id="mixPick" class="outline" hidden>选择录像</button>
+        <div class="row"><label class="mix-check"><input id="mixFavorite" type="checkbox">仅收藏</label><div class="spacer"></div><span id="mixScope"></span></div>
+        <div class="mix-segments" role="group" aria-label="时长上限">
+          <button data-seconds="30" aria-pressed="false">30 秒</button>
+          <button data-seconds="60" aria-pressed="true">60 秒</button>
+          <button data-seconds="180" aria-pressed="false">3 分钟</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>画面与包装</legend>
+        <div class="mix-two">
+          <label>画幅<select id="mixAspect"><option>16:9</option><option>9:16</option><option>4:3</option><option value="source">首段原比例</option></select></label>
+          <label>适配方式<select id="mixFit"><option value="blur">等比 · 模糊背景</option><option value="contain">等比 · 黑边</option><option value="cover">居中裁剪</option></select></label>
+          <label>清晰度<select id="mixQuality"><option value="1080">1080p</option><option value="720">720p</option></select></label>
+          <label>转场<select id="mixTransition"><option value="cut">直接切换</option><option value="fade">淡入淡出</option><option value="crossfade">交叉溶解</option></select></label>
+        </div>
+        <label>片头标题<input id="mixIntro" maxlength="48" placeholder="填写后添加 2 秒片头"></label>
+        <label>水印文字<input id="mixWatermark" maxlength="32" placeholder="留空不加水印"></label>
+      </fieldset>
+      <fieldset>
+        <legend>声音与节奏</legend>
+        <div class="row">
+          <button class="outline" id="mixMusic"><i data-icon="music"></i><span>选择本地配乐</span></button>
+          <button class="square" id="mixMusicClear" title="移除配乐" aria-label="移除配乐" hidden><i data-icon="x"></i></button>
+        </div>
+        <div class="row"><label class="mix-check"><input type="checkbox" id="mixSync" disabled>自动踩点</label><div class="spacer"></div><span id="mixBeat"></span></div>
+        <label class="mix-volume">原声<input type="range" id="mixGameVolume" min="0" max="100" value="80"><output id="mixGameValue" for="mixGameVolume">80%</output></label>
+        <label class="mix-volume">配乐<input type="range" id="mixMusicVolume" min="0" max="100" value="30" disabled><output id="mixMusicValue" for="mixMusicVolume">30%</output></label>
+        <p>仅使用你拥有或已获授权的本地音乐。配乐只在本机处理。</p>
+      </fieldset>
+    </section>
+  </div>
+  <div class="mix-footer row">
+    <div id="mixJob" aria-live="polite"></div>
+    <span id="mixReady">MP4 · 本地导出</span><div class="spacer"></div>
+    <button id="mixExport" class="solid" disabled><i data-icon="download"></i>导出合集</button>
+  </div>
+</dialog>
+<dialog id="mixLibrary" aria-label="手选合集录像">
+  <div class="dialog-head"><b>手选片段</b><button class="square" data-close aria-label="关闭选片窗口"><i data-icon="x"></i></button></div>
+  <div class="mix-browse">
+    <input type="search" id="mixSearch" aria-label="搜索手选录像" placeholder="搜索游戏、角色、地图或战斗标签">
+    <div class="row"><label class="mix-check"><input id="mixOnlyPicked" type="checkbox">已选优先</label><div class="spacer"></div><button id="mixPickClear" class="subtle">清空选择</button></div>
+    <div id="mixChoices"></div>
+    <div class="row">
+      <button id="mixBack" class="square" aria-label="上一页"><i data-icon="left"></i></button>
+      <span id="mixPage"></span>
+      <button id="mixNext" class="square" aria-label="下一页"><i data-icon="right"></i></button>
+      <div class="spacer"></div><button id="mixUse" class="solid">使用已选</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="editor" aria-label="查看与编辑片段">
   <div class="dialog-head"><b id="clipTitle"></b><button id="fav" class="square" title="收藏"></button><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <div class="workspace">
@@ -149,6 +250,10 @@
       </form>
       <section class="export-form">
         <h2>导出到本机</h2>
+        <div class="mix-two export-frame">
+          <label>导出画幅<select id="clipAspect"><option value="source">原始比例</option><option>16:9</option><option>9:16</option><option>4:3</option></select></label>
+          <label>适配方式<select id="clipFit" disabled><option value="blur">模糊背景</option><option value="contain">保留黑边</option><option value="cover">居中裁剪</option></select></label>
+        </div>
         <div class="pair">
           <label>音频<select id="audio"><option value="0">默认音轨</option></select></label>
           <label>大小上限<select id="limit"><option value="10">10 MB</option><option value="25">25 MB</option><option value="50">50 MB</option><option value="100">100 MB</option><option value="500">500 MB</option></select></label>

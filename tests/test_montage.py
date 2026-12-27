@@ -1,0 +1,103 @@
+"""Deterministic planning and session-only audio import on synthetic media."""
+from datetime import date, datetime
+from pathlib import Path
+import tempfile
+import unittest
+import wave
+
+import numpy as np
+from montage import plan_montage
+from music import RATE, Soundtracks, pulse
+
+
+DAY = date(2026, 4, 19)
+
+
+class Library:
+    def __init__(self):
+        self.entries = [
+            dict(id=f"{i:024x}", game="r6", source="Outplayed", title=str(i), favorite=i == 1, duplicate="",
+                 duration=26., path=f"{i}.mp4", character="Azami" if i%2 else "Ash",
+                 recordedAt=datetime(2026, 4, 19 if i < 3 else 10, 22).timestamp(),
+                 events=[dict(t=6.2, kind="kill", score=1)], rating=i, kills=1)
+            for i in range(9)]
+
+    def clips(self):
+        return self.entries.copy()
+
+    def analysis(self, key):
+        return None
+
+
+class Plans(unittest.TestCase):
+    def setUp(self):
+        self.lib = Library()
+        self.music = Soundtracks()
+
+    def plan(self, **body):
+        return plan_montage(self.lib, self.music, body, today=DAY)
+
+    def test_range_and_selection(self):
+        self.assertEqual(self.plan(preset="today")["matched"], 3)
+        self.assertEqual(self.plan(preset="week")["matched"], 3)
+        self.assertEqual(self.plan(preset="character", character="azami")["matched"], 4)
+        self.assertEqual(self.plan(**{"from": "2026-04-10", "to": "2026-04-10"})["matched"], 6)
+        self.assertEqual(self.plan(favorite=True)["matched"], 1)
+        ids = [self.lib.entries[i]["id"] for i in (3, 2, 1)]
+        self.assertEqual([p["id"] for p in self.plan(preset="selection", ids=ids)["parts"]], ids)
+        self.assertEqual(self.plan(game="apex")["parts"], [])
+        self.lib.entries[1]["duplicate"] = self.lib.entries[2]["duplicate"] = "same"
+        self.assertEqual(self.plan(preset="today")["matched"], 2)
+
+    def test_limits_and_fallback(self):
+        for transition in ("fade", "cut", "crossfade"):
+            p = self.plan(transition=transition, duration=30, intro="30 秒")
+            self.assertLessEqual(p["duration"], 30)
+            self.assertGreater(p["duration"], 28)
+        for c in self.lib.entries:
+            c["events"] = []
+        self.assertFalse(self.plan(preset="week")["parts"])
+        self.assertIn("居中", self.plan(preset="today")["warning"])
+
+    def test_checked_paths_and_reviewed_times(self):
+        entry = self.lib.entries[0]
+        part = dict(id=entry["id"], start=0, end=7, path="arbitrary.mp4")
+        self.assertNotIn("path", self.plan(parts=[part])["parts"][0])
+        parts, opts = plan_montage(self.lib, self.music, {"parts": [part]}, export=True)
+        self.assertEqual(parts[0]["path"], entry["path"])
+        self.assertEqual(parts[0]["end"], 7)
+        for invalid in ({"parts": [dict(part, end=float("nan"))]}, {"parts": [dict(part, start=True)]},
+                        {"parts": [part] * 25}, {"parts": [part], "game": "apex"}, {"music": "song.wav"},
+                        {"duration": 200}, {"musicVolume": -1}, {"transition": "other"},
+                        {"intro": "a"*49}, {"parts": [dict(part, end=300)]}):
+            with self.assertRaises(ValueError):
+                self.plan(**invalid)
+        with self.assertRaises(ValueError):
+            plan_montage(self.lib, self.music, {}, export=True)
+
+    def test_silence_and_onsets(self):
+        self.assertEqual(pulse(np.zeros(3*RATE)), (None, []))
+        self.assertEqual(self.music.select(lambda: ""), {"cancelled": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"测试.wav"
+            clicks = np.zeros(RATE*5, dtype="<i2")
+            clicks[RATE//5::RATE//2] = 30000
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(clicks.tobytes())
+            track = self.music.select(lambda: path)
+            self.assertNotIn(tmp, str(track))
+            self.assertAlmostEqual(track["bpm"], 120, delta=2)
+            self.assertEqual(len(track["beats"]), 10)
+            before = self.plan(preset="today", intro="test", transition="crossfade")
+            result = self.plan(preset="today", music=track["token"], sync=True, intro="test",
+                               transition="crossfade")
+            self.assertEqual(result["duration"], before["duration"])
+            self.assertEqual(result["synced"], 2)
+            self.assertNotEqual(result["parts"], before["parts"])
+            self.assertEqual([p["kills"] for p in result["parts"]], [1]*3)
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                self.music.get(track["token"])
+            with self.assertRaises(ValueError):
+                self.music.select(lambda: path)

@@ -210,13 +210,74 @@ def _medal_cover(video: Path) -> Optional[Path]:
     return None
 
 
-def _filters(kbps: int) -> tuple[str, str]:
+def probe_video(path):
+    with av.open(path, options={"protocol_whitelist": "file"}) as source:
+        if not source.streams.video:
+            raise ValueError("选段缺少画面。")
+        video = source.streams.video[0]
+        video.codec_context.thread_count = 2
+        frame = next(source.decode(video), None)
+        if frame is None:
+            raise ValueError("无法读取原片的首帧。")
+        sar = float(video.sample_aspect_ratio or 1)
+        ratio = frame.width * sar / frame.height
+        rotation = getattr(frame, "rotation", None)
+        if rotation is None:
+            rotation = float(video.metadata.get("rotate", 0))
+        if round(rotation) % 180 == 90:
+            ratio = 1 / ratio
+        if not .2 <= ratio <= 5:
+            raise ValueError("此录像的显示比例不受支持。")
+        return ratio, len(source.streams.audio)
+
+
+def output_size(ratio, aspect, short):
+    if aspect not in ("source", "4:3", "9:16", "16:9"):
+        raise ValueError("请选择支持的画面比例。")
+    ratio = {"4:3": 4/3, "9:16": 9/16, "16:9": 16/9}.get(aspect, ratio)
+    long = 2 * round(short * 8 / 9)
+    w, h = (long, short) if ratio >= 1 else (short, long)
+    return _fit(w, h, ratio)
+
+
+def _fit(w, h, ratio, cover=False):
+    if (ratio > w/h) != cover:
+        return w, max(2, 2 * round(w / ratio / 2))
+    return max(2, 2 * round(h * ratio / 2)), h
+
+
+def layout_filter(i, ratio, size, fit):
+    """Square-pixel geometry after FFmpeg automatically rotates the source."""
+    if fit not in ("blur", "contain", "cover"):
+        raise ValueError("画面适配方式无效。")
+    w, h = size
+    fw, fh = _fit(w, h, ratio, cover=fit == "cover")
+    front = f"scale={fw}:{fh}:flags=bicubic,setsar=1"
+    if (fw, fh) == size:
+        return front
+    if fit == "cover":
+        return f"{front},crop={w}:{h}"
+    if fit == "contain":
+        return f"{front},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
+    # Blur a small background instead of processing a full 1080p frame twice.
+    sw, sh = max(2, w//8*2), max(2, h//8*2)
+    bw, bh = _fit(sw, sh, ratio, cover=True)
+    return (f"split[fg{i}][bg{i}];[bg{i}]scale={bw}:{bh},setsar=1,crop={sw}:{sh},"
+            f"gblur=sigma=14:steps=2,eq=brightness=-0.12:saturation=0.8,scale={w}:{h}[back{i}];"
+            f"[fg{i}]{front}[front{i}];[back{i}][front{i}]overlay=(W-w)/2:(H-h)/2:shortest=1")
+
+
+def _filters(kbps: int, layout=None) -> tuple[str, str]:
     # Spend available bits on detail at lower rates and motion at higher rates.
     for threshold, width, height, fps in (
         (5500, 1920, 1080, 60), (3000, 1280, 720, 60), (1450, 1280, 720, 30),
         (750, 960, 540, 30), (350, 640, 360, 30), (0, 426, 240, 24),
     ):
         if kbps >= threshold:
+            if layout:
+                ratio, aspect, fit = layout
+                size = output_size(ratio, aspect, height)
+                return f"fps='min(source_fps,{fps})'", layout_filter(0, ratio, size, fit)
             return (
                 f"fps='min(source_fps,{fps})'",
                 f"scale='min(iw,{width})':'min(ih,{height})':"
@@ -243,12 +304,12 @@ def _sections(start, end, ranges):
     return parts
 
 
-def _inputs(path, parts, audio_stream, normalize, video):
+def _inputs(path, parts, audio_stream, normalize, video, layout=None):
     """Decode the selected span once, regardless of the number of cuts."""
     origin = parts[0][0]
     args = ["-ss", f"{origin:.6f}", "-t", f"{parts[-1][1]-origin:.6f}", "-threads", "4", "-i", path]
     audio = audio_stream >= 0
-    fps, scale = _filters(video)
+    fps, scale = _filters(video, layout)
     # Normalize the joined sound rather than pumping the level at every cut.
     loudness = "aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000"
     if len(parts) == 1:
@@ -370,6 +431,7 @@ class Media:
         self, clip: dict, start: float, end: Optional[float], limit_mb: int,
         progress: Callable[[float], None], audio_stream: int = 0,
         *, normalize: bool = False, ranges: Optional[list[dict]] = None,
+        aspect: str = "source", fit: str = "blur",
     ) -> Path:
         """Join selected intervals within [start, end). Stream -1 mutes the output."""
         if limit_mb not in _LIMITS:
@@ -385,6 +447,9 @@ class Media:
             raise ValueError("响度参数无效。")
         if not Path(clip["path"]).is_file():
             raise FileNotFoundError("找不到原录像，请重新扫描。")
+        if aspect not in ("source", "16:9", "9:16", "4:3") or fit not in ("blur", "cover", "contain"):
+            raise ValueError("请选择支持的画面比例和适配方式。")
+        layout = None if aspect == "source" else (probe_video(clip["path"])[0], aspect, fit)
         tracks = self.tracks(clip) if audio_stream != -1 else []
         if type(audio_stream) is not int or not -1 <= audio_stream < max(1, len(tracks)):
             raise ValueError("所选音轨不存在。")
@@ -403,7 +468,7 @@ class Media:
         try:
             for attempt in range(2):
                 command = _command() + ["-progress", "pipe:1"]
-                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video)
+                command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video, layout)
                 command += [
                     "-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
                     "-map_chapters", "-1", "-c:v", "libx264", "-preset", "veryfast",

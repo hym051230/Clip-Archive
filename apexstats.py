@@ -4,6 +4,7 @@ from collections import Counter
 
 import cv2
 import numpy as np
+from hudlayout import Layout, active_rect, luma_plane
 
 
 # Generic seven-row digits, matched only within the damage field. At 1080p
@@ -95,7 +96,13 @@ def _damage(strip):
 
 def health_percent(frame):
     bar = frame[513:517, 90:206]
-    white = bar.min(axis=2).mean(axis=0) > 172
+    strength = bar.min(axis=2).mean(axis=0)
+    white = strength > 172
+    # Horizontal resampling can blend a single pixel of each endpoint
+    # into the dark HUD surround, particularly in 4:3 recordings.
+    for i, neighbor in ((0, 1), (-1, -2)):
+        if strength[i] > 146 and white[neighbor]:
+            white[i] = True
     length = int(np.flatnonzero(~white)[0]) if not white.all() else len(white)
     if length < 3 or white[length:].sum() > 2:
         return None
@@ -110,16 +117,16 @@ def health_percent(frame):
     return round(100 * length / len(white))
 
 
-def damage_strip(frame):
+def damage_strip(frame, layout=None):
     """Crop before reducing resolution. Read just a few luma rows, never the full image."""
-    if frame.format.name not in {"yuv420p", "yuvj420p", "nv12", "yuv422p", "yuv444p"}:
+    luma = luma_plane(frame)
+    if luma is None:
         return None
-    h, w = frame.height, frame.width
-    if w < 1280 or abs(w/h - 16/9) > .04:
+    layout = layout or Layout(active_rect(luma))
+    x0, y0, x1, y1 = layout.right_region(1680, 67, 1776, 96)
+    if x1 - x0 < 50 or y1 - y0 < 17:
         return None
-    plane = frame.planes[0]
-    luma = np.frombuffer(plane, np.uint8, count=h*plane.line_size).reshape(h, plane.line_size)
-    field = luma[round(h*67/1080):round(h*96/1080), round(w*1680/1920):round(w*1776/1920)]
+    field = luma[y0:y1, x0:x1]
     return cv2.resize(field, (96, 29), interpolation=cv2.INTER_LINEAR)
 
 
@@ -129,8 +136,8 @@ class ApexStats:
         self.minimum = None
         self.previous = None
 
-    def observe(self, frame):
-        field = damage_strip(frame)
+    def observe(self, frame, layout=None):
+        field = damage_strip(frame, layout)
         if field is not None:
             value = _damage(field)
             if value:

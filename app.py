@@ -20,12 +20,14 @@ from urllib.parse import urlsplit
 from archive import Archive
 from autoclip import AnalysisQueue, selected_kills, suggestions
 from media import Media
+from montage import plan_montage, produce
+from music import AUDIO, Soundtracks
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.3.0"
-PORT = 17869
+VERSION = "0.4.0"
+PORT = 17872
 
 
 def reveal(path: Path):
@@ -39,13 +41,14 @@ def reveal(path: Path):
         subprocess.Popen(["explorer.exe", "/select,", str(path)])
 
 
-def choose_folder():
+def choose_folder(music=False):
+    flag = "--choose-music" if music else "--choose"
+    message = "无法启动音乐选择器。" if music else "无法启动选择器，请直接粘贴文件夹路径。"
     # The embedded Windows runtime uses the launcher's native folder dialog.
     picker = os.environ.get("CLIP_ARCHIVE_PICKER")
     if os.name == "nt" and picker:
-        message = "无法启动选择器，请直接粘贴文件夹路径。"
         try:
-            result = subprocess.run([picker, "--choose"], stdout=subprocess.PIPE,
+            result = subprocess.run([picker, flag], stdout=subprocess.PIPE,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=300)
             if result.returncode == 0:
                 return result.stdout.decode("utf-8").rstrip("\r\n")
@@ -59,10 +62,10 @@ def choose_folder():
 
     with TemporaryDirectory() as tmp:
         result = Path(tmp) / "folder.txt"
-        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--choose", str(result)],
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), flag, str(result)],
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=300)
         if not result.exists():
-            raise ValueError("无法启动选择器，请直接粘贴文件夹路径。")
+            raise ValueError(message)
         return result.read_text(encoding="utf-8")
 
 
@@ -88,6 +91,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, data_dir: Path, port: int = PORT):
         self.archive = Archive(data_dir)
         self.media = Media(data_dir)
+        self.tracks = Soundtracks()
         self.lock = threading.RLock()
         self.job = {}
         self.scanning = False
@@ -149,6 +153,9 @@ class Server(ThreadingHTTPServer):
                 raise ValueError("音轨或文件大小无效。")
             if type(options.get("normalize", False)) is not bool:
                 raise ValueError("音量均衡选项无效。")
+            if (options.get("aspect", "source") not in ("source", "4:3", "16:9", "9:16") or
+                    options.get("fit", "blur") not in ("blur", "cover", "contain")):
+                raise ValueError("画幅设置无效。")
             ranges = options.get("ranges")
             if ranges is not None:
                 if not isinstance(ranges, list) or not 1 <= len(ranges) <= 16:
@@ -163,19 +170,33 @@ class Server(ThreadingHTTPServer):
                         raise ValueError("时间段不能重叠或超出选区。")
                     last = end
             self.job = {"id": clip["id"], "title": clip["title"], "progress": 0, "state": "running"}
-            threading.Thread(target=self._export, args=(clip, options), daemon=False).start()
+            threading.Thread(target=self._run_export, args=(self._export, clip, options), daemon=False).start()
             return self.job.copy()
 
-    def _export(self, clip, options):
+    def montage(self, body):
+        parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
+        with self.lock:
+            if self.job.get("state") == "running":
+                raise ValueError("已有导出任务运行中。")
+            self.job = dict(id="montage", kind="montage", title="高光合集", state="running", progress=0)
+            threading.Thread(target=self._run_export, args=(produce, self.media, self.archive, parts, settings),
+                             daemon=False).start()
+            return self.job.copy()
+
+    def _export(self, clip, options, progress):
+        kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
+                               options["end"], options.get("ranges"))
+        return self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
+                                 progress, options["audio"], normalize=options.get("normalize", False),
+                                 ranges=options.get("ranges"), aspect=options.get("aspect", "source"),
+                                 fit=options.get("fit", "blur"))
+
+    def _run_export(self, action, *args):
         def progress(value):
             with self.lock:
                 self.job["progress"] = value
         try:
-            kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
-                                   options["end"], options.get("ranges"))
-            path = self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
-                                     progress, options["audio"], normalize=options.get("normalize", False),
-                                     ranges=options.get("ranges"))
+            path = action(*args, progress)
             with self.lock:
                 self.job.update(state="done", path=str(path), size=path.stat().st_size, progress=1)
         except Exception as exc:
@@ -261,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
         static = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                  "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
                   "/mark.svg": ("mark.svg", "image/svg+xml")}
         if path in static:
             file, mime = static[path]
@@ -286,6 +308,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/music":
+            if body:
+                raise ValueError("请在本地文件选择器中选择音乐。")
+            return server.tracks.select(lambda: choose_folder(music=True))
+        if path == "/api/montage-plan":
+            return plan_montage(server.archive, server.tracks, body)
+        if path == "/api/montage":
+            return server.montage(body)
         if path == "/api/analyze":
             if body.get("batch") is True:
                 if server.scanning:
@@ -349,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             if origin != self.server.url or self.headers.get_content_type() != "application/json":
                 return self.send_json({"error": "拒绝跨站操作。"}, 403)
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= 65536:
+            limit = 1048576 if path in ("/api/montage-plan", "/api/montage") else 65536
+            if not 0 < length <= limit:
                 raise ValueError("请求长度无效。")
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
@@ -391,16 +422,21 @@ def main():
     args.add_argument("--stay-open", action="store_true", help="Keep serving after all tabs are closed")
     args.add_argument("--data", type=Path, default=DATA)
     args.add_argument("--choose", type=Path, help=argparse.SUPPRESS)
+    args.add_argument("--choose-music", type=Path, help=argparse.SUPPRESS)
     opts = args.parse_args()
-    if opts.choose:
+    if opts.choose or opts.choose_music:
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        selected = filedialog.askdirectory(parent=root, title="选择录像目录", mustexist=True)
+        if opts.choose_music:
+            selected = filedialog.askopenfilename(parent=root, title="选择本地音乐",
+                filetypes=[("音频", " ".join("*" + suffix for suffix in AUDIO))])
+        else:
+            selected = filedialog.askdirectory(parent=root, title="选择录像目录", mustexist=True)
         root.destroy()
-        opts.choose.write_text(selected or "", encoding="utf-8")
+        (opts.choose_music or opts.choose).write_text(selected or "", encoding="utf-8")
         return
     opts.data.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=opts.data / "app.log", encoding="utf-8", level=logging.WARNING)
