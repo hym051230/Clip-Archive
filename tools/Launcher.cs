@@ -25,7 +25,7 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     const string Product = "Clip Archive";
-    internal const string Release = "1.0.0";
+    internal const string Release = "1.0.1";
     const string SetupMutex = @"Local\ClipArchive_Setup";
     static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string T(string zh, string en) { return Chinese ? zh : en; }
@@ -155,6 +155,19 @@ internal static class Launcher
                 .Select(line => line.Split(' ')).ToArray();
     }
 
+    // A Windows scanner may briefly keep the just-verified interpreter open.
+    // Reuse this staging directory on a transient lock instead of unpacking again.
+    static void Activate(string stage, string home)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { Directory.Move(stage, home); return; }
+            catch (IOException) { if (attempt == 5 || Directory.Exists(home)) throw; }
+            catch (UnauthorizedAccessException) { if (attempt == 5 || Directory.Exists(home)) throw; }
+            Thread.Sleep(50 << attempt);
+        }
+    }
+
     internal static void Prepare(string root, Action<int, string> report)
     {
         string home = Path.Combine(root, Release);
@@ -195,12 +208,12 @@ internal static class Launcher
             // Preserve an incomplete prior directory. Never change another release.
             if (Directory.Exists(home))
                 Directory.Move(home, home + ".old-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.Move(stage, home);
+            Activate(stage, home);
         }
         finally
         {
             if (Directory.Exists(stage))
-                try { Directory.Delete(stage, true); } catch (IOException) { }
+                try { Directory.Delete(stage, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -241,7 +254,8 @@ internal static class Launcher
 
     static bool SetupWindow(Installation app)
     {
-        bool upgrade = app.RegisteredVersion() != null ||
+        var previous = app.RegisteredVersion();
+        bool upgrade = previous != null ||
             File.Exists(Path.Combine(app.Root, "0.9.0", "ready"));
         using (var window = new Form())
         {
@@ -277,7 +291,9 @@ internal static class Launcher
             window.CancelButton = cancel;
             Action translate = () => {
                 language.Text = T("English", "中文");
-                subtitle.Text = T(
+                subtitle.Text = previous != null ? T(
+                    "请先退出 Clip Archive，直接升级即可，无需卸载。\n新版本将替换原有程序入口并复用已校验的组件。\n录像、收藏、导出和设置都会保留。",
+                    "Quit Clip Archive, then upgrade without uninstalling. Setup replaces the existing launcher and reuses verified components. Your recordings, favorites, exports and settings will be kept.") : T(
                     "仅为当前用户安装，并在开始菜单创建快捷方式。\n首次安装需联网下载约 127 MB，后续更新会复用已校验的组件。\n请先退出旧版。你的录像、收藏、导出和设置都会保留。",
                     "Installs for your account and adds a Start shortcut. Setup downloads about 127 MB the first time, then reuses verified files.\nQuit any earlier version first. Your recordings, favorites, exports and settings will be kept.");
                 desktop.Text = T("创建桌面快捷方式", "Create a desktop shortcut");

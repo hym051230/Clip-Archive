@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "management.py", "cleanup.py", "similarity.py", "backup.py", "web/manage.js", "web/manage.css",

@@ -5,6 +5,14 @@ using System.IO;
 using System.Reflection;
 using System.Diagnostics;
 
+#if PREVIOUS_LAUNCHER
+[assembly: AssemblyProduct("Clip Archive")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+static class PreviousLauncher
+{
+    static void Main() { throw new Exception("Unexpected legacy launch"); }
+}
+#else
 // No WebView2 dependency or desktop launches in the installer integration test.
 static class Desktop
 {
@@ -18,7 +26,7 @@ static class Desktop
 sealed class InstallerHarness : Installation
 {
     string version;
-    bool failRegistration, legacyRunning;
+    bool failRegistration, legacyRunning, desktopRunning;
     internal override string RegisteredVersion() { return version; }
     internal override void Register(string value)
     {
@@ -28,7 +36,8 @@ sealed class InstallerHarness : Installation
 
     internal override bool OpenMutex(string name)
     {
-        return legacyRunning && name == @"Local\ClipArchive_Desktop_v090";
+        return (legacyRunning && name == @"Local\ClipArchive_Desktop_v090") ||
+            (desktopRunning && name == Desktop.Instance);
     }
 
     InstallerHarness(string path)
@@ -55,6 +64,9 @@ sealed class InstallerHarness : Installation
         Blocked(() => RequireIdle(true));
         Blocked(() => RequireIdle(false));
         legacyRunning = false;
+        desktopRunning = true;
+        Blocked(() => RequireIdle(true));
+        desktopRunning = false;
         RequireIdle(true);
         version = "99.0.0";
         Blocked(CheckVersion);
@@ -64,16 +76,25 @@ sealed class InstallerHarness : Installation
         Publish(source, false);
         Require(File.Exists(menu) && !HasDesktop && version == Launcher.Release, "Start-only install failed");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
-        // Simulate a previously registered older launcher and failed upgrade.
-        version = "0.9.0";
-        File.AppendAllText(Entry, "simulated previous launcher");
+        // The registered 1.0.0 launcher shares the fixed path and shortcuts.
+        version = "1.0.0";
+        var prior = Path.Combine(Root, version);
+        var cache = Path.Combine(Root, Launcher.Packages()[0][2] + ".download");
+        var program = Path.Combine(prior, "app", "app.py");
+        File.Copy(Path.Combine(path, "Previous.exe"), Entry, true);
         string original = Launcher.Hash(Entry);
         failRegistration = true;
         Blocked(() => Publish(source, true));
-        Require(version == "0.9.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original,
+        Require(version == "1.0.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+            File.Exists(program) && File.Exists(Path.Combine(prior, "installed.txt")) && File.Exists(cache),
             "incomplete rollback");
         failRegistration = false;
+        Publish(source, HasDesktop);
+        Require(version == Launcher.Release && File.Exists(menu) && !HasDesktop, "desktop opt-out lost");
+        bool preserve = File.Exists(Path.Combine(path, ".keep-previous"));
+        Require(File.Exists(program) == preserve && File.Exists(cache), "unexpected old files or missing cache");
         Publish(source, true);
+        Publish(source, HasDesktop);
         Require(version == Launcher.Release && File.Exists(menu) && HasDesktop, "upgrade failed");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "old launcher still active");
         Blocked(() => Remove(menu));
@@ -91,3 +112,4 @@ sealed class InstallerHarness : Installation
         new InstallerHarness(path).Verify(path);
     }
 }
+#endif

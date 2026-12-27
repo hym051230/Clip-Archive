@@ -36,7 +36,7 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PORT = 17877
 
 

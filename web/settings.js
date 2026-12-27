@@ -23,7 +23,8 @@
     const p=phrase;
     entry.title=p('设置与更新','Settings & updates');
     entry.setAttribute('aria-label',entry.title);
-    const releases=`<a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer">${p('查看版本 ↗','Releases ↗')}</a>`;
+    const projectLink=(path,label)=>`<a href="https://github.com/hym051230/Clip-Archive${path}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
+    const releases=projectLink('/releases',p('查看版本','Releases'));
     notice.innerHTML=`
       <div><strong role="status" id="updateTitle"></strong><small id="updateHint"></small></div>
       ${releases}
@@ -47,7 +48,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.0.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.0.1</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -55,6 +56,16 @@
         <div class="pref-row pref-update" id="prefDownload" hidden>
           <span id="prefDownloadHint"></span><button class="solid" id="prefDownloadNow"></button>
         </div>
+        <section class="pref-community" aria-labelledby="prefGithub">
+          <h4 id="prefGithub">${p('反馈与贡献','Feedback & contributions')}</h4>
+          <div class="pref-actions">
+            ${projectLink('',p('GitHub 项目','GitHub project'))}
+            ${projectLink('/issues/new?template=bug.yml',p('报告问题','Report a bug'))}
+            ${projectLink('/issues/new?template=feature.yml',p('建议功能','Request a feature'))}
+          </div>
+          <small>${projectLink('/issues',p('查看已有反馈 · Issues','Browse issues'))}　${projectLink('/pulls',p('参与开发 · Pull requests','Pull requests'))}</small>
+          <small>${p('反馈会公开显示。请隐去个人路径、账号信息和私人录像。','Feedback is public. Leave out personal file paths, account details and private videos.')}</small>
+        </section>
         <div class="pref-footer" id="prefFooter"></div>
       </div>`;
     $('prefClose').onclick=()=>panel.close();
@@ -75,7 +86,7 @@
     const action=done?p('打开文件位置','Show in folder'):
       running?p('下载中 ','Downloading ')+percent:
       failed?p('重新下载','Retry download'):p('下载安装包','Download installer');
-    const hint=done?p('SHA-256 校验通过。退出 Clip Archive 后，双击安装包完成升级。','SHA-256 verified. Quit Clip Archive, then run the installer to update.'):
+    const hint=done?p('SHA-256 校验通过。退出 Clip Archive 后运行安装包，选择「升级」，无需卸载旧版。','SHA-256 verified. Quit Clip Archive, run the installer and select Upgrade. No uninstall needed.'):
       failed?p('下载或校验失败。请重新检查版本，或前往 GitHub 下载。','Download or verification failed. Check again or download from GitHub.'):
       running?p('下载完成后会自动校验，请保持应用开启。','Keep the app open until the installer has been verified.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');

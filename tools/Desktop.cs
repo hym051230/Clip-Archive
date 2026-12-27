@@ -12,8 +12,32 @@ using Microsoft.Web.WebView2.WinForms;
 internal static class Desktop
 {
     const string Title = "Clip Archive";
-    const string Releases = "https://github.com/hym051230/Clip-Archive/releases";
+    const string Project = "https://github.com/hym051230/Clip-Archive";
     internal const string Instance = @"Local\ClipArchive_Desktop";
+
+    // Keep WebView2 locked to the local app. Only a user click on a named
+    // repository destination may open the system browser.
+    internal static bool IsProjectLink(string uri)
+    {
+        return uri == Project || uri == Project + "/releases" ||
+               uri == Project + "/issues" || uri == Project + "/pulls" ||
+               uri == Project + "/issues/new?template=bug.yml" ||
+               uri == Project + "/issues/new?template=feature.yml";
+    }
+
+    static void OpenProjectLink(string uri, bool userInitiated)
+    {
+        if (!userInitiated || !IsProjectLink(uri)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(Launcher.T("请在浏览器中打开以下地址", "Open this URL in your browser") +
+                            Environment.NewLine + uri, Title);
+        }
+    }
 
     static void Restore(Form form)
     {
@@ -57,13 +81,13 @@ internal static class Desktop
         core.DownloadStarting += (s, e) => e.Cancel = true;
         core.NewWindowRequested += (s, e) => {
             e.Handled = true;
-            if (e.IsUserInitiated && e.Uri == Releases) Process.Start(Releases);
+            OpenProjectLink(e.Uri, e.IsUserInitiated);
         };
         core.FrameNavigationStarting += (s, e) => e.Cancel = true;
         core.NavigationStarting += (s, e) => {
             if (e.Uri == url + "/" || e.Uri.StartsWith(url + "/#", StringComparison.Ordinal)) return;
             e.Cancel = true;
-            if (e.IsUserInitiated && e.Uri == Releases) Process.Start(Releases);
+            OpenProjectLink(e.Uri, e.IsUserInitiated);
         };
         core.NavigationCompleted += (s, e) => { if (e.IsSuccess) view.Focus(); };
         core.Navigate(url + "/");

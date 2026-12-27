@@ -8,7 +8,7 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.0.0 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use)
+**v1.0.1 stable** · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
 
 [Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
 
@@ -20,16 +20,26 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.0-windows-x64.exe` under **Assets** on the [v1.0.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.0.1-windows-x64.exe` under **Assets** on the [v1.0.1 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.1). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.0.1-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Under **Folders**, use **Find folders**, **Browse…** or paste a local path. Choose **Save and scan**. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-1. In v0.9.0, open **Settings & updates → Check now** to refresh the daily check. Click **Releases ↗** to download the Windows installer from GitHub. The older client opens the release page. In-app downloads start with v1.0.0.
+1. **v1.0.0 → v1.0.1**　Choose **Settings & updates → Check now → Download installer**. Wait for SHA-256 verification, click **Show in folder** and keep File Explorer open. On v0.9.0, use **Releases ↗** to download the installer from GitHub.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
-3. Run the new installer and choose **Upgrade**. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
+3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
+
+### Feedback and contributions
+
+Click the developer credit in the sidebar to open the [Clip Archive repository](https://github.com/hym051230/Clip-Archive). You can also open **Settings & updates → Feedback & contributions**.
+
+- Browse [existing issues](https://github.com/hym051230/Clip-Archive/issues) first. To [report a bug](https://github.com/hym051230/Clip-Archive/issues/new?template=bug.yml), include the app version, steps to reproduce and error message.
+- To [request a feature](https://github.com/hym051230/Clip-Archive/issues/new?template=feature.yml), describe your use case and the result you want.
+- If you have code changes ready, use [Pull requests](https://github.com/hym051230/Clip-Archive/pulls) to propose them for review.
+
+Links open in your browser. Clip Archive does not fill in or submit local information. Sign in to GitHub to submit public feedback. Leave out private videos, account information and full file paths.
 
 ### NVIDIA Instant Replay
 

@@ -1,5 +1,5 @@
-// Windows integration is per user. Never remove the library, previous releases,
-// the WebView profile, exports, backups, or files the installer did not own.
+// Windows integration is per user. Never remove the library, WebView profile,
+// exports, backups, or files the installer did not own.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -186,12 +186,20 @@ internal class Installation
         CheckVersion();
         if (!Launcher.Ready(Home)) throw new IOException(Launcher.T("运行环境尚未就绪。", "Runtime is incomplete."));
         var previous = RegisteredVersion();
+        Version replaced = null;
         using (var changes = new Changes())
         {
             if (!String.Equals(source, Entry, StringComparison.OrdinalIgnoreCase))
             {
-                if (File.Exists(Entry) && (previous == null || FileVersionInfo.GetVersionInfo(Entry).ProductName != Product))
-                    throw new IOException(Launcher.T("安装目录有同名文件。", "An unrelated file exists at the install location.") + "\n" + Entry);
+                if (File.Exists(Entry))
+                {
+                    var info = FileVersionInfo.GetVersionInfo(Entry);
+                    if (previous == null || IsLink(Entry) || info.ProductName != Product)
+                        throw new IOException(Launcher.T("安装目录有同名文件。", "An unrelated file exists at the install location.") + "\n" + Entry);
+                    var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
+                    if (version.Major >= 1 && version.ToString() == previous && version < new Version(Launcher.Release))
+                        replaced = version;
+                }
                 changes.Set(Entry, path => File.Copy(source, path));
             }
             Link(changes, startLink, true);
@@ -200,6 +208,36 @@ internal class Installation
             catch { Register(previous); throw; }
             changes.Commit();
         }
+        // Don't touch the previous runtime until both registration and launcher
+        // replacement have committed. A failed update must keep the old app usable.
+        if (replaced != null) Retire(replaced);
+    }
+
+    void Retire(Version previous)
+    {
+        // Only the version read from the replaced executable can name this
+        // directory. An arbitrary registry value or manifest entry cannot.
+        string old = Path.Combine(Root, previous.ToString());
+        string marker = Path.Combine(old, "ready");
+        string manifest = Path.Combine(old, "installed.txt");
+        string current = Path.Combine(Home, "installed.txt");
+        try
+        {
+            if (IsLink(Path.GetDirectoryName(Root)) || IsLink(Root) || IsLink(Home) || IsLink(old)
+                || IsLink(marker) || IsLink(manifest) || IsLink(current)
+                || new FileInfo(marker).Length > 64 || File.ReadAllText(marker) != previous.ToString()
+                || new FileInfo(manifest).Length > 2 * 1024 * 1024) return;
+            var owned = new HashSet<string>(File.ReadAllLines(manifest), StringComparer.OrdinalIgnoreCase);
+            owned.IntersectWith(File.ReadAllLines(current));
+            if (!owned.Contains("ready") || !owned.Contains("app\\app.py") || !owned.Contains("python.exe")) return;
+            RemoveFiles(old, old, owned);
+            File.Delete(manifest);
+            if (!Directory.EnumerateFileSystemEntries(old).Any()) Directory.Delete(old);
+        }
+        // A locked file or an inaccessible old runtime should not turn a
+        // committed upgrade into a failed installation.
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     internal void Remove(string source)
@@ -224,10 +262,10 @@ internal class Installation
         // Match existing files against the manifest, never treat manifest
         // content as deletion paths. Leave user additions and junctions alone.
         string manifest = Path.Combine(Home, "installed.txt");
-        if (File.Exists(manifest) && !IsLink(Root) && !IsLink(Home))
+        if (File.Exists(manifest) && !IsLink(Root) && !IsLink(Home) && !IsLink(manifest))
         {
             var files = new HashSet<string>(File.ReadAllLines(manifest), StringComparer.OrdinalIgnoreCase);
-            RemoveFiles(Home, files);
+            RemoveFiles(Home, Home, files);
             foreach (var item in Launcher.Packages())
                 File.Delete(Path.Combine(Root, item[2] + ".download"));
             File.Delete(manifest);
@@ -240,15 +278,15 @@ internal class Installation
         return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
     }
 
-    void RemoveFiles(string folder, HashSet<string> files)
+    static void RemoveFiles(string home, string folder, HashSet<string> files)
     {
         foreach (var path in Directory.GetFiles(folder))
-            if (files.Contains(path.Substring(Home.Length + 1)) && !IsLink(path)) File.Delete(path);
+            if (files.Contains(path.Substring(home.Length + 1)) && !IsLink(path)) File.Delete(path);
         foreach (var child in Directory.GetDirectories(folder))
         {
-            string prefix = child.Substring(Home.Length + 1) + "\\";
+            string prefix = child.Substring(home.Length + 1) + "\\";
             if (IsLink(child) || !files.Any(file => file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) continue;
-            RemoveFiles(child, files);
+            RemoveFiles(home, child, files);
             if (!Directory.EnumerateFileSystemEntries(child).Any()) Directory.Delete(child);
         }
     }

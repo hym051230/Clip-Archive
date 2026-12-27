@@ -59,6 +59,29 @@ class UpdaterTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("Worker did not finish")
 
+    def test_patch_update_download_then_reopen_after_upgrade(self):
+        self.prefs = Preferences(self.base, "1.0.0")
+        name = "Clip-Archive-v1.0.1-windows-x64.exe"
+        url = updater.RELEASES + "/download/v1.0.1/" + name
+        info = dict(release(name=name, browser_download_url=url), tag_name="v1.0.1")
+        data = json.dumps(info).encode()
+        self.prefs.configure({"autoUpdate": False, "encoder": "cpu"})
+        with patch("preferences.urlopen", return_value=response(data, updater.LATEST)):
+            self.prefs.check(manual=True)
+            for _ in range(200):
+                if not self.prefs.status()["checking"]:
+                    break
+                time.sleep(.01)
+        self.assertTrue(self.prefs.status()["newer"])
+        with patch("updater.open_url", side_effect=[response(data, updater.LATEST), response()]):
+            self.prefs.download()
+            self.assertEqual(self.finish()["version"], "1.0.1")
+            self.assertEqual(self.prefs.downloaded_file(), self.folder / name)
+        after = Preferences(self.base, "1.0.1").status()
+        self.assertFalse(after["newer"])
+        self.assertFalse(after["autoUpdate"])
+        self.assertEqual(after["encoder"], "cpu")
+
     def test_metadata_rejects_oversize_redirect_and_unstable_releases(self):
         for data in ([], None, {"tag_name": "v1.0.0-beta"}, {"tag_name": "v１.0.0"},
                      dict(release(), draft=True), dict(release(), prerelease=True)):

@@ -1,0 +1,37 @@
+name: 报告问题 / Bug report
+description: 反馈安装、升级或使用中遇到的错误。 / Report a problem with setup, updates or the app.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        反馈内容会公开。请勿上传个人录像、完整文件路径或账号信息。可用中文或英文填写。
+
+        Issues are public. Leave out personal recordings, full file paths and account details. Write in Chinese or English.
+  - type: input
+    id: version
+    attributes:
+      label: Clip Archive 版本 / App version
+      description: 升级问题请写明新旧版本。 / For updates, include both versions.
+      placeholder: "v1.0.0 → v1.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 出错前你做了什么？ / What did you do just before the problem occurred?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果 / Expected and actual results
+      description: 请简述预期结果、实际情况和错误提示。 / Describe what you expected, what happened and any error message.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 系统与录像信息 / System and recording details
+      placeholder: "Windows 11 · Apex Legends · NVIDIA · 1440×1080 · HEVC"
