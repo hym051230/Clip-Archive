@@ -45,13 +45,13 @@
     $('mixDates').hidden=mode!=='custom';
     $('mixCharacterField').hidden=mode!=='character';
     $('mixPick').hidden=mode!=='manual';
-    $('mixPick').textContent=manual.length?`更改手选 · 已选 ${manual.length} 条`:'选择录像';
+    $('mixPick').textContent=manual.length?t(`更改手选 · 已选 ${manual.length} 条`,`Edit picks · ${manual.length} selected`):t('选择录像');
     if (mode==='character') {
       const list=$('mixCharacter'), last=list.value || $('character').value;
       const names=[...new Set(clips.filter(inScope).map(c=>c.character).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
       list.replaceChildren(...names.map(s=>new Option(s,s)));
       if(names.includes(last)) list.value=last;
-      if(!names.length) list.add(new Option('无已标注角色',''));
+      if(!names.length) list.add(new Option(t('无已标注角色'),''));
     }
   }
   function launch(filteredMode) {
@@ -70,8 +70,8 @@
       $('mixGame').value='all';
       $('mixFavorite').checked=false;
     }
-    mode.querySelector('option[value="filtered"]').textContent=`当前筛选 · ${num(filtered.length)}`;
-    sourceFields();
+    mode.querySelector('option[value="filtered"]').textContent=t('当前筛选')+' · '+num(filtered.length);
+    musicInfo(); sourceFields();
     dialog.showModal();
     dialog.scrollTop=$('mixSettings').scrollTop=0;
     showJob();
@@ -92,11 +92,11 @@
   }
   function validate(body) {
     if (body.preset==='selection') {
-      if (!body.ids.length) return preset()==='manual'?'请先选择录像。':'当前筛选没有录像，请返回片段库调整筛选。';
-      if (body.ids.length>20000) return '请缩小范围，一次最多选择 20,000 条录像。';
+      if (!body.ids.length) return preset()==='manual'?t('请先选择录像。'):t('当前筛选没有录像，请返回片段库调整筛选。');
+      if (body.ids.length>20000) return t('请缩小范围，一次最多选择 20,000 条录像。');
     }
-    if (body.preset==='character' && !body.character) return '未找到已标注的角色，请调整游戏或收藏筛选。';
-    if (body.preset==='custom' && (!body.from || !body.to || body.from>body.to)) return '请选择有效的起止日期，结束日期应不早于起始日期。';
+    if (body.preset==='character' && !body.character) return t('未找到已标注的角色，请调整游戏或收藏筛选。');
+    if (body.preset==='custom' && (!body.from || !body.to || body.from>body.to)) return t('请选择有效的起止日期，结束日期应不早于起始日期。');
     return '';
   }
   function plan(keep=false,delay=0,focus=0) {
@@ -111,8 +111,8 @@
       $('mixScope').textContent='';
       $('mixParts').scrollTop=0;
     }
-    $('mixSummary').textContent='正在选片…';
-    $('mixPlaceholder').querySelector('strong').textContent='正在整理选段…';
+    $('mixSummary').textContent=t('正在选片…');
+    $('mixPlaceholder').querySelector('strong').textContent=t('正在整理选段…');
     notice('');
     renderParts();
     timer=setTimeout(async()=>{
@@ -125,43 +125,43 @@
         if(seq!==request || !dialog.open) return;
         parts=result.parts;
         ready=parts.length>0;
-        $('mixScope').textContent=`匹配 ${num(result.matched)} 条`;
-        const hint=[result.warning];
-        if(body.sync) hint.push(result.synced?`已对齐 ${result.synced} 个节拍`:'没有合适的节拍，保留原切点。');
-        if(!ready && !result.warning) hint.push('没有合适的选段，请调整范围或手选片段。');
+        $('mixScope').textContent=t(`匹配 ${num(result.matched)} 条`,`${num(result.matched)} matched`);
+        const hint=[t(result.warning)];
+        if(body.sync) hint.push(result.synced?t(`已对齐 ${result.synced} 个节拍`,`Synced to ${result.synced} beats.`):t('没有合适的节拍，保留原切点。'));
+        if(!ready && !result.warning) hint.push(t('没有合适的选段，请调整范围或手选片段。'));
         notice(hint.filter(Boolean).join(' '));
-        $('mixSummary').textContent=ready?`${parts.length} 段　·　${result.duration.toFixed(1)} / ${body.duration} 秒`:'未选出片段';
+        $('mixSummary').textContent=ready?`${segmentLabel(parts.length)} · ${result.duration.toFixed(1)} / ${body.duration} ${t('秒')}`:t('未选出片段');
       } catch(error) {
         if(seq!==request || !dialog.open) return;
-        $('mixSummary').textContent='请调整选片';
+        $('mixSummary').textContent=t('请调整选片');
         notice(error.message,true);
       } finally {
         if(seq===request && dialog.open) {
           planning=false;
           renderParts();
-          $('mixPlaceholder').querySelector('strong').textContent='暂时没有选段';
+          $('mixPlaceholder').querySelector('strong').textContent=t('暂时没有选段');
           if(parts.length) preview(Math.min(focus,parts.length-1));
         }
       }
     },delay);
   }
   function renderParts() {
-    $('mixCount').textContent=parts.length?`${parts.length} 段 · 拖动可排序`:'';
+    $('mixCount').textContent=parts.length?segmentLabel(parts.length)+t(' · 拖动可排序',' · Drag to reorder'):'';
     $('mixParts').innerHTML=parts.map((part,i)=>{
       const c=clipById(part.id);
       const title=c?.title||part.title;
-      const stats=[c?.character,c?.map,part.rating!=null?part.rating+' 分':'',part.kills?part.kills+' 杀':''].filter(Boolean);
+      const stats=[c?.character,c?.map,part.rating!=null?scoreLabel(part.rating):'',part.kills?killLabel(part.kills):''].filter(Boolean);
       const length=part.end-part.start;
       return `<li data-item="${i}" draggable="${!planning}">
         <span class="mix-index">${two(i+1)}</span>
         <button class="mix-watch" title="${esc(title)}" data-watch="${i}">
           <img src="${c?imageUrl(c,'thumb'):'/thumb/'+encodeURIComponent(part.id)}" loading="lazy" alt="" draggable="false">
-          <span><b>${esc(title)}</b><small>${esc(stats.join(' · ')||part.reason||'原片')}　·　${seconds(part.start)} – ${seconds(part.end)}</small></span>
+          <span><b>${esc(title)}</b><small>${esc(stats.join(' · ')||t(part.reason)||t('原片'))}　·　${seconds(part.start)} – ${seconds(part.end)}</small></span>
         </button>
-        <span class="mix-duration">${length.toFixed(1)} 秒</span>
-        <button class="square" data-up="${i}" title="上移" aria-label="上移第 ${i+1} 段" ${!i?'disabled':''}>${icon('down')}</button>
-        <button class="square" data-down="${i}" title="下移" aria-label="下移第 ${i+1} 段" ${i===parts.length-1?'disabled':''}>${icon('down')}</button>
-        <button class="square" data-drop="${i}" title="移除选段" aria-label="移除第 ${i+1} 段">${icon('x')}</button>
+        <span class="mix-duration">${length.toFixed(1)} ${t('秒')}</span>
+        <button class="square" data-up="${i}" title="${t('上移')}" aria-label="${t('上移')} ${i+1}" ${!i?'disabled':''}>${icon('down')}</button>
+        <button class="square" data-down="${i}" title="${t('下移')}" aria-label="${t('下移')} ${i+1}" ${i===parts.length-1?'disabled':''}>${icon('down')}</button>
+        <button class="square" data-drop="${i}" title="${t('移除选段')}" aria-label="${t('移除选段')} ${i+1}">${icon('x')}</button>
       </li>`;
     }).join('');
     $('mixParts').inert=planning;
@@ -176,8 +176,8 @@
     else {
       ready=false;
       stopPreview(true);
-      $('mixSummary').textContent='还没有选段';
-      notice('可撤销移除，或重新选段。');
+      $('mixSummary').textContent=t('还没有选段');
+      notice(t('可撤销移除，或重新选段。'));
       renderParts();
     }
   }
@@ -248,7 +248,7 @@
   function stopPreview(release=false) {
     continuous=false;
     video.pause();
-    $('mixPlay').innerHTML=icon('play')+'连播选段';
+    $('mixPlay').innerHTML=icon('play')+t('连播选段');
     if(frameHandle!=null) video.cancelVideoFrameCallback?.(frameHandle);
     frameHandle=null;
     if(release) {
@@ -260,7 +260,7 @@
       video.load();
       frame.hidden=true;
       $('mixPlaceholder').hidden=false;
-      $('mixNow').textContent='选段预览';
+      $('mixNow').textContent=t('选段预览');
     }
   }
   function preview(i,play=false,chain=false) {
@@ -275,7 +275,7 @@
     for(const el of queue.children) el.classList.toggle('mix-current',Number(el.dataset.item)===i);
     if(chain) queue.children[i]?.scrollIntoView({block:'nearest'});
     $('mixNow').textContent=`${two(i+1)} / ${two(parts.length)}　${part.title || clipById(part.id)?.title || ''}`;
-    $('mixPlay').innerHTML=chain?'暂停连播':icon('play')+'连播选段';
+    $('mixPlay').innerHTML=chain?t('暂停连播'):icon('play')+t('连播选段');
     frame.hidden=false;
     $('mixPlaceholder').hidden=true;
     backdrop.getContext('2d').clearRect(0,0,backdrop.width,backdrop.height);
@@ -285,7 +285,7 @@
     video.onerror=()=>{
       if(seq!==previewGeneration) return;
       stopPreview();
-      $('mixNow').textContent='浏览器无法预览此原片，仍可尝试导出';
+      $('mixNow').textContent=t('浏览器无法预览此原片，仍可尝试导出');
     };
     video.onloadedmetadata=()=>{
       if(seq!==previewGeneration) return;
@@ -296,7 +296,7 @@
       if(play) video.play().catch(()=>{
         if(seq!==previewGeneration) return;
         stopPreview();
-        $('mixNow').textContent='无法自动播放，请点击播放器重试。';
+        $('mixNow').textContent=t('无法自动播放，请点击播放器重试。');
       });
     };
     video.src=src;
@@ -324,7 +324,7 @@
     // Changing the source queues a pause from the previous clip.
     if(!switching && !video.ended) {
       continuous=false;
-      $('mixPlay').innerHTML=icon('play')+'连播选段';
+      $('mixPlay').innerHTML=icon('play')+t('连播选段');
     }
   };
   video.onplay=()=>{
@@ -391,23 +391,23 @@
     entries.sort((a,b)=>($('mixOnlyPicked').checked?Number(checked.has(b.id))-Number(checked.has(a.id)):0) || recorded(b)-recorded(a));
     const perPage=28, pages=Math.max(1,Math.ceil(entries.length/perPage));
     browsePage=Math.max(1,Math.min(pages,browsePage));
-    $('mixPage').textContent=`${browsePage} / ${pages} 页`;
+    $('mixPage').textContent=`${browsePage} / ${pages}`+t(' 页','');
     $('mixBack').disabled=browsePage<=1;
     $('mixNext').disabled=browsePage>=pages;
     $('mixChoices').innerHTML=entries.slice((browsePage-1)*perPage,browsePage*perPage).map(c=>{
-      const info=[date(c,true),c.character,c.map,c.kills==null?'':c.kills+' 杀',time(c.duration)].filter(Boolean).join(' · ');
+      const info=[date(c,true),c.character,c.map,c.kills==null?'':killLabel(c.kills),time(c.duration)].filter(Boolean).join(' · ');
       return `<label class="mix-option">
         <input type="checkbox" value="${esc(c.id)}" ${checked.has(c.id)?'checked':''}>
         <img src="${imageUrl(c,'thumb')}" alt="" loading="lazy">
         <span><b>${badge(c)} ${esc(c.title)}</b><small>${esc(info)}</small></span>
         ${c.favorite?icon('heart'):''}
         </label>`;
-    }).join('')||'<p>没有匹配的录像。可以调整搜索词、游戏或收藏筛选。</p>';
+    }).join('')||`<p>${t('没有匹配的录像。可以调整搜索词、游戏或收藏筛选。')}</p>`;
     $('mixChoices').scrollTop=0;
     pickedText();
   }
   function pickedText() {
-    $('mixUse').textContent=`使用已选 · ${num(checked.size)}`;
+    $('mixUse').textContent=t('使用已选')+' · '+num(checked.size);
     $('mixUse').disabled=!checked.size || checked.size>20000;
   }
   $('mixChoices').onchange=e=>{
@@ -429,16 +429,16 @@
   };
 
   function musicInfo() {
-    const track=music?.name||'选择本地配乐';
+    const track=music?.name||t('选择本地配乐');
     const button=$('mixMusic');
-    button.querySelector('span').textContent=importing?'读取音乐与节拍…':track;
+    button.querySelector('span').textContent=importing?t('读取音乐与节拍…'):track;
     button.title=music?track+' · '+time(music.duration):'';
     $('mixMusicClear').hidden=!music;
     $('mixMusicVolume').disabled=!music;
     const hasBeats=music?.beats?.length>0;
     $('mixSync').disabled=!hasBeats;
     if(!hasBeats) $('mixSync').checked=false;
-    $('mixBeat').textContent=!music?'':music.bpm?Math.round(music.bpm)+' BPM':hasBeats?'已检测节拍':'未检测到节拍';
+    $('mixBeat').textContent=!music?'':music.bpm?Math.round(music.bpm)+' BPM':hasBeats?t('已检测节拍'):t('未检测到节拍');
     updateActions();
   }
   $('mixMusic').onclick=async()=>{

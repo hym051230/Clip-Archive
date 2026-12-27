@@ -12,19 +12,20 @@ from media import _command, _HIDDEN
 from hudlayout import FIT_FILTER, HudNormalizer
 
 
-def samples(clip, fps=4, observe=None):
+def samples(clip, fps=4, observe=None, *, background=False):
     """Return evenly spaced 960x540 frames with times relative to the clip."""
     if not Path(clip["path"]).is_file():
         raise FileNotFoundError("源录像已移动，请重新扫描。")
     if not 0 < clip["duration"] <= 24 * 3600:
         raise ValueError("无法读取录像时长。")
     count = 0
+    threads = 2 if background else 6
     normalizer = HudNormalizer(clip.get("game"))
     try:
         with av.open(clip["path"], options={"protocol_whitelist": "file"}) as container:
             stream = container.streams.video[0]
             codec = stream.codec_context
-            codec.thread_count = 6
+            codec.thread_count = threads
             codec.thread_type = "AUTO"
             codec.skip_frame = "NONREF"
             start = None
@@ -50,7 +51,7 @@ def samples(clip, fps=4, observe=None):
         return
     # Fall back to the standalone decoder for codecs missing from this PyAV build.
     command = _command() + [
-        "-threads", "6", "-skip_frame", "noref", "-skip_loop_filter", "all",
+        "-threads", str(threads), "-skip_frame", "noref", "-skip_loop_filter", "all",
         "-i", clip["path"], "-map", "0:v:0", "-an", "-sn", "-dn",
         "-vf", f"setpts=PTS-STARTPTS,fps={fps},{FIT_FILTER}",
         "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",

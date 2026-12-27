@@ -13,6 +13,7 @@ from unittest.mock import patch
 import imageio_ffmpeg
 import numpy as np
 
+import acceleration
 from media import Media, export_stem
 
 
@@ -169,18 +170,47 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(list(self.media.exports.iterdir()), [])
 
     def test_oversize_retry_and_clean_failure(self):
-        def oversized(command, seconds, progress):
+        def oversized(command, seconds, progress, **kwargs):
             with Path(command[-1]).open("wb") as file:
                 file.truncate(10_000_001)
             progress(1.0)
 
-        with patch("media._encode", side_effect=oversized) as encode:
+        with patch("acceleration.encode", side_effect=oversized) as encode:
             with self.assertRaises(RuntimeError):
                 self.media.export(self.clip, 0, 2, 10, lambda p: None)
             self.assertEqual(encode.call_count, 2)
             commands = [call.args[0] for call in encode.call_args_list]
             rates = [int(cmd[cmd.index("-maxrate") + 1][:-1]) for cmd in commands]
             self.assertLess(rates[1], rates[0])
+            self.assertIn("libx264", commands[1])
+        self.assertEqual(list(self.media.exports.iterdir()), [])
+
+    def test_hardware_failure_retries_cpu_without_overwrite_or_progress_reset(self):
+        actual = acceleration.encode
+        progress = []
+
+        def encode(command, seconds, report, **kwargs):
+            if "h264_qsv" in command:
+                Path(command[-1]).write_bytes(b"partial data")
+                report(.8)
+                raise acceleration.EncodingError("busy driver")
+            self.assertIn("libx264", command)
+            actual(command, seconds, report, **kwargs)
+
+        with patch("acceleration._probe", return_value=True), patch("acceleration.encode", side_effect=encode) as run:
+            result = self.media.export(self.clip, 0, 1, 10, progress.append, encoder="qsv")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(list(self.media.exports.iterdir()), [result])
+        self.assertEqual(progress, sorted(progress))
+        self.assertGreater(pcm(result).size, 11000)
+
+    def test_cancel_during_export_never_publishes_a_partial_clip(self):
+        progress = []
+        with self.assertRaises(InterruptedError):
+            self.media.export(self.clip, 0, 1, 10, progress.append, encoder="cpu",
+                              cancel=lambda: any(progress))
+        self.assertTrue(any(progress))
+        self.assertNotIn(1., progress)
         self.assertEqual(list(self.media.exports.iterdir()), [])
 
     def test_join_cuts_and_sync_selected_audio(self):

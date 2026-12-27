@@ -119,6 +119,27 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(job["state"], "done", job)
         self.assertTrue(Path(job["path"]).is_file())
 
+    def test_desktop_controls(self):
+        for route in ("/i18n.js", "/settings.js", "/settings.css"):
+            self.request(route)
+        state = self.api("/api/status")
+        self.assertFalse(state["automation"]["autoAnalyze"] or state["automation"]["autoClip"])
+        self.assertTrue(state["settings"]["autoUpdate"])
+        for body in ({"autoClip": "yes"}, {"encoder": "external"}, {"autoAnalyze": 1},
+                     {"autoUpdate": None}, {"url": "somewhere"}, {"autoClip": True, "encoder": "cpu"}):
+            self.request("/api/settings", body, expected=400)
+        state = self.api("/api/settings", {"autoAnalyze": True})
+        self.assertTrue(state["automation"]["autoAnalyze"])
+        self.assertFalse(state["automation"]["autoClip"])
+        state = self.api("/api/settings", {"autoClip": True, "autoAnalyze": False})
+        self.assertTrue(state["automation"]["autoClip"])
+        self.assertFalse(state["automation"]["autoAnalyze"])
+        state = self.api("/api/settings", {"encoder": "cpu", "autoUpdate": False})
+        self.assertFalse(state["settings"]["autoUpdate"])
+        self.assertEqual(state["settings"]["encoder"], "cpu")
+        self.request("/api/settings", {"autoClip": False}, headers={"Origin": "https://example.invalid"},
+                     expected=403)
+
     def test_library_and_media(self):
         library = self.api("/api/library")
         self.assertEqual(library["roots"], [str(self.root)])
@@ -147,7 +168,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.4.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.5.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

@@ -18,6 +18,7 @@ import av
 import imageio_ffmpeg
 import numpy as np
 
+import acceleration
 import archive
 
 
@@ -343,25 +344,6 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None):
     return args
 
 
-def _encode(command: list, seconds: float, progress: Callable[[float], None]):
-    with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=_HIDDEN,
-    ) as process:
-        frames = 0
-        try:
-            for line in process.stdout:
-                key, _, value = line.strip().partition(b"=")
-                if key == b"frame" and value.isdigit():
-                    frames = int(value)
-                if key == b"out_time_us" and value.isdigit():
-                    progress(min(1.0, int(value) / 1_000_000 / seconds))
-        except BaseException:
-            process.kill()
-            raise
-        if process.wait() or not frames:
-            raise RuntimeError("转码失败，请检查源视频、截取范围及剩余磁盘空间。")
-
-
 class Media:
     def __init__(self, data_dir: Path):
         self.cache = data_dir / "thumbnails"
@@ -432,8 +414,10 @@ class Media:
         progress: Callable[[float], None], audio_stream: int = 0,
         *, normalize: bool = False, ranges: Optional[list[dict]] = None,
         aspect: str = "source", fit: str = "blur",
+        encoder: str = "auto", cancel=None,
     ) -> Path:
         """Join selected intervals within [start, end). Stream -1 mutes the output."""
+        acceleration.check_cancel(cancel)
         if limit_mb not in _LIMITS:
             raise ValueError("请选择支持的文件大小上限。")
         duration = float(clip.get("duration") or 0)
@@ -462,6 +446,7 @@ class Media:
         if video < 100:
             raise ValueError("当前时长下码率太低，请缩短片段或提高文件大小上限。")
 
+        backend = acceleration.resolve(encoder, cancel)
         stem = export_stem(clip)
         temporary = self.exports / f".{uuid4().hex}.part"
         progress(0.0)
@@ -469,19 +454,25 @@ class Media:
             for attempt in range(2):
                 command = _command() + ["-progress", "pipe:1"]
                 command += _inputs(clip["path"], parts, audio_stream if audio else -1, normalize, video, layout)
-                command += [
-                    "-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
-                    "-map_chapters", "-1", "-c:v", "libx264", "-preset", "veryfast",
-                    "-threads", "6", "-pix_fmt", "yuv420p", "-crf", "19",
-                    "-maxrate", f"{video}k", "-bufsize", f"{video}k",
-                ]
+                command += ["-t", f"{seconds:.6f}", "-map_metadata", "-1", "-map_metadata:s", "-1",
+                            "-map_chapters", "-1"]
                 if audio:
                     command += ["-c:a", "aac", "-ac", "2",
                                 "-ar", "48000", "-b:a", f"{audio}k"]
                 else:
                     command += ["-an"]
-                command += ["-movflags", "+faststart", "-f", "mp4", "-y", str(temporary)]
-                _encode(command, seconds, lambda p: progress(0.92 + 0.07*p if attempt else 0.92*p))
+
+                def run(device, report):
+                    args = command + acceleration.codec(device, kbps=video)
+                    args += ["-movflags", "+faststart", "-f", "mp4", "-y", str(temporary)]
+                    acceleration.encode(args, seconds, report, cancel=cancel)
+
+                # If a hardware driver overshoots the requested budget, use
+                # the measured size to tighten the software retry.
+                acceleration.with_fallback(
+                    "cpu" if attempt else backend, run,
+                    lambda p: progress(0.92 + 0.07*p if attempt else 0.92*p), cancel,
+                )
                 actual = temporary.stat().st_size
                 if 0 < actual <= max_bytes:
                     output = _publish_export(temporary, stem)

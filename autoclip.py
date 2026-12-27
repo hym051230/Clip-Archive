@@ -124,7 +124,8 @@ def analyze(clip, recognizer, progress):
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
     frames = []
-    source = samples(clip, observe=stats.observe) if apex else samples(clip)
+    opts = {"background": True} if clip.get("_background") else {}
+    source = samples(clip, observe=stats.observe, **opts) if apex else samples(clip, **opts)
     with closing(source) as stream:
         for stamp, frame in stream:
             progress(min(1., stamp / clip["duration"]))
@@ -188,6 +189,11 @@ class AnalysisQueue:
         self.recognizer = Recognizer(data_dir)
         self.changed = on_change
         self.lock = threading.RLock()
+        # A foreground request takes precedence over the watcher's one clip.
+        # The independent status lock is never held while decoding or waiting.
+        self.work_slot = threading.Lock()
+        self.game = threading.Event()
+        self._trained = None
         self.stop = threading.Event()
         self.priority = None
         self.state = {"state": "idle"}
@@ -195,7 +201,16 @@ class AnalysisQueue:
 
     def status(self):
         with self.lock:
-            return self.state.copy()
+            state = self.state.copy()
+            if state["state"] == "running" and self.game.is_set():
+                state.update(gamePaused=True, phase="游戏运行中，已暂停分析")
+            return state
+
+    def set_game(self, playing):
+        if playing:
+            self.game.set()
+        else:
+            self.game.clear()
 
     def start(self, clip_id=None, rematch=False, index_all=False):
         with self.lock:
@@ -220,6 +235,9 @@ class AnalysisQueue:
         return self.status()
 
     def _progress(self, value):
+        while self.game.is_set():
+            if self.stop.wait(.25):
+                raise Paused()
         if self.stop.is_set():
             raise Paused()
         with self.lock:
@@ -227,6 +245,8 @@ class AnalysisQueue:
 
     def _checkpoint(self, value):
         """Serve an interactive request between frames without restarting a long replay."""
+        # Batch passes yield briefly. Single-clip requests bypass this throttle.
+        self.stop.wait(.01)
         self._progress(value)
         with self.lock:
             if not self.priority:
@@ -247,7 +267,10 @@ class AnalysisQueue:
             self.state.update(id=key, title=clip["title"], phase="匹配角色和地图" if quick else "分析战斗画面")
         try:
             if quick:
-                views = list(keyframes(clip))
+                views = []
+                for view in keyframes(clip):
+                    self._progress(0)
+                    views.append(view)
                 if not views:
                     return
                 result = self.archive.analysis(key) or {"complete": False, "labels": {}, "events": []}
@@ -261,21 +284,8 @@ class AnalysisQueue:
                             guns.feed(index * clip["duration"] / len(views), view)
                     result["intel"] = guns.events()
             else:
-                result = analyze(clip, self.recognizer, self._progress if urgent else self._checkpoint)
-                # Retain high-confidence quick labels when later gameplay hides the HUD.
-                old = self.archive.analysis(key) or {}
-                for field, label in old.get("labels", {}).items():
-                    if field == "kills":
-                        continue
-                    new = result["labels"].get(field)
-                    if label["auto"] and (not new or
-                            (label["value"] == new["value"] and not new["auto"])):
-                        result["labels"][field] = label
-                    elif new and new["value"] != label["value"]:
-                        new["auto"] = False
-                matched, _ = reconcile(clip, result["events"])
-                planned = plan(clip["game"], clip["duration"], matched)
-                result["rating"] = max((c["rating"] for c in planned), default=None)
+                result = self._full(clip, self._progress if urgent else self._checkpoint,
+                                    background=not urgent)
             if clip["game"] == "apex":
                 result["hudVersion"] = 1
             self._progress(1)
@@ -297,11 +307,52 @@ class AnalysisQueue:
                 self.state["failedId"] = key
                 self.state["error"] = str(exc) if isinstance(exc, ValueError) else "无法分析该原片，请检查文件。"
 
+    def _full(self, clip, progress, background=False):
+        source = dict(clip, _background=True) if background else clip
+        result = analyze(source, self.recognizer, progress)
+        # Retain high-confidence quick labels when later gameplay hides the HUD.
+        old = self.archive.analysis(clip["id"]) or {}
+        for field, label in old.get("labels", {}).items():
+            if field == "kills":
+                continue
+            new = result["labels"].get(field)
+            if label["auto"] and (not new or
+                    (label["value"] == new["value"] and not new["auto"])):
+                result["labels"][field] = label
+            elif new and new["value"] != label["value"]:
+                new["auto"] = False
+        matched, _ = reconcile(clip, result["events"])
+        planned = plan(clip["game"], clip["duration"], matched)
+        result["rating"] = max((c["rating"] for c in planned), default=None)
+        if clip["game"] == "apex":
+            result["hudVersion"] = 1
+        return result
+
+    def automatic(self, clip, progress, save):
+        """Share the foreground model without changing its progress or pause state."""
+        with self.work_slot:
+            progress(0)
+            if save and (self._trained is None or time.monotonic() - self._trained > 300):
+                self.recognizer.train(self.archive.clips(), lambda v: progress(v * .1))
+                self._trained = time.monotonic()
+            result = self._full(clip, lambda v: progress(.1 + v * .9), background=True)
+            progress(1)
+            if save:
+                self.archive.save_analysis(clip, result)
+                self.changed()
+            return result
+
     def _run(self, key, rematch=False, index_all=False):
+        with self.work_slot:
+            self._foreground(key, rematch, index_all)
+
+    def _foreground(self, key, rematch, index_all):
         outcome = None
         try:
+            self._progress(0)
             library = self.archive.clips()
             self.recognizer.train(library, self._progress)
+            self._trained = time.monotonic()
             if key:
                 tasks = [(key, False)]
             else:

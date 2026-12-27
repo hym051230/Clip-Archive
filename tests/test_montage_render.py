@@ -140,8 +140,17 @@ class MontageTests(unittest.TestCase):
                        dict(gameVolume=150), dict(fit="stretch"), dict(transition="invalid")):
             with self.subTest(option=option), self.assertRaises(ValueError):
                 self.render([self.first], **option)
-        with patch("montage_render.subprocess.Popen", side_effect=OSError), self.assertRaises(OSError):
+        with patch("acceleration.subprocess.Popen", side_effect=OSError), self.assertRaises(OSError):
             self.render([self.first], intro="临时片头")
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_cancel_during_intermediate_render_cleans_work_directory(self):
+        samples = []
+        settings = dict(quality="720", encoder="cpu", intro="取消测试")
+        with patch("acceleration._probe", side_effect=AssertionError), self.assertRaises(InterruptedError):
+            render_montage(self.folder, [self.last] * 7, settings, samples.append, cancel=lambda: any(samples))
+        self.assertTrue(any(samples))
+        self.assertNotIn(1., samples)
         self.assertEqual(list(self.folder.iterdir()), [])
 
 

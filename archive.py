@@ -367,6 +367,12 @@ class Archive:
         with closing(self._connect()) as db:
             return [_clip(r) for r in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id")]
 
+    def recording_versions(self):
+        """Lightweight watch list, without loading labels or decoding analysis JSON."""
+        with closing(self._connect()) as db:
+            return {row["id"]: (row["modified"] / 1e9, row["size"]) for row in db.execute(
+                "SELECT id,modified,size FROM clips WHERE active=1 AND duration>0")}
+
     def get(self, clip_id: str):
         with closing(self._connect()) as db:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()

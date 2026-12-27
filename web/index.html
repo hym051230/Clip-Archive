@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.4.0</title>
+<title>Clip Archive · 高光库 v0.5.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/settings.css">
+<script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
 <script defer src="/montage.js"></script>
+<script defer src="/settings.js"></script>
 </head>
 <body>
 <aside>
@@ -33,7 +36,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.4.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.5.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
@@ -41,9 +44,10 @@
     <label class="search"><i data-icon="search"></i><input id="query" type="search" autocomplete="off" aria-label="搜索片段、角色、段位、武器或标签" placeholder="组合搜索，如 Apex R99 贴脸秒人"><kbd>Ctrl K</kbd></label>
     <div class="spacer"></div>
     <span id="sync">正在连接</span>
+    <button id="language" class="outline" title="切换到英文" aria-label="切换到英文">EN</button>
     <button class="square" id="rescan" title="重新扫描" aria-label="重新扫描"><i data-icon="refresh"></i></button>
     <button class="outline" id="aiOpen" aria-label="画面分析" title="本地画面分析"><i data-icon="bolt"></i><span>画面分析</span></button>
-    <button class="outline" id="folders"><i data-icon="folderPlus"></i>录像目录</button>
+    <button class="outline" id="folders" title="录像目录" aria-label="录像目录"><i data-icon="folderPlus"></i>录像目录</button>
   </header>
   <div class="content">
     <section id="spotlight" hidden aria-label="高光回放"></section>

@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -22,12 +23,14 @@ from autoclip import AnalysisQueue, selected_kills, suggestions
 from media import Media
 from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
+from automation import Automation
+from preferences import Preferences
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.4.0"
-PORT = 17872
+VERSION = "0.5.0"
+PORT = 17873
 
 
 def reveal(path: Path):
@@ -57,7 +60,6 @@ def choose_folder(music=False):
         raise ValueError(message)
 
     # A separate interpreter keeps Tk's event loop on its main thread.
-    import sys
     from tempfile import TemporaryDirectory
 
     with TemporaryDirectory() as tmp:
@@ -98,6 +100,11 @@ class Server(ThreadingHTTPServer):
         self.error = ""
         self.revision = 0
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
+        self.preferences = Preferences(data_dir, VERSION)
+        self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
+                                     get_encoder=lambda: self.preferences.encoder)
+        self.desktop = False
+        self.closing = threading.Event()
         self.last_access = time.monotonic()
         self.last_scan = 0
         super().__init__(("127.0.0.1", port), Handler)
@@ -113,7 +120,25 @@ class Server(ThreadingHTTPServer):
         with self.lock:
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "revision": self.revision, "job": self.job.copy(),
-                    "analysis": self.analysis.status()}
+                    "analysis": self.analysis.status(), "automation": self.automation.status(),
+                    "settings": self.preferences.status(), "desktop": self.desktop}
+
+    def start_services(self):
+        self.automation.start()
+        if not self.automation.status()["gamePaused"]:
+            self.rescan()
+            self.preferences.check()
+
+    def watch_window(self):
+        if sys.stdin.readline().strip() == "detach":
+            self.desktop = False
+        else:
+            self.closing.set()
+
+    def server_close(self):
+        self.analysis.pause()
+        self.automation.close()
+        super().server_close()
 
     def rescan(self, roots=None):
         with self.lock:
@@ -130,9 +155,11 @@ class Server(ThreadingHTTPServer):
     def _scan(self):
         try:
             self.archive.scan()
+            self.automation.scanned()
             with self.lock:
                 self.revision += 1
-            self.archive.dedupe()
+            if not self.automation.status()["gamePaused"]:
+                self.archive.dedupe()
         except Exception:
             logging.exception("Scan failed")
             self.error = "扫描未能完成，请检查目录和磁盘。"
@@ -175,6 +202,7 @@ class Server(ThreadingHTTPServer):
 
     def montage(self, body):
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
+        settings["encoder"] = self.preferences.encoder
         with self.lock:
             if self.job.get("state") == "running":
                 raise ValueError("已有导出任务运行中。")
@@ -189,7 +217,7 @@ class Server(ThreadingHTTPServer):
         return self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
                                  progress, options["audio"], normalize=options.get("normalize", False),
                                  ranges=options.get("ranges"), aspect=options.get("aspect", "source"),
-                                 fit=options.get("fit", "blur"))
+                                 fit=options.get("fit", "blur"), encoder=self.preferences.encoder)
 
     def _run_export(self, action, *args):
         def progress(value):
@@ -283,6 +311,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
+                  "/i18n.js": ("i18n.js", "application/javascript; charset=utf-8"),
+                  "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
+                  "/settings.css": ("settings.css", "text/css; charset=utf-8"),
                   "/mark.svg": ("mark.svg", "image/svg+xml")}
         if path in static:
             file, mime = static[path]
@@ -308,6 +339,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/settings":
+            if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder"}:
+                raise ValueError("无效的设置。")
+            tasks = {k: v for k, v in body.items() if k in ("autoAnalyze", "autoClip")}
+            if tasks and len(tasks) != len(body):
+                raise ValueError("请分别保存自动任务和其他设置。")
+            if tasks:
+                server.automation.configure(tasks)
+            else:
+                server.preferences.configure(body)
+            return server.status()
+        if path == "/api/updates":
+            server.preferences.check(manual=True)
+            return server.status()
+        if path == "/api/encoders":
+            if not server.automation.status()["gamePaused"]:
+                server.preferences.probe()
+            return server.status()
         if path == "/api/music":
             if body:
                 raise ValueError("请在本地文件选择器中选择音乐。")
@@ -420,6 +469,7 @@ def main():
     args.add_argument("--port", type=int, default=PORT)
     args.add_argument("--no-browser", action="store_true", help="Start without opening a tab")
     args.add_argument("--stay-open", action="store_true", help="Keep serving after all tabs are closed")
+    args.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     args.add_argument("--data", type=Path, default=DATA)
     args.add_argument("--choose", type=Path, help=argparse.SUPPRESS)
     args.add_argument("--choose-music", type=Path, help=argparse.SUPPRESS)
@@ -446,23 +496,32 @@ def main():
         if exc.errno not in (errno.EADDRINUSE, 10048) or opts.no_browser:
             raise
         # Repeated double-clicks should reopen the running library.
-        if existing_library(opts.port):
+        if not opts.desktop and existing_library(opts.port):
             webbrowser.open(f"http://127.0.0.1:{opts.port}/")
             return
         server = Server(opts.data, 0)
     with server:
-        server.rescan()
-        if not opts.no_browser:
+        if opts.desktop:
+            server.desktop = True
+            print(server.url, flush=True)
+            threading.Thread(target=server.watch_window, daemon=True).start()
+        server.start_services()
+        if not opts.no_browser and not opts.desktop:
             webbrowser.open(server.url + "/")
         server.timeout = 1
-        while True:
+        while not server.closing.is_set():
             server.handle_request()
             now = time.monotonic()
-            if (not opts.stay_open and now - server.last_access > 600
+            if (not opts.stay_open and not server.desktop and now - server.last_access > 600
+                    and not server.automation.busy()
                     and server.job.get("state") != "running"
                     and server.analysis.status()["state"] != "running"):
                 break
-            if not server.scanning and now - server.last_scan > 120 and now - server.last_access < 120:
+            if server.automation.status()["gamePaused"]:
+                continue
+            server.preferences.check()
+            if (not server.scanning and now - server.last_scan > 120 and
+                    (server.automation.busy() or server.desktop or now - server.last_access < 120)):
                 server.rescan()
 
 

@@ -1,0 +1,143 @@
+// Windows x64 desktop host. Web content has no bridge to native objects.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+internal static class Desktop
+{
+    const string Title = "Clip Archive";
+    const string Releases = "https://github.com/hym051230/Clip-Archive/releases";
+    const string Instance = @"Local\ClipArchive_Desktop_v050";
+
+    static void Restore(Form form)
+    {
+        form.Show();
+        if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+        form.Activate();
+    }
+
+    static async Task Attach(Form form, string url, string sdk, string profile)
+    {
+        CoreWebView2Environment.SetLoaderDllFolderPath(sdk);
+        var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+        if (form.IsDisposed) return;
+        var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = form.BackColor };
+        form.Controls.Add(view);
+        view.BringToFront();
+        await view.EnsureCoreWebView2Async(environment);
+        if (form.IsDisposed) return;
+        var core = view.CoreWebView2;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.DownloadStarting += (s, e) => e.Cancel = true;
+        core.NewWindowRequested += (s, e) => {
+            e.Handled = true;
+            if (e.IsUserInitiated && e.Uri == Releases) Process.Start(Releases);
+        };
+        core.FrameNavigationStarting += (s, e) => e.Cancel = true;
+        core.NavigationStarting += (s, e) => {
+            if (e.Uri == url + "/" || e.Uri.StartsWith(url + "/#", StringComparison.Ordinal)) return;
+            e.Cancel = true;
+            if (e.IsUserInitiated && e.Uri == Releases) Process.Start(Releases);
+        };
+        core.NavigationCompleted += (s, e) => { if (e.IsSuccess) view.Focus(); };
+        core.Navigate(url + "/");
+    }
+
+    public static int Run(ProcessStartInfo start, string sdk, string profile)
+    {
+        bool first;
+        using (var instance = new Mutex(true, Instance, out first))
+        using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "_Show"))
+        {
+            if (!first) { show.Set(); return 0; }
+            using (var process = Process.Start(start))
+            using (var form = new Form())
+            using (var tray = new NotifyIcon())
+            using (var menu = new ContextMenuStrip())
+            using (var timer = new System.Windows.Forms.Timer { Interval = 700 })
+            {
+                form.Text = Title + "  ·  v0.5.0";
+                form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                form.BackColor = Color.FromArgb(12, 14, 17);
+                form.MinimumSize = new Size(840, 570);
+                var area = Screen.PrimaryScreen.WorkingArea;
+                form.Size = new Size(Math.Min(area.Width, 1480), Math.Min(area.Height, 960));
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.Controls.Add(new Label {
+                    Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(100, 240, 192),
+                    Font = new Font("Segoe UI", 20, FontStyle.Bold), Text = Title
+                });
+                menu.Items.Add("打开 / Open", null, (s, e) => Restore(form));
+                menu.Items.Add("退出 / Quit", null, (s, e) => form.Close());
+                tray.ContextMenuStrip = menu;
+                tray.Text = Title;
+                tray.Icon = form.Icon;
+                tray.DoubleClick += (s, e) => Restore(form);
+                form.Resize += (s, e) => {
+                    bool minimized = form.WindowState == FormWindowState.Minimized;
+                    tray.Visible = minimized;
+                    if (minimized) form.Hide();
+                };
+                int result = 0;
+                bool detached = false;
+                timer.Tick += (s, e) => {
+                    if (show.WaitOne(0)) Restore(form);
+                    if (process.HasExited && !detached) {
+                        result = 1;
+                        timer.Stop();
+                        MessageBox.Show(form, "本地服务已退出，请重新启动。 / Restart Clip Archive.", Title);
+                        form.Close();
+                    }
+                };
+                form.Shown += async delegate {
+                    try {
+                        var line = process.StandardOutput.ReadLineAsync();
+                        Uri origin;
+                        if (await Task.WhenAny(line, Task.Delay(60000)) != line ||
+                            !Uri.TryCreate(line.Result, UriKind.Absolute, out origin) ||
+                            origin.Scheme != "http" || origin.Host != "127.0.0.1" ||
+                            origin.Port < 1024 || !String.IsNullOrEmpty(origin.UserInfo))
+                            throw new IOException("本地服务启动失败。 / Local service unavailable.");
+                        if (form.IsDisposed) return;
+                        string url = "http://127.0.0.1:" + origin.Port;
+                        timer.Start();
+                        try { await Attach(form, url, sdk, profile); }
+                        catch (Exception) {
+                            if (form.IsDisposed) return;
+                            timer.Stop();
+                            MessageBox.Show(form, "WebView2 不可用，将在默认浏览器中打开。 / Opening in your browser because WebView2 is unavailable.", Title);
+                            Process.Start(url + "/");
+                            process.StandardInput.WriteLine("detach");
+                            detached = true;
+                            form.Close();
+                        }
+                    }
+                    catch (Exception ex) {
+                        if (form.IsDisposed) return;
+                        result = 1;
+                        MessageBox.Show(form, ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        form.Close();
+                    }
+                };
+                Application.Run(form);
+                tray.Visible = false;
+                // The service watches stdin. Closing the window pauses work even
+                // if the native process exits unexpectedly. User exports finish.
+                process.StandardInput.Close();
+                return result;
+            }
+        }
+    }
+}

@@ -6,14 +6,14 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 from tempfile import TemporaryDirectory
 import unicodedata
 from uuid import uuid4
 
 import av
 
-from media import _command, _HIDDEN, _publish_export, layout_filter, output_size, probe_video
+import acceleration
+from media import _command, _publish_export, layout_filter, output_size, probe_video
 
 
 _FPS = 60
@@ -68,11 +68,12 @@ class _Part:
     fade_out: bool = False
 
 
-def _inputs(parts, frames, settings):
+def _inputs(parts, frames, settings, cancel=None):
     probes = {}
     result = []
     fade = settings.get("transition") == "fade"
     for i, (part, length) in enumerate(zip(parts, frames)):
+        acceleration.check_cancel(cancel)
         path = _local(part["path"])
         if path not in probes:
             probes[path] = probe_video(path)
@@ -209,7 +210,7 @@ def _music(graph, audio, index, settings, length):
     return "master"
 
 
-def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, final):
+def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, final, backend, cancel):
     # All sources, including looped local music, have an independent whitelist.
     command = _command() + ["-progress", "pipe:1", "-filter_complex_threads", "3"]
     for i, part in enumerate(parts):
@@ -232,35 +233,29 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
     graph.append(f"[{video}]format=yuv420p,settb=1/60,setpts=N,trim=end_frame={length}[out]")
     command += ["-filter_complex", ";".join(graph), "-map", "[out]", "-map", f"[{audio}]",
                 "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
-                "-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-r", "60",
-                "-crf", "19" if final else "16", "-ac", "2", "-ar", "48000"]
+                "-r", "60", "-ac", "2", "-ar", "48000"]
     if final:
         command += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"]
     else:
         command += ["-c:a", "pcm_s16le", "-f", "mov"]
-    command += ["-n", str(dest)]
-    with subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          creationflags=_HIDDEN) as process:
-        try:
-            for line in process.stdout:
-                key, _, value = line.strip().partition(b"=")
-                if key == b"out_time_us" and value.isdigit():
-                    progress(min(1., int(value) * _FPS / 1e6 / length))
-        except BaseException:
-            process.kill()
-            raise
-        if process.wait():
-            raise RuntimeError("合集转码失败，请检查源视频、音轨和剩余磁盘空间。")
-    with av.open(str(dest), options={"protocol_whitelist": "file"}) as rendered:
-        if not rendered.streams.video or rendered.streams.video[0].frames != length:
-            raise RuntimeError("视频帧数与选段不符，请检查源文件和选段终点。")
-        audio = next(iter(rendered.streams.audio), None)
-        if not audio or audio.duration is None or abs(float(audio.duration * audio.time_base) - length/_FPS) > .03:
-            raise RuntimeError("音轨长度与选段不符，请检查录像和音频文件。")
+
+    def attempt(device, report):
+        args = command + acceleration.codec(device, quality=19 if final else 16)
+        # dest is always a private draft path, never a published file.
+        acceleration.encode(args + ["-y", str(dest)], length / _FPS, report, cwd=work, cancel=cancel)
+        with av.open(str(dest), options={"protocol_whitelist": "file"}) as rendered:
+            if not rendered.streams.video or rendered.streams.video[0].frames != length:
+                raise acceleration.EncodingError("视频帧数与选段不符，请检查源文件和选段终点。")
+            track = next(iter(rendered.streams.audio), None)
+            if not track or track.duration is None or abs(float(track.duration * track.time_base) - length/_FPS) > .03:
+                raise acceleration.EncodingError("音轨长度与选段不符，请检查录像和音频文件。")
+
+    return acceleration.with_fallback(backend, attempt, progress, cancel)
 
 
-def render_montage(exports: Path, parts: list[dict], settings: dict, progress) -> Path:
+def render_montage(exports: Path, parts: list[dict], settings: dict, progress, cancel=None) -> Path:
     """Render a local montage without changing originals or existing exports."""
+    acceleration.check_cancel(cancel)
     frames, overlaps, total = _timeline(parts, settings)
     if total > 180 * _FPS:
         raise ValueError("请将合集缩短至三分钟以内。")
@@ -271,7 +266,8 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress) -
     if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or len(name) > 80:
         raise ValueError("文件名无效。")
     progress(0.)
-    clips = _inputs(parts, frames, settings)
+    clips = _inputs(parts, frames, settings, cancel)
+    backend = acceleration.resolve(settings.get("encoder", "auto"), cancel)
     short = 720 if str(settings.get("quality")) == "720" else 1080
     size = output_size(clips[0].ratio, settings.get("aspect", "16:9"), short)
     exports = Path(exports).resolve()
@@ -291,15 +287,16 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress) -
                     joins = overlaps[i:i+len(group)-1]
                     path = work / f"block{i}.mov"
                     weight = .58 * sum(c.frames for c in group) / sum(frames)
-                    _render(work, group, joins, size, fit, settings, {}, path,
-                            lambda p: progress(start + weight*p), False)
+                    backend = _render(work, group, joins, size, fit, settings, {}, path,
+                                      lambda p: progress(start + weight*p), False, backend, cancel)
                     length = sum(c.frames for c in group) - sum(joins)
                     batches.append(_Part(str(path), 0, length, 0, size[0] / size[1]))
                     start += weight
                 clips = batches
                 overlaps = overlaps[_BATCH-1::_BATCH]
             _render(work, clips, overlaps, size, fit, settings, sizes, part,
-                    lambda p: progress(start + (.99-start)*p), True)
+                    lambda p: progress(start + (.99-start)*p), True, backend, cancel)
+        acceleration.check_cancel(cancel)
         output = _publish_export(part, name)
         progress(1.)
         return output
