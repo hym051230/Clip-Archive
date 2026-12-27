@@ -296,5 +296,6 @@ def produce(media, archive, parts, settings, progress):
         if not clip or clip["path"] != p["path"]:
             raise ValueError("录像来源已变化，请重新选片。")
         options = media.audio_options(clip) if settings["gameVolume"] and p.get("volume", 100) else []
-        p["audio"] = next((x["index"] for x in options if x["recommended"]), 0 if options else -1)
+        selection = media.audio_profiles.resolve(clip.get("source"), options)
+        p["audio"], p["mix"] = selection["audio"], selection["mix"]
     return render_montage(media.exports, parts, settings, progress)

@@ -39,7 +39,7 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PORT = 17877
 
 
@@ -103,6 +103,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, data_dir: Path, port: int = PORT):
         self.archive = Archive(data_dir)
         self.media = Media(data_dir)
+        self.audio_profiles = self.media.audio_profiles
         self.tracks = Soundtracks()
         self.lock = threading.RLock()
         self.job = {}
@@ -117,7 +118,7 @@ class Server(ThreadingHTTPServer):
         self.cut_profiles = CutProfiles(data_dir)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan,
-                                     get_profile=self.cut_profiles.effective)
+                                     get_profile=self.cut_profiles.effective, audio_profiles=self.audio_profiles)
         self.management = Management(self, data_dir)
         self.desktop = False
         self.upgrade_channel = False
@@ -138,6 +139,7 @@ class Server(ThreadingHTTPServer):
             analysis, automation = self.analysis.status(), self.automation.status()
             settings = self.preferences.status()
             settings["cutProfiles"] = self.cut_profiles.status()
+            settings["audioProfiles"] = self.audio_profiles.status()
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "revision": self.revision, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
@@ -280,7 +282,17 @@ class Server(ThreadingHTTPServer):
                 if changed:
                     self.revision += 1
 
+    def _export_audio(self, clip, options):
+        # The editor can override the saved preference for just this clip.
+        if "audio" in options:
+            return options
+        if options.get("mix") is not None:
+            raise ValueError("多轨音量设置无效。")
+        selection = self.audio_profiles.resolve(clip.get("source"), self.media.audio_options(clip))
+        return dict(options, audio=selection["audio"], mix=selection["mix"])
+
     def export(self, clip, options):
+        options = self._export_audio(clip, options)
         with self.lock:
             if self.job.get("state") == "running":
                 raise ValueError("正在导出上一个片段，请稍候。")
@@ -336,6 +348,7 @@ class Server(ThreadingHTTPServer):
             return self.job.copy()
 
     def _export(self, clip, options, progress):
+        options = self._export_audio(clip, options)
         kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
                                options["end"], options.get("ranges"))
         path = self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
@@ -459,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                   "/drafts.js": ("drafts.js", "application/javascript; charset=utf-8"),
                   "/drafts.css": ("drafts.css", "text/css; charset=utf-8"),
                   "/cut-style.js": ("cut-style.js", "application/javascript; charset=utf-8"),
+                  "/audio-profiles.js": ("audio-profiles.js", "application/javascript; charset=utf-8"),
+                  "/audio-profiles.css": ("audio-profiles.css", "text/css; charset=utf-8"),
                   "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
                   "/manage.css": ("manage.css", "text/css; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
@@ -533,7 +548,11 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "tracks":
                 return self.send_json(server.media.tracks(clip))
             if kind == "audio-options":
-                return self.send_json(server.media.audio_options(clip))
+                tracks = server.media.audio_options(clip)
+                if urlsplit(self.path).query == "selection=1":
+                    selection = server.audio_profiles.resolve(clip.get("source"), tracks)
+                    return self.send_json(dict(tracks=tracks, selection=selection))
+                return self.send_json(tracks)
             method = server.media.poster if kind == "poster" else server.media.thumbnail
             return self.send_file(method(clip), "image/jpeg")
         raise FileNotFoundError
@@ -556,6 +575,9 @@ class Handler(BaseHTTPRequestHandler):
             return server.automation.control(body)
         if path == "/api/cut-profile":
             server.cut_profiles.configure(body)
+            return server.status()
+        if path == "/api/audio-profiles":
+            server.audio_profiles.configure(body)
             return server.status()
         if path == "/api/diagnostics":
             if body:
@@ -700,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
                         "/api/export", "/api/report", "/api/updates", "/api/download-update",
-                        "/api/cut-profile", "/api/diagnostics", "/api/playback"):
+                        "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback"):
                 with self.server.management.serial():
                     result = self.write(path, body)
             else:

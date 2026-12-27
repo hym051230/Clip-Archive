@@ -1,0 +1,42 @@
+#audioProfileDialog{width:min(540px,96vw);overflow:hidden;overscroll-behavior:contain}
+#audioProfileDialog::backdrop{background:#02040670;backdrop-filter:none}
+#apForm{display:flex;flex-direction:column;max-height:calc(95dvh - 2px);--gutter:clamp(12px,4vw,24px)}
+#apForm .dialog-head{flex-shrink:0}
+#apForm small,#apScroll p{display:block;font-size:12px;color:var(--dim);font-weight:400;line-height:1.45}
+#apSources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:16px var(--gutter) 0}
+#apSources button{display:grid;justify-items:center;gap:3px;padding:10px 0;border-radius:10px;border:1px solid var(--skin-edge);background:var(--skin-field);font-weight:600}
+#apSources button:hover,#apModes label:hover{background:var(--skin-hover)}
+#apSources button[aria-pressed=true],#apModes label:has(:checked){background:var(--accent-soft);border-color:var(--accent-edge)}
+#apSources span{display:flex;align-items:center;gap:6px}
+#apSources [aria-pressed=true] small,#apModes label:has(:checked) strong{color:var(--accent)}
+#apScroll{overflow:auto;overscroll-behavior:contain;padding:12px var(--gutter) 14px;scrollbar-width:thin}
+#apScroll p{margin:0 0 10px}
+#apModes{display:grid;gap:4px}
+#apModes label{cursor:pointer;flex-direction:row;align-items:center;gap:12px;padding:9px 11px;border:1px solid transparent;border-radius:9px}
+#apModes input{accent-color:var(--accent);margin:0;min-height:16px;height:16px;width:16px;flex:none;padding:0;cursor:pointer}
+#apModes strong{display:block;margin:0 0 2px;font-size:13px;font-weight:600;line-height:1.3;color:var(--ink)}
+#apMixer{margin-top:10px;background:var(--skin-field);border-radius:10px;padding:12px 14px}
+#apMixer .row{gap:6px;font-size:13px}
+#apMixer .outline{font-size:15px;width:32px;height:28px;padding:0}
+#apLevels{margin:8px 0}
+.ap-level{display:grid;grid-template-columns:auto minmax(0,1fr) 42px;gap:12px;align-items:center;min-height:32px}
+.ap-level input{cursor:pointer;accent-color:var(--accent);padding:0;min-height:24px;margin:0}
+.ap-level output{color:var(--accent);font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+#apForm #apSilent,#apForm #apError{color:#ffc179}
+#apForm #apError:not(:empty){padding:8px var(--gutter)}
+#apActions{border-top:1px solid var(--line);padding:13px var(--gutter);gap:6px}
+@media(max-width:450px){
+  #apSources{gap:4px}
+  #apSources button{font-size:12px}
+  #apSources span{gap:3px}
+  #apSources small{font-size:11px;overflow-wrap:anywhere}
+  #apSources .icon{height:14px;width:14px}
+  #apActions button{font-size:12px}
+  #apSave{padding-inline:10px}
+}
+@media(max-height:540px){
+  #apForm .dialog-head{height:44px}
+  #apSources{padding-top:8px}
+  #apSources button{padding:6px 0}
+  #apActions{padding-block:7px}
+}

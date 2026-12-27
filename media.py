@@ -22,6 +22,7 @@ import numpy as np
 
 import acceleration
 import archive
+from audio_profiles import AudioProfiles
 
 
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -338,18 +339,18 @@ def _sections(start, end, ranges):
     return parts
 
 
-def _mix_audio(filters, levels):
+def _mix_audio(filters, levels, source=0, prefix=""):
     """Use only explicitly audible stems. Preserve per-track delays and levels."""
     stems = []
     for index, level in enumerate(levels):
         if not level:
             continue
-        label = f"[stem{index}]"
-        filters.append(f"[0:a:{index}]aresample=48000:async=1:first_pts=0,"
+        label = f"[{prefix}stem{index}]"
+        filters.append(f"[{source}:a:{index}]aresample=48000:async=1:first_pts=0,"
                        f"aformat=channel_layouts=stereo,volume={level / 100:.2f}{label}")
         stems.append(label)
     filters.append("".join(stems) + f"amix=inputs={len(stems)}:duration=longest:normalize=0,"
-                   "alimiter=limit=0.97:level=false:latency=true[blend]")
+                   f"alimiter=limit=0.97:level=false:latency=true[{prefix}blend]")
 
 
 def _joined_rate(path):
@@ -423,6 +424,7 @@ def _inputs(path, parts, audio_stream, normalize, video, layout=None, *, mix=Non
 
 class Media:
     def __init__(self, data_dir: Path):
+        self.audio_profiles = AudioProfiles(data_dir)
         self.cache = data_dir / "thumbnails"
         self.posters = data_dir / "posters"
         self.exports = data_dir / "exports"
@@ -450,7 +452,7 @@ class Media:
         if type(source_fps) is not bool:
             raise ValueError("原始帧率选项无效。")
         if mix is not None and (
-                not isinstance(mix, list) or not 2 <= len(mix) <= 12 or
+                not isinstance(mix, list) or not 1 <= len(mix) <= 12 or
                 type(audio_stream) is not int or not 0 <= audio_stream < len(mix) or
                 any(type(level) is not int or not 0 <= level <= 150 for level in mix)):
             raise ValueError("多轨音量设置无效。")
@@ -464,7 +466,7 @@ class Media:
             return []
         hints = _audio_hints(clip["path"], clip["mtime"], clip["size"],
                              clip.get("duration") or 0, clip.get("source"), len(tracks))
-        return [{"index": i, "label": f"音轨 {i+1} · {role}", "reason": reason,
+        return [{"index": i, "label": f"音轨 {i+1} · {role}", "role": role, "reason": reason,
                  "recommended": recommended} for i, (role, reason, recommended) in enumerate(hints)]
 
     def thumbnail(self, clip: dict) -> Path:

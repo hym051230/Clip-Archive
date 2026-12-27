@@ -4,6 +4,8 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["无效的音轨偏好。","Invalid audio preferences."],["音轨偏好","Audio preferences"],
+    ["恢复来源默认","Use recorder default"],
     ["原始帧率选项无效。","Invalid frame rate setting."],["多轨音量设置无效。","Invalid track levels."],
     ["录像音轨已变化，请重新打开。","Audio tracks changed. Reopen the clip."],
     ["旧版结果已保留，重新分析可使用智能剪辑 3.0 的新线索。","Previous results kept. Analyze again to use Smart Editing 3.0."],

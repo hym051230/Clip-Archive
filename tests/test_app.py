@@ -103,6 +103,28 @@ class HTTPTests(unittest.TestCase):
     def api(self, path, payload=None):
         return json.loads(self.request(path, payload)[1])
 
+    def test_audio_preferences_api_and_single_export_override(self):
+        url = f"/audio-options/{self.clip_id}"
+        profile = dict(mode="mute", levels=[100, 0])
+        self.api("/api/audio-profiles", dict(profiles={"Outplayed": profile}))
+        self.request("/api/audio-profiles", dict(profiles={
+            "Outplayed": dict(profile, mode="first"), "NVIDIA": dict(profile, mode="invalid"),
+        }), expected=400)
+        prefs = self.api("/api/status")["settings"]["audioProfiles"]
+        self.assertEqual(prefs["Outplayed"], profile)
+        self.assertEqual(prefs["Medal"]["mode"], "auto")
+        data = self.api(url + "?selection=1")
+        self.assertEqual(data["tracks"], self.api(url))
+        self.assertEqual(data["selection"]["audio"], -1)
+        clip = self.server.archive.get(self.clip_id)
+        options = dict(start=.3, end=1.8, limit=10)
+        with patch.object(self.server.media, "export", return_value=self.video) as export:
+            self.server._export(clip, options, lambda x: None)
+            self.assertEqual(export.call_args.args[5], -1)
+            self.server._export(clip, dict(options, audio=0), lambda x: None)
+            self.assertEqual(export.call_args.args[5], 0)
+        self.assertEqual(self.api(url + "?selection=1")["selection"]["audio"], -1)
+
     def test_v110_profile_in_suggestions_and_successful_exports(self):
         prefs = self.api("/api/status")["settings"]["cutProfiles"]
         profile = dict(prefs["apex"]["profile"], before=1, after=.25, learn=True)
@@ -379,7 +401,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.1.0")
+        self.assertEqual(self.api("/api/status")["version"], "1.1.1")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

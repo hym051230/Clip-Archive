@@ -2,9 +2,13 @@
 #openPreferences.hasUpdate:after,#openPreferences.onHold:after{content:"";position:absolute;right:4px;top:4px;background:var(--accent);width:7px;height:7px;border-radius:50%}
 #openPreferences.onHold:after{background:#ffd18d}
 #preferences{width:min(580px,96vw);overflow:auto;overscroll-behavior:contain}
-#prefCut{width:100%;padding:14px 0;border-bottom:1px solid var(--line);font-weight:600}
-#prefCut span+span{margin-left:auto;font-weight:500;font-size:12px}
-#prefCut span+span,#prefCut .icon,#prefCut:hover,#whatChanged,#releaseLabel,#styleForget{color:var(--accent)}
+:is(#prefCut,#prefAudio){width:100%;padding:14px 0;border-bottom:1px solid var(--line);font-weight:600}
+:is(#prefCut,#prefAudio) span+span{margin-left:auto;font-weight:500;font-size:12px}
+:is(#prefCut,#prefAudio) span+span,:is(#prefCut,#prefAudio) .icon,:is(#prefCut,#prefAudio):hover,#whatChanged,#releaseLabel,#styleForget{color:var(--accent)}
+#sourceAudio{gap:6px 12px;flex-wrap:wrap;justify-content:space-between;margin-top:7px}
+#sourceAudio button{color:var(--accent);font-size:12px;line-height:1.6;white-space:normal}
+#sourceAudio button:hover{text-decoration:underline}
+#sourceAudio #useSourceAudio{color:var(--dim)}
 #releaseLog{font-size:13px;border-bottom:1px solid var(--line)}
 #releaseLabel{padding:12px 0;cursor:pointer}
 #releaseText,#diagnosticText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;max-height:240px;overflow:auto;background:var(--panel);padding:12px;border:1px solid var(--line);border-radius:9px;margin:0 0 10px}

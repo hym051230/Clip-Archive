@@ -112,7 +112,7 @@
   labels();
   function renderTracks(levels=null) {
     const selected=Number($('audio').value);
-    const canMix=tracks.length>=2 && tracks.length<=12 && selected>=0 && selected<tracks.length;
+    const canMix=tracks.length>=1 && tracks.length<=12 && selected>=0 && selected<tracks.length;
     $('mixToggle').hidden=!canMix;
     if(!canMix) mix.checked=false;
     $('stemPanel').hidden=!mix.checked;
@@ -146,7 +146,7 @@
   function restore(data={}) {
     fps.checked=data.sourceFps===true;
     const levels=data.mix;
-    deferred=Array.isArray(levels) && levels.length>=2 && levels.length<=12 &&
+    deferred=Array.isArray(levels) && levels.length>=1 && levels.length<=12 &&
       levels.every(n=>Number.isInteger(n) && n>=0 && n<=150)?levels.slice():null;
     if(tracks.length) {
       mix.checked=deferred?.length===tracks.length;

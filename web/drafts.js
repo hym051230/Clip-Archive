@@ -20,7 +20,7 @@
        !['source','16:9','9:16','4:3'].includes(aspect) || !['blur','contain','cover'].includes(fit) ||
        ![10,25,50,100,500].includes(limit) || !(audio===null || integer(audio,-1,255)) ||
        typeof normalize!=='boolean' || typeof sourceFps!=='boolean' ||
-       !(mix===null || (Array.isArray(mix) && mix.length>=2 && mix.length<=12 &&
+       !(mix===null || (Array.isArray(mix) && mix.length>=1 && mix.length<=12 &&
           integer(audio,0,mix.length-1) && mix.every(x=>integer(x,0,150))))) return null;
     let last=0;
     const max=Math.round(c.duration*100)/100, pieces=[];

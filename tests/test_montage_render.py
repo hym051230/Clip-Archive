@@ -10,6 +10,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from media import Media, probe_video
+from montage import produce
 from montage_render import _timeline, montage_duration, render_montage
 
 
@@ -71,6 +72,26 @@ class MontageTests(unittest.TestCase):
             self.assertAlmostEqual(float(audio.duration * audio.time_base), expected, delta=.002)
             self.assertEqual((video.codec_context.name, audio.codec_context.name), ("h264", "aac"))
         return output
+
+    def test_montage_applies_each_recorders_audio_preferences(self):
+        movie = self.folder.parent / "multi.mp4"
+        _ff("-i", self.first["path"], "-f", "lavfi", "-i", "sine=frequency=800:duration=2",
+            "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", movie)
+        media = Media(self.folder)
+        self.addCleanup(media.close)
+        profiles = {"Medal": dict(mode="first", levels=[100, 0]),
+                    "Outplayed": dict(mode="custom", levels=[0, 100]),
+                    "NVIDIA": dict(mode="mute", levels=[100, 0])}
+        media.audio_profiles.configure(dict(profiles=profiles))
+        clips = {name: dict(path=str(movie), source=name, mtime=movie.stat().st_mtime,
+                            size=movie.stat().st_size, duration=2) for name in profiles}
+        parts = [dict(path=str(movie), id=name, start=0, end=1) for name in clips]
+        settings = dict(gameVolume=100, quality="720", aspect="4:3", name="mix")
+        sound = _audio(produce(media, clips, parts, settings, lambda _: None))
+        for i, freq in enumerate([300, 800]):
+            chunk = sound[i * 12000 + 1200:i * 12000 + 10800]
+            self.assertAlmostEqual(abs(np.fft.rfft(chunk)).argmax() / .8, freq, delta=4)
+        self.assertLess(np.std(sound[25200:34600]), .001)
 
     def test_mixed_aspects_muting_and_nonreplacement(self):
         black = self.render([self.first, self.last], fit="contain")

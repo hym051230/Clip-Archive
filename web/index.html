@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v1.1.0</title>
+<title>Clip Archive · 高光库 v1.1.1</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -17,9 +17,11 @@
 <link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/playback.css">
 <link rel="stylesheet" href="/drafts.css">
+<link rel="stylesheet" href="/audio-profiles.css">
 <script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
+<script defer src="/audio-profiles.js"></script>
 <script defer src="/cut-style.js"></script>
 <script defer src="/playback.js"></script>
 <script defer src="/drafts.js"></script>
@@ -61,7 +63,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.1.0　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.1.1　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -349,6 +351,10 @@
         <div class="pair">
           <label>音频<select id="audio"><option value="0">默认音轨</option></select></label>
           <label>大小上限<select id="limit"><option value="10">10 MB</option><option value="25">25 MB</option><option value="50">50 MB</option><option value="100">100 MB</option><option value="500">500 MB</option></select></label>
+        </div>
+        <div id="sourceAudio" class="row" hidden>
+          <button type="button" id="editAudioProfile" aria-haspopup="dialog">音轨偏好</button>
+          <button type="button" id="useSourceAudio" hidden>恢复来源默认</button>
         </div>
         <p id="trackInfo"></p>
         <label id="normalizeOption"><input type="checkbox" id="normalize" checked>导出时均衡音量</label>

@@ -16,6 +16,7 @@ import threading
 import time
 
 from autoclip import selected_kills, suggestions
+from audio_profiles import AudioProfiles
 from queue_store import Estimate, LowSpace, PROFILES, Store, check_space
 
 
@@ -111,8 +112,9 @@ class Automation:
     """One monitor and one low-priority worker with durable queue checkpoints."""
 
     def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None,
-                 get_profile=None):
+                 get_profile=None, audio_profiles=None):
         self.analysis, self.archive, self.media = analysis, archive, media
+        self.audio_profiles = audio_profiles if audio_profiles is not None else AudioProfiles(data_dir)
         self.get_profile = get_profile
         self.changed, self.get_encoder = changed, get_encoder
         self.path = Path(data_dir) / "automation.json"
@@ -520,7 +522,7 @@ class Automation:
         best = max(cuts, key=lambda c: (c["rating"], c["kills"]))
         kills = selected_kills(clip, result, best["start"], best["end"], best["ranges"])
         options = self.media.audio_options(clip)
-        track = next((x["index"] for x in options if x["recommended"]), 0 if options else -1)
+        selection = self.audio_profiles.resolve(clip.get("source"), options)
         if self._cancel(job):
             raise InterruptedError
         with self.lock:
@@ -532,7 +534,7 @@ class Automation:
                 self.progress = round(start + (1 - start) * value, 3)
 
         path = self.media.export(dict(clip, export_kills=kills), best["start"], best["end"], 25,
-                                 report, track, normalize=True, ranges=best["ranges"],
+                                 report, selection["audio"], mix=selection["mix"], normalize=True, ranges=best["ranges"],
                                  encoder=self.get_encoder(), cancel=lambda: self._cancel(job))
         with self.lock:
             self.last = Path(path).name

@@ -60,6 +60,9 @@
         <button id="prefCut" aria-haspopup="dialog">
           <span>${p('剪辑偏好','Cut preferences')}</span><span>Apex Legends · R6 Siege</span>${icon('right')}
         </button>
+        <button id="prefAudio" aria-haspopup="dialog">
+          <span>${p('音轨偏好','Audio preferences')}</span><span>Medal · Outplayed · NVIDIA</span>${icon('right')}
+        </button>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
         ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('有合适选段时导出评分最高的一段，原画幅，最大 25 MB。仅开启此项时也会按需分析选段。','Save the best detected play at its original aspect ratio, up to 25 MB. This can analyze video on demand.'))}
@@ -67,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.1.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.1.1</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -96,6 +99,7 @@
     $('prefClose').onclick=()=>panel.close();
     $('prefTheme').onclick=()=>window.openThemeStudio();
     $('prefCut').onclick=()=>window.clipStyle.open();
+    $('prefAudio').onclick=()=>window.audioProfiles.open();
     $('diagnosticFolder').onclick=()=>api('exports',{}).catch(handle);
     $('saveDiagnostics').onclick=async()=>{
       const button=$('saveDiagnostics');
@@ -145,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('智能剪辑 3.0 · 分游戏设置选段和学习偏好。\nApex 音画辅助交战识别、R6 预瞄与移动分析。\n悬停预览、兼容播放、多轨音量和高帧率导出。\n剪辑与工作室草稿恢复、本地诊断和内置更新日志。',
-      'Smart Editing 3.0 · Per-game cuts and optional learning.\nApex audiovisual cues, R6 pre-aim and motion analysis.\nHover and compatibility previews, track levels and high frame rate exports.\nClip and Studio draft recovery, local diagnostics and release notes.');
+    const installed=p('智能剪辑 3.0 · 音轨偏好\nMedal、Outplayed 和 NVIDIA 可分别选择智能推荐、音轨 1、仅游戏声音、自定义混音或静音。\n后台自动剪辑、单片导出和集锦主片共用默认音轨。手动改选仅影响当前片段。',
+      'Smart Editing 3.0 · Audio preferences\nChoose Recommended, Track 1, Game only, Custom mix or Mute for Medal, Outplayed and NVIDIA separately.\nAutomatic exports, single clips and montage sources share these defaults. Manual overrides affect one clip.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.1');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

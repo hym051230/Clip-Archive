@@ -7,7 +7,7 @@ using System.Diagnostics;
 
 #if PREVIOUS_LAUNCHER
 [assembly: AssemblyProduct("Clip Archive")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 static class PreviousLauncher
 {
     static int Main(string[] args)
@@ -113,8 +113,8 @@ sealed class InstallerHarness : Installation
         Publish(source, false);
         Require(File.Exists(menu) && !HasDesktop && version == Launcher.Release, "Start-only install failed");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
-        // The registered 1.0.3 launcher shares the fixed path and shortcuts.
-        version = "1.0.3";
+        // The registered 1.1.0 launcher shares the fixed path and shortcuts.
+        version = "1.1.0";
         var prior = Path.Combine(Root, version);
         var cache = Path.Combine(Root, Launcher.Packages()[0][2] + ".download");
         var program = Path.Combine(prior, "app", "app.py");
@@ -122,7 +122,7 @@ sealed class InstallerHarness : Installation
         string original = Launcher.Hash(Entry);
         failRegistration = true;
         Blocked(() => Publish(source, true));
-        Require(version == "1.0.3" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+        Require(version == "1.1.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
             File.Exists(program) && File.Exists(Path.Combine(prior, "installed.txt")) && File.Exists(cache),
             "incomplete rollback");
         failRegistration = false;

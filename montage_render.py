@@ -13,7 +13,7 @@ from uuid import uuid4
 import av
 
 import acceleration
-from media import _command, _fit, _publish_export, layout_filter, output_size, probe_video
+from media import Media, _command, _fit, _mix_audio, _publish_export, layout_filter, output_size, probe_video
 
 
 _FPS = 60
@@ -89,6 +89,7 @@ class _Part:
     source_seconds: float | None = None
     fade_in: int = 0
     fade_out: int = 0
+    mix: list[int] | None = None
 
 
 def _inputs(parts, frames, settings, cancel=None):
@@ -105,9 +106,16 @@ def _inputs(parts, frames, settings, cancel=None):
         index = part.get("audio", 0)
         if type(index) is not int or not -1 <= index < max(1, tracks):
             raise ValueError("所选的游戏音轨不存在。")
+        mix = part.get("mix")
+        Media.validate_export(mix, False, index)
+        if mix is not None:
+            if len(mix) != tracks:
+                raise ValueError("录像音轨已变化，请重新打开。")
+            if not any(mix):
+                index = -1
         fade = min(fade_frames, length // 2)
         result.append(_Part(path, part["start"], length, index if tracks else -1, ratio,
-                            transition=styles[i], speed=part.get("speed", 1),
+                            transition=styles[i], speed=part.get("speed", 1), mix=mix,
                             volume=_volume(part, "volume", 100), source_seconds=_interval(part),
                             fade_in=fade if i > 0 and styles[i] == "fade" else 0,
                             fade_out=fade if i + 1 < len(parts) and styles[i+1] == "fade" else 0))
@@ -159,7 +167,11 @@ def _sources(graph, parts, size, fit):
         if part.audio == -1 or not part.volume:
             sound = "anullsrc=r=48000:cl=stereo"
         else:
-            sound = f"[{i}:a:{part.audio}]aresample=48000:async=1:first_pts=0"
+            if part.mix is not None:
+                _mix_audio(graph, part.mix, source=i, prefix=f"p{i}_")
+                sound = f"[p{i}_blend]anull"
+            else:
+                sound = f"[{i}:a:{part.audio}]aresample=48000:async=1:first_pts=0"
             # atempo preserves pitch and has a minimum speed of 0.5 per stage.
             if part.speed != 1:
                 sound += ",atempo=0.5,atempo=0.5" if part.speed == .25 else f",atempo={part.speed}"

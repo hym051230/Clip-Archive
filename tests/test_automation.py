@@ -142,6 +142,17 @@ class AutomationTests(unittest.TestCase):
         self.assertFalse(self.bot.pending)
         self.assertEqual(self.bot.status()["state"], "idle")
 
+    def test_auto_clip_uses_recorder_audio_instead_of_recommendation(self):
+        self.bot.configure({"autoClip": True})
+        self.media.audio_options.return_value = [dict(index=0), dict(index=1, recommended=True)]
+        for mode, mix in [("first", None), ("custom", [75, 40])]:
+            self.bot.audio_profiles.configure(dict(profiles={"Outplayed": dict(mode=mode, levels=[75, 40])}))
+            self.add(name=mode, markers=True)
+            self.run_next()
+            call = self.media.export.call_args
+            self.assertEqual((call.args[5], call.kwargs["mix"]), (0, mix))
+        self.assertEqual(self.media.export.call_count, 2)
+
     def test_export_only_uses_markers_and_selected_encoder(self):
         self.bot.configure({"autoClip": True})
         clip = self.add(markers=True)

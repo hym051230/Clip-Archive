@@ -526,6 +526,8 @@ function openClip(id, trim) {
 }
 $('editor').onclose=()=>{
   window.clipDrafts?.close();
+  audioRequest++;
+  loadingAudio=false;
   window.clipPlayback?.close();
   window.clipStyle?.resetSample();
   window.clipTimeline?.close();
@@ -580,41 +582,94 @@ $('markIn').onclick=()=>setTime('start',player.currentTime,false);
 $('markOut').onclick=()=>setTime('end',player.currentTime,false);
 $('allTime').onclick=resetTime;
 let selectedCut=null, previewIndex=-1, mode='full', trackOptions=[], trackTouched=false, previewFrame=null;
+let audioRequest=0, loadingAudio=false, sourceChoice=null;
+function describeAudio(){
+  const source=active?.source;
+  $('sourceAudio').hidden=!['Medal','Outplayed','NVIDIA'].includes(source);
+  $('useSourceAudio').hidden=loadingAudio || (!trackTouched && !!sourceChoice);
+  const labels={auto:t('智能推荐','Recommended'),first:t('音轨 1','Track 1'),game:t('仅游戏声音','Game only'),
+    custom:t('自定义混音','Custom mix'),mute:t('静音','Mute')};
+  const caption=trackTouched?t('本片已改选','Clip override'):labels[sourceChoice?.mode];
+  $('editAudioProfile').textContent=t('音轨偏好','Audio preferences')+(caption?' · '+source+' · '+caption:'');
+}
 function renderAudio() {
+  describeAudio();
   window.clipTimeline?.audio();
   const option=trackOptions.find(o=>o.index===Number($('audio').value));
   const muted=$('audio').value==='-1';
   $('normalize').disabled=muted;
-  $('trackInfo').textContent=muted?t('导出时移除所有声音。'):
+  const notes={
+    noGame:t('未识别到独立游戏音轨，导出将静音。','No separate game track identified. Export will be muted.'),
+    silentMix:t('可用音轨的音量均为 0%，导出将静音。','All available tracks are at 0%. Export will be muted.'),
+    noAudio:t('原片没有可用音轨。','No audio tracks available.'),
+    tooMany:t('超过 12 条音轨，自定义混音不适用，导出将静音。','More than 12 tracks. Custom mix is unavailable. Export will be muted.'),
+    first:t('音轨 1 可能包含麦克风和队伍语音。','Track 1 may include your microphone and team chat.')
+  };
+  const hint=trackTouched?null:notes[sourceChoice?.reason];
+  $('trackInfo').textContent=loadingAudio?t('正在分析音轨…'):hint?hint:muted?t('导出时移除所有声音。'):
     (t(option?.reason) || t('正在分析音轨…'))+' '+t('预览使用原片默认音轨。');
   window.clipPlayback?.tracks(trackOptions);
+  if(loadingAudio) $('audio').disabled=true;
 }
 function resetAudio() {
   trackOptions=[];
+  sourceChoice=null;
+  loadingAudio=true;
   trackTouched=false;
-  $('audio').replaceChildren(new Option(t('默认音轨'),'0'),new Option(t('静音'),'-1'));
+  $('audio').replaceChildren(new Option(t('正在分析音轨…'),'-1'));
   $('normalize').checked=localStorage.getItem('normalize')!=='off';
   renderAudio();
 }
-async function loadAudio(id) {
+async function loadAudio(id, reapply=false) {
+  const seq=++audioRequest;
+  loadingAudio=true;
+  $('audio').disabled=$('export').disabled=true;
+  $('exportPlayback').inert=true;
+  $('useSourceAudio').hidden=true;
+  const current=()=>seq===audioRequest && active?.id===id;
   try {
-    const r=await fetch('/audio-options/'+id);
+    const r=await fetch('/audio-options/'+id+'?selection=1');
     if(!r.ok) throw Error();
-    const tracks=await r.json();
-    if(active?.id!==id) return;
-    const preferred=tracks.find(t=>t.recommended);
-    const value=trackTouched?$('audio').value:String(preferred?.index??tracks[0]?.index??-1);
+    const {tracks,selection}=await r.json();
+    if(!current()) return;
+    if(!tracks || !selection || !(selection.audio===-1 || tracks.some(o=>o.index===selection.audio))) throw Error();
+    const sourceFps=window.clipPlayback?.options().sourceFps;
+    loadingAudio=trackTouched=false;
+    sourceChoice=selection;
     trackOptions=tracks;
     const items=tracks.map(item=>new Option(t(item.label)+(item.recommended?' · '+t('推荐'):''),String(item.index)));
     $('audio').replaceChildren(...items,new Option(t('静音'),'-1'));
-    $('audio').value=items.length?value:'-1';
+    $('audio').value=String(selection.audio);
     renderAudio();
+    window.clipPlayback?.restore({mix:selection.mix,sourceFps});
+    if(reapply) window.clipDrafts?.changed();
   } catch {
-    if (active?.id===id) $('trackInfo').textContent=t('无法辨别音轨，请检查原片或选择静音。');
+    if(!current()) return;
+    loadingAudio=trackTouched=false;
+    trackOptions=[];
+    sourceChoice=null;
+    $('audio').replaceChildren(new Option(t('静音'),'-1'));
+    renderAudio();
+    $('trackInfo').textContent=t('无法读取音轨，已设为静音。可重试恢复来源默认。','Could not read tracks. Muted for safety. Retry with Use recorder default.');
   } finally {
-    if(active?.id===id) window.clipDrafts?.audioReady();
+    if(current()){
+      $('exportPlayback').inert=false;
+      $('export').disabled=currentJob.state==='running';
+      window.clipDrafts?.audioReady();
+    }
   }
 }
+$('editAudioProfile').onclick=()=>window.audioProfiles.open(active.source);
+$('useSourceAudio').onclick=()=>loadAudio(active.id,true);
+window.addEventListener('audioprofilesaved',e=>{
+  if(active && e.detail.includes(active.source)) loadAudio(active.id,true);
+});
+$('editor').addEventListener('change',e=>{
+  if(e.target.matches('#exportMix,#stemSliders input')){
+    trackTouched=true;
+    describeAudio();
+  }
+});
 $('audio').onchange=()=>{trackTouched=true;renderAudio();};
 $('normalize').onchange=()=>localStorage.setItem('normalize',$('normalize').checked?'on':'off');
 function clearSelection() {
@@ -665,6 +720,7 @@ player.ontimeupdate=()=>{
 };
 $('clipAspect').onchange=()=>{$('clipFit').disabled=$('clipAspect').value==='source';};
 $('export').onclick=async()=>{
+  if(loadingAudio) return;
   const body={id:active.id,start:Number($('start').value),end:Number($('end').value),limit:Number($('limit').value),audio:Number($('audio').value)};
   body.aspect=$('clipAspect').value;
   body.fit=$('clipFit').value;
@@ -685,7 +741,7 @@ function showJob() {
   const inside=$('insideJob'), outside=$('outsideJob'), job=currentJob;
   const proxy=job.kind==='preview';
   window.studioJob?.(job);
-  $('export').disabled=job.state==='running';
+  $('export').disabled=loadingAudio || job.state==='running';
   const mixer=$('montage').open;
   const host=active?inside:mixer?$('mixJob'):outside;
   for (const node of [inside,outside,$('mixJob')]) if(node!==host) node.replaceChildren();
