@@ -8,10 +8,52 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import imageio_ffmpeg
 
-from app import Server, existing_library
+from app import Server, choose_folder, existing_library
+
+
+class FolderPickerTests(unittest.TestCase):
+    def setUp(self):
+        self.picker = r"C:\Clip Archive\Clip Archive.exe"
+        environment = patch("app.os")
+        system = environment.start()
+        self.addCleanup(environment.stop)
+        system.name = "nt"
+        system.environ = {"CLIP_ARCHIVE_PICKER": self.picker}
+        self.system = system
+        runner = patch("app.subprocess.run")
+        self.run_picker = runner.start()
+        self.addCleanup(runner.stop)
+
+    def test_native_folder_and_cancel(self):
+        for directory in (r"D:\录像\Apex Legends", ""):
+            with self.subTest(directory=directory):
+                self.run_picker.return_value = subprocess.CompletedProcess([], 0, directory.encode("utf-8"))
+                self.assertEqual(choose_folder(), directory)
+                self.assertEqual(self.run_picker.call_args.args[0], [self.picker, "--choose"])
+                self.assertEqual(self.run_picker.call_args.kwargs["stdout"], subprocess.PIPE)
+
+    def test_native_failure_is_not_cancellation(self):
+        self.run_picker.return_value = subprocess.CompletedProcess([], 1, b"")
+        with self.assertRaises(ValueError):
+            choose_folder()
+        self.run_picker.side_effect = FileNotFoundError()
+        with self.assertRaises(ValueError):
+            choose_folder()
+
+    def test_source_uses_tk_without_picker(self):
+        self.system.environ.clear()
+
+        def select(command, **kwargs):
+            self.assertEqual(command[-2], "--choose")
+            self.assertEqual(Path(command[1]).name, "app.py")
+            Path(command[-1]).write_text("测试", encoding="utf-8")
+
+        self.run_picker.side_effect = select
+        self.assertEqual(choose_folder(), "测试")
 
 
 class HTTPTests(unittest.TestCase):

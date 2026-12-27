@@ -39,6 +39,19 @@ def reveal(path: Path):
 
 
 def choose_folder():
+    # The embedded Windows runtime uses the launcher's native folder dialog.
+    picker = os.environ.get("CLIP_ARCHIVE_PICKER")
+    if os.name == "nt" and picker:
+        message = "无法启动选择器，请直接粘贴文件夹路径。"
+        try:
+            result = subprocess.run([picker, "--choose"], stdout=subprocess.PIPE,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=300)
+            if result.returncode == 0:
+                return result.stdout.decode("utf-8").rstrip("\r\n")
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+            raise ValueError(message) from exc
+        raise ValueError(message)
+
     # A separate interpreter keeps Tk's event loop on its main thread.
     import sys
     from tempfile import TemporaryDirectory

@@ -4,13 +4,16 @@
 
 用同一个本地片段库管理 **Apex Legends** 和 **Rainbow Six Siege** 的 Medal、Outplayed 录像。可以按地图和角色找出一场战斗，预览其中几秒，再导出一份适合发到 Discord 的 MP4。
 
-这是一个只含源码、启动脚本、文档和测试的模板。使用 **Use this template** 创建自己的仓库，或直接用 **Code → Download ZIP** 下载。第一次启动会在你的电脑上创建独立的本地索引。
+**[下载 Windows x64 启动器](https://github.com/hym051230/Clip-Archive/releases/latest)**
+　·　[所有版本与更新说明](https://github.com/hym051230/Clip-Archive/releases)
 
 ## 在 Windows 上启动
 
-1. 安装 [64 位 Python](https://www.python.org/downloads/windows/)，建议使用已验证的 3.14 版，保留 pip、venv 和 Tk 支持。
-2. 解压到可写目录，双击 **Start.cmd**。首次运行会联网创建虚拟环境，安装 NumPy、OpenCV、PyAV 和包含 FFmpeg 的 imageio-ffmpeg。
+1. 从 Releases 的 **Assets** 下载文件名以 `windows-x64.exe` 结尾的启动器，保存在固定位置。适用于 Windows 10 / 11 x64 和 .NET Framework 4.8。当前版本未进行代码签名，页面附有 SHA-256 校验文件。
+2. 双击启动器。首次启动从 Python 官网和 PyPI 下载约 127 MB，校验并解压到 `%LOCALAPPDATA%\ClipArchive\runtime`。无需另装 Python，不修改系统 PATH。以后仍双击同一个启动器，可离线使用。
 3. 等默认浏览器打开 [本机高光库](http://127.0.0.1:17867/)。如果库中没有录像，请打开 **录像目录**，选择自己的 Medal 或 Outplayed 文件夹，再点 **保存并扫描**。使用期间每两分钟检查一次新录像。
+
+如果想修改代码，可使用 **Use this template** 创建自己的仓库，或用 **Code → Download ZIP** 下载源码。模板不包含录像、个人标签、账号信息或预训练的本地特征。安装 [64 位 Python](https://www.python.org/downloads/windows/)（建议 3.14，保留 pip、venv 和 Tk 支持），解压后双击 **Start.cmd**。首次使用会创建项目虚拟环境并安装依赖。
 
 应用只监听本机回环地址。关闭网页后，已提交的画面分析和导出仍会继续。没有任务且约十分钟无请求时，服务会自行退出。再次双击启动即可打开。
 
@@ -75,6 +78,8 @@ py -3 -m venv .venv
 ```
 
 可用 `--port` 选择端口，`--data` 指定独立数据目录。测试会在临时目录创建合成视频，覆盖目录扫描、标签导入、收藏覆盖、精确查重、视频范围请求、音轨选择和实际转码。
+
+在安装了 .NET Framework 4.8 的 Windows x64 上运行 `py -3 tools/build_windows.py`，生成的启动器和 SHA-256 校验文件位于 `dist`。构建脚本只嵌入指定源码、界面文件、许可与说明及 [运行环境清单](tools/windows.lock)。首次使用下载的 Python、NumPy、OpenCV、PyAV 和 imageio-ffmpeg 各自保留其许可。可用启动器的 `--prepare` 选项检查运行环境，无需启动录像扫描。
 
 | 模块 | 职责 |
 | --- | --- |

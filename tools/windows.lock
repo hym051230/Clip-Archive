@@ -1,0 +1,5 @@
+Python/3.14.5 12048447 ba6bd811c4eedb19195cf275770ef127e893d63701e24152606e2cb76f6d876a https://www.python.org/ftp/python/3.14.5/python-3.14.5-embed-amd64.zip
+numpy/2.5.5 12710543 20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710 https://files.pythonhosted.org/packages/74/e2/494516771374b43060c1b778b371cba53d576abd3aee1275eecd73896e3b/numpy-2.5.5-cp314-cp314-win_amd64.whl
+opencv-python-headless/4.14.0.94 41028030 cbed65415b8f6a9541c705afe3e64795840524d0ff3bc58f507826284a1dc64b https://files.pythonhosted.org/packages/ad/8d/db8673846ee53cbb5de4c2b4decc11cf733e203eb7d5146297869f69bd48/opencv_python_headless-4.14.0.94-cp37-abi3-win_amd64.whl
+av/19.1.0 30079904 08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7 https://files.pythonhosted.org/packages/6b/d0/e684dc38aa450adc3734d3fd757d331728a90cb3e14812199ab874b7ed5d/av-19.1.0-cp312-abi3-win_amd64.whl
+imageio-ffmpeg/0.6.0 31246824 02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl

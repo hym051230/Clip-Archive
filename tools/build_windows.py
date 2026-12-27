@@ -1,0 +1,113 @@
+"""Build the x64 Clip Archive launcher with Python 3.9+ and .NET Framework."""
+
+import hashlib
+import os
+from pathlib import Path
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "0.1.0"
+# Keep the payload independent of the developer's environment and library.
+PAYLOAD = (
+    "apex_counter.py", "apexvision.py", "app.py", "archive.py", "autoclip.py",
+    "cuts.py", "frames.py", "media.py", "metadata.py", "r6vision.py", "recognition.py",
+    "web/app.js", "web/index.html", "web/mark.svg", "web/style.css",
+    "LICENSE", "README.md", "requirements.txt",
+)
+REFERENCES = (
+    "System", "System.Core", "System.Windows.Forms", "System.Drawing",
+    "System.IO.Compression", "System.IO.Compression.FileSystem",
+)
+
+
+def write_payload(path):
+    with ZipFile(path, "w") as archive:
+        for name in sorted(PAYLOAD):
+            source = ROOT / name
+            if source.resolve() != source or not source.is_file():
+                raise ValueError(f"Missing or redirected payload file: {name}")
+            # ZipInfo uses a fixed date instead of local modification times.
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, source.read_bytes(), ZIP_DEFLATED, compresslevel=9)
+
+
+def icon_bitmap(size):
+    """Rasterize the mint play mark on a rounded tile into a 32-bit Windows DIB."""
+    pixels = bytearray()
+    mask = bytearray()
+    stride = ((size + 31) // 32) * 4
+    # Four samples per axis keep the diagonals legible at taskbar sizes.
+    scale = 40 / (4 * size)
+    for row in reversed(range(size)):
+        bits = bytearray(stride)
+        for col in range(size):
+            tile = mint = 0
+            for j in range(4):
+                y = abs((row * 4 + j + .5) * scale - 20)
+                for i in range(4):
+                    x = (col * 4 + i + .5) * scale
+                    if max(0, abs(x - 20) - 11)**2 + max(0, y - 11)**2 > 81:
+                        continue
+                    tile += 1
+                    if 8 <= x < 35 and y <= min(13.5, (35 - x) * .55):
+                        if y > (23 - x) * .55 or (x < 14 and (row * 4 + j + .5) * scale < 26 - .55 * x):
+                            mint += 1
+            if not tile:
+                bits[col // 8] |= 128 >> (col % 8)
+            # Channels are blue, green, red, alpha in a bottom-up bitmap.
+            pixels.extend(round(a + (b - a) * mint / max(tile, 1))
+                          for a, b in zip((22, 18, 16), (192, 240, 100)))
+            pixels.append(round(tile * 255 / 16))
+        mask.extend(bits)
+    header = struct.pack("<IiiHHIIiiII", 40, size, 2 * size, 1, 32, 0, len(pixels), 0, 0, 0, 0)
+    return header + pixels + mask
+
+
+def write_icon(path):
+    sizes = (16, 32, 48, 64)
+    directory = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
+    images = bytearray()
+    for size in sizes:
+        bitmap = icon_bitmap(size)
+        offset = 6 + 16 * len(sizes) + len(images)
+        directory.extend(struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(bitmap), offset))
+        images.extend(bitmap)
+    path.write_bytes(directory + images)
+
+
+def checksum(exe):
+    digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+    path = exe.with_suffix(".exe.sha256")
+    path.write_bytes(f"{digest}  {exe.name}\n".encode("ascii"))
+    return path
+
+
+def main():
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    output = ROOT / "dist" / f"Clip-Archive-v{VERSION}-windows-x64.exe"
+    output.parent.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="clip-build-") as tmp:
+        icon = Path(tmp) / "clip.ico"
+        payload = Path(tmp) / "app.zip"
+        write_icon(icon)
+        write_payload(payload)
+        subprocess.run([
+            str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+            "/optimize+", "/debug-", "/codepage:65001",
+            *[f"/reference:{name}.dll" for name in REFERENCES],
+            f"/win32icon:{icon}", f"/resource:{payload},app.zip",
+            f"/resource:{ROOT / 'tools' / 'windows.lock'},windows.lock", f"/out:{output}",
+            str(ROOT / "tools" / "Launcher.cs"),
+        ], cwd=ROOT, check=True)
+    print(output)
+    print(checksum(output))
+
+
+if __name__ == "__main__":
+    main()
