@@ -7,7 +7,7 @@
 **[下载 Windows x64 安装包](https://github.com/hym051230/Clip-Archive/releases/latest)**
 　·　[所有版本与更新说明](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.0.1 正式稳定版**　[安装](#在-windows-上启动)　·　[从旧版升级](#从旧版升级)　·　[联网更新](#联网更新)　·　[NVIDIA 即时重放](#nvidia-即时重放)　·　[资源占用](#资源占用)　·　[反馈与贡献](#反馈与贡献)
+**v1.0.2 正式稳定版**　[安装](#在-windows-上启动)　·　[从旧版升级](#从旧版升级)　·　[联网更新](#联网更新)　·　[NVIDIA 即时重放](#nvidia-即时重放)　·　[资源占用](#资源占用)　·　[反馈与贡献](#反馈与贡献)
 
 [智能管理](#智能管理)　·　[相似录像检测](#相似录像检测)　·　[智能清理与还原](#智能清理与还原)　·　[备份与迁移](#备份与迁移)
 
@@ -19,13 +19,13 @@
 
 ## 在 Windows 上启动
 
-1. 在 **Windows 10 / 11 x64** 上，从 [v1.0.1 正式版](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.1) 的 **Assets** 下载 `Clip-Archive-v1.0.1-windows-x64.exe`。需要 .NET Framework 4.8，安装包尚未进行代码签名。用 PowerShell 运行 `Get-FileHash .\Clip-Archive-v1.0.1-windows-x64.exe`，与同页的 `.sha256` 比对。
+1. 在 **Windows 10 / 11 x64** 上，从 [v1.0.2 正式版](https://github.com/hym051230/Clip-Archive/releases/tag/v1.0.2) 的 **Assets** 下载 `Clip-Archive-v1.0.2-windows-x64.exe`。需要 .NET Framework 4.8，安装包尚未进行代码签名。用 PowerShell 运行 `Get-FileHash .\Clip-Archive-v1.0.2-windows-x64.exe`，与同页的 `.sha256` 比对。
 2. 双击安装包，选择语言和是否创建桌面快捷方式，点 **安装**。程序仅安装到当前账户，自动添加开始菜单入口。首次安装要联网从 Python 官网和 PyPI 下载约 127 MB 的组件，按清单逐个校验。无需单独安装 Python，也不修改系统 PATH。之后相同组件可复用已校验的缓存。
 3. 从开始菜单打开 **Clip Archive**。打开 **录像目录**，点击 **自动查找**，或手动添加目录后点 **保存并扫描**。右上角 **EN / 中文** 切换语言。完成安装后可离线管理和导出录像。
 
 ### 从旧版升级
 
-1. **v1.0.0 → v1.0.1**　打开 **设置与更新 → 立即检查**，点 **下载安装包**，等待 SHA-256 校验通过。点 **打开文件位置**，暂时不要关闭资源管理器。若使用 v0.9.0，从 **查看版本 ↗** 前往 GitHub 下载安装包。
+1. **从 v1.0.0 或 v1.0.1 升至 v1.0.2**　打开 **设置与更新 → 立即检查 → 下载安装包**，校验通过后点 **打开文件位置**。这两个旧版还没有「立即升级」，此次仍需手动运行一次安装包。使用 v0.9.0 时，从 **查看版本 ↗** 前往 GitHub 下载。
 2. 等待手动导出结束，在 **任务管理** 中完成或暂停两条队列。如需留副本，可先用 [备份与迁移](#备份与迁移) 导出资料。退出旧版并检查托盘，最小化仍会继续运行。浏览器模式需等待本机服务退出。
 3. 双击新安装包，点击 **升级**。**无需卸载或删除旧版**。安装器更新同一个开始菜单入口，保留桌面快捷方式选择。升级沿用原目录、收藏、标签、HUD 配置、任务队列和导出。先核对几条熟悉的录像，再按需恢复任务。原先保存过录像目录的用户可用 **自动查找** 补充新目录。以后从开始菜单启动，避免再次运行旧版文件。
 4. 如需卸载，退出程序，在 Windows 的 **已安装的应用** 或 **应用和功能** 中卸载 Clip Archive。卸载仅移除本版程序、对应的安装缓存和快捷方式，保留用户资料、导出及旧版本目录。不要把整个 `%LOCALAPPDATA%\ClipArchive` 当成程序缓存删除。
@@ -33,7 +33,9 @@
 ### 联网更新
 
 - 从 v1.0.0 起，启动时及运行期间每天检查 GitHub 最新正式版。快速重启会复用一分钟内的检查结果，检测到游戏时推迟自动检查。可在 **设置与更新** 关闭自动检查，随时使用 **立即检查**。
-- 发现新版后，点击提示条或设置页的 **下载安装包**。程序显示进度，按 GitHub 发布资产的大小和 SHA-256 核验文件。通过后点 **打开文件位置**，退出程序并双击安装包。下载位置为 `%LOCALAPPDATA%\ClipArchive\updates`。无自动执行或静默安装。
+- **已安装 v1.0.2 的 Windows 桌面用户**　下次有新正式版时，从首页提示或 **设置与更新** 点 **下载安装包**。等文件大小和 SHA-256 校验通过，先保存尚未提交的编辑，再点击 **立即升级**。应用会复核安装包，退出旧版，原位安装并重新启动。无需手动打开文件夹或卸载程序。
+- 如果游戏还在运行，或扫描、分析、导出、相似检测、备份等任务尚未结束，请先退出游戏并等待任务结束。支持暂停的分析队列可以先暂停。只有你点击 **立即升级** 后，桌面端才会启动安装器。
+- 浏览器和源码模式可用 **打开文件位置** 手动安装。安装包位于 `%LOCALAPPDATA%\ClipArchive\updates`。安装登记失败时会尝试恢复并重新打开旧版。若应用没有重新启动，请从开始菜单重新打开。
 - 如果网络不可用、版本变化或校验失败，重新检查后重试，或到 [Releases](https://github.com/hym051230/Clip-Archive/releases) 核对下载。无需登录 GitHub。
 
 ### 反馈与贡献
@@ -133,7 +135,7 @@
 | 自动识别 | 默认关闭。开启后对新录像识别战斗事件、补充标签，保留手动修改。 |
 | 自动剪辑 | 默认关闭。新录像有可用事件时，选评分最高的一段，以原画幅导出最大 25 MB 的 MP4。只开剪辑时也会按需分析画面选段，分析结果不会作为标签写回。没有合适的片段会跳过。 |
 | 视频编码器 | 默认自动。依次试编 NVIDIA NVENC、Intel Quick Sync 和 AMD AMF。可选通过测试的设备或 CPU。硬件编码失败时回退到 x264。此加速用于导出，画面识别仍使用 CPU。 |
-| 自动检查更新 | 启动时和运行期间检查 GitHub 正式版，可随时关闭。发现更新后可[一键下载并校验安装包](#联网更新)。 |
+| 自动检查更新 | 启动时和运行期间检查 GitHub 正式版，可随时关闭。发现更新后可[在桌面端下载并升级](#联网更新)。 |
 
 首次启动、换目录或开启自动任务时不会把旧录像全部加入队列。需要分析旧录像时请使用 **画面分析**。后台一次处理一条，降低工作线程优先级和解码并发，优先响应手动分析。自动导出和手动导出都保存在本机，请在分享前确认音轨、人声和文件大小。
 
@@ -302,11 +304,11 @@ py -3 -m venv .venv
 
 可用 `--port` 选择端口，`--data` 指定独立数据目录。测试会在临时目录创建合成视频，覆盖目录扫描、标签导入、收藏覆盖、精确查重、相似检测、暂存与恢复、备份迁移、视频范围请求、音轨选择和实际转码。
 
-开发者还可用 Node.js 运行 `node --test tests/insights.test.js tests/tracks.test.js` 验证统计、日期边界、去重、时间轴交互和波形绘制。使用 Windows 客户端无需安装 Node.js。
+开发者还可用 Node.js 运行 `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js` 验证统计、日期边界、去重、时间轴交互和波形绘制。使用 Windows 客户端无需安装 Node.js。
 
 在安装了 .NET Framework 4.8 的 Windows x64 上运行 `py -3 tools/build_windows.py`，生成的安装包和 SHA-256 校验文件位于 `dist`。构建脚本从 NuGet 下载并校验锁定的 WebView2 SDK，也可以用环境变量 `CLIP_ARCHIVE_WEBVIEW_SDK` 指向同版本的本地 `.nupkg`。构建只嵌入清单内的应用文件、[运行环境清单](tools/windows.lock)、两个 WebView2 .NET 绑定、x64 加载器及其许可证。首次使用下载的 Python、NumPy、OpenCV、PyAV 和 imageio-ffmpeg 各自保留其许可。使用 `--prepare` 在临时目录自检，或 `--prepare <全新目录>` 保留隔离的测试运行环境。这两种方式都不注册程序、不扫描个人录像。
 
-发布新版本时，使用 `v主版本.次版本.修订号` 的标签，例如 `v1.0.1`。将构建生成的 `Clip-Archive-v1.0.1-windows-x64.exe` 和同名 `.sha256` 附在同一正式版上，核对 [GitHub 发布资产](https://docs.github.com/en/rest/releases/assets) 返回的 `digest`，再设为 Latest。草稿和预发布版不会触发更新。派生仓库需自行调整 `updater.py`、网页及桌面端的发布地址和测试。
+发布新版本时，使用 `v主版本.次版本.修订号` 的标签，例如 `v1.0.2`。将构建生成的 `Clip-Archive-v1.0.2-windows-x64.exe` 和同名 `.sha256` 附在同一正式版上，核对 [GitHub 发布资产](https://docs.github.com/en/rest/releases/assets) 返回的 `digest`，再设为 Latest。草稿和预发布版不会触发更新。派生仓库需自行调整 `updater.py`、网页及桌面端的发布地址和测试。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -325,7 +327,7 @@ py -3 -m venv .venv
 | `hudlayout.py`、`montage.py`、`montage_render.py`、`music.py` | 画幅适配、选片、变速与多轨合成、本地波形和节拍检测 |
 | `web/montage.js`、`web/tracks.js`、`web/tracks.css` | 集锦工作室、时间轴交互和波形绘制 |
 | `acceleration.py`、`automation.py`、`preferences.py`、`updater.py` | 编码器试编、游戏检测、后台队列和版本检查 |
-| `tools/Desktop.cs`、`tools/Launcher.cs`、`tools/Installation.cs` | 桌面窗口、托盘和 Windows 运行环境 |
+| `tools/Desktop.cs`、`tools/DesktopUpgrade.cs`、`tools/Launcher.cs`、`tools/Installation.cs` | 桌面窗口、托盘和 Windows 运行环境 |
 | `web/` | 原生 HTML、CSS、JavaScript 界面，无前端构建步骤 |
 
 ## 作者与许可

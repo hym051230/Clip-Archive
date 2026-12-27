@@ -4,6 +4,7 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["正在退出，请稍后重试。","The app is closing. Try again later."],
     ["在 GitHub 上查看 Clip Archive","View Clip Archive on GitHub"],
     ["NVIDIA 即时重放","NVIDIA Instant Replay"],
     ["选择 NVIDIA 专用目录。混合目录请使用自动识别。","Choose a dedicated NVIDIA folder. Use Auto-detect for mixed folders."],

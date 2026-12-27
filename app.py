@@ -31,12 +31,13 @@ from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
 from automation import Automation
 from preferences import Preferences
+from updater import version_key
 import timeline
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PORT = 17877
 
 
@@ -115,6 +116,7 @@ class Server(ThreadingHTTPServer):
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan)
         self.management = Management(self, data_dir)
         self.desktop = False
+        self.upgrade_channel = False
         self.closing = threading.Event()
         self.last_access = time.monotonic()
         self.last_scan = 0
@@ -129,10 +131,16 @@ class Server(ThreadingHTTPServer):
 
     def status(self):
         with self.lock:
+            analysis, automation = self.analysis.status(), self.automation.status()
+            settings = self.preferences.status()
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "revision": self.revision, "job": self.job.copy(),
-                    "analysis": self.analysis.status(), "automation": self.automation.status(),
-                    "settings": self.preferences.status(), "desktop": self.desktop}
+                    "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
+                    "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
+                    "upgradeBusy": bool(self.scanning or self.management.busy or self.management.search.active()
+                                        or self.job.get("state") == "running" or analysis["state"] == "running"
+                                        or self.automation.current or automation["gamePaused"]
+                                        or settings["checking"] or settings["download"]["state"] == "running")}
 
     def start_services(self):
         self.automation.start()
@@ -141,10 +149,54 @@ class Server(ThreadingHTTPServer):
             self.preferences.check()
 
     def watch_window(self):
-        if sys.stdin.readline().strip() == "detach":
-            self.desktop = False
-        else:
-            self.closing.set()
+        # Only the launcher owns this pipe. No HTTP request can start an
+        # installer or commit a shutdown. Both replies are bound to the click.
+        try:
+            for line in sys.stdin:
+                command = line.strip()
+                if command == "detach":
+                    self.desktop = False
+                    return
+                answer = self.upgrade_request(command)
+                print(answer, flush=True)
+                if answer == "CLOSING":
+                    return
+        finally:
+            if self.desktop:
+                self.closing.set()
+
+    def upgrade_request(self, command):
+        match = re.fullmatch(r"UPGRADE ([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})(?: ([a-f0-9]{64}))?", command)
+        if not match or not self.desktop or not self.upgrade_channel or self.closing.is_set():
+            return "INVALID"
+        target, confirmed = match.groups()
+        if version_key(target) <= version_key(VERSION):
+            return "INVALID"
+        if not self.management.gate.acquire(blocking=False):
+            return "BUSY"
+        try:
+            with self.lock, self.automation.lock, self.preferences.lock:
+                status = self.status()
+                if status["upgradeBusy"] or self.closing.is_set():
+                    return "BUSY"
+                settings = status["settings"]
+                asset = self.preferences.installer
+                if (not asset or settings["latest"] != target or settings["download"]["version"] != target
+                        or asset.name != f"Clip-Archive-v{target}-windows-x64.exe"
+                        or (confirmed and confirmed != asset.digest)):
+                    return "INVALID"
+                try:
+                    self.preferences.downloaded_file()
+                except (ValueError, OSError):
+                    return "INVALID"
+                if not confirmed:
+                    return f"PACKAGE {asset.digest} {asset.size}"
+                # No new jobs or writes between the final check and pipe EOF.
+                self.automation.maintenance = True
+                self.closing.set()
+                return "CLOSING"
+        finally:
+            self.management.gate.release()
 
     def server_close(self):
         self.management.close()
@@ -190,6 +242,8 @@ class Server(ThreadingHTTPServer):
         if self.management.busy and roots is None:
             return self.status()
         with self.management.gate, self.lock:
+            if self.closing.is_set():
+                return self.status()
             if self.scanning:
                 if roots is not None:
                     raise ValueError("扫描完成后再更改目录。")
@@ -321,6 +375,9 @@ class Handler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def send_json(self, obj, status=200):
+        if (isinstance(obj, dict) and obj.get("upgradeReady") and
+                f"ClipArchiveDesktop/{VERSION}" not in self.headers.get("User-Agent", "").split()):
+            obj = dict(obj, upgradeReady=False)
         data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
         self.send_payload(data, status)
 
@@ -589,6 +646,8 @@ class Handler(BaseHTTPRequestHandler):
             self.server.last_access = time.monotonic()
             if self.command != "POST":
                 return self.read(path)
+            if self.server.closing.is_set():
+                return self.send_json({"error": "正在退出，请稍后重试。"}, 503)
             preview = path == "/api/backup-preview"
             mime = "application/octet-stream" if preview else "application/json"
             if origin != self.server.url or self.headers.get_content_type() != mime:
@@ -612,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求体无效。")
             if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
-                        "/api/export"):
+                        "/api/export", "/api/report", "/api/updates", "/api/download-update"):
                 with self.server.management.serial():
                     result = self.write(path, body)
             else:
@@ -686,6 +745,7 @@ def main():
     with server:
         if opts.desktop:
             server.desktop = True
+            server.upgrade_channel = os.environ.pop("CLIP_ARCHIVE_UPGRADE", "") == "1"
             print(server.url, flush=True)
             threading.Thread(target=server.watch_window, daemon=True).start()
         server.start_services()
@@ -694,6 +754,8 @@ def main():
         server.timeout = 1
         while not server.closing.is_set():
             server.handle_request()
+            if server.closing.is_set():
+                break
             now = time.monotonic()
             if (not opts.stay_open and not server.desktop and now - server.last_access > 600
                     and not server.automation.busy()

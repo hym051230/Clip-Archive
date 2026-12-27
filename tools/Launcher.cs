@@ -25,7 +25,7 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     const string Product = "Clip Archive";
-    internal const string Release = "1.0.1";
+    internal const string Release = "1.0.2";
     const string SetupMutex = @"Local\ClipArchive_Setup";
     static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string T(string zh, string en) { return Chinese ? zh : en; }
@@ -236,13 +236,15 @@ internal static class Launcher
         }
     }
 
-    static void Install(Installation app, bool desktop, Action<int, string> report)
+    static void Install(Installation app, bool desktop, Action<int, string> report, string previous = null)
     {
         bool owner;
         using (var guard = new Mutex(false, SetupMutex, out owner))
         {
             if (!owner) throw new IOException(T("另一个安装程序正在运行。", "Another installer is running."));
             app.CheckVersion();
+            if (previous != null && !app.MatchesEntry(previous))
+                throw new IOException(T("升级前版本已变化，请重新检查更新。", "Installed version changed. Check again."));
             app.RequireIdle(true);
             Prepare(app.Root, report);
             app.RequireIdle(true);
@@ -252,7 +254,46 @@ internal static class Launcher
         }
     }
 
-    static bool SetupWindow(Installation app)
+    // No change is made on an early exit, missing consent or a broken pipe.
+    internal static bool ConfirmUpdate(int timeout)
+    {
+        var output = Console.OpenStandardOutput();
+        byte[] ready = Encoding.ASCII.GetBytes("READY\n");
+        output.Write(ready, 0, ready.Length);
+        output.Flush();
+        var response = Task.Run(() => {
+            var input = Console.OpenStandardInput();
+            foreach (char expected in "APPLY")
+                if (input.ReadByte() != expected) return false;
+            int end = input.ReadByte();
+            return end == '\n' || (end == '\r' && input.ReadByte() == '\n');
+        });
+        return response.Wait(timeout) && response.Result;
+    }
+
+    internal static void ApplyUpdate(Installation app, Process parent, Action<int, string> report)
+    {
+        report(0, T("正在等待旧版安全退出…", "Waiting for Clip Archive to close…"));
+        app.WaitForRelease(parent, 60000);
+        var previous = app.RegisteredVersion();
+        Version prior;
+        if (!Version.TryParse(previous, out prior) || prior.Major < 1 ||
+            prior >= new Version(Release) || !app.MatchesEntry(previous))
+            throw new IOException(T("安装版本已变化。", "The installed version changed."));
+        var original = Hash(app.Entry);
+        try { Install(app, app.HasDesktop, report, previous); }
+        catch
+        {
+            // Publish rolls back on registration or shortcut failure. Only
+            // reopen the old app if it is still the exact registered binary.
+            try { app.Reopen(previous, original); } catch (Exception) { }
+            throw;
+        }
+        report(100, T("正在启动新版…", "Starting the updated app…"));
+        app.Reopen(Release, Hash(Application.ExecutablePath));
+    }
+
+    static bool SetupWindow(Installation app, Process parent = null)
     {
         var previous = app.RegisteredVersion();
         bool upgrade = previous != null ||
@@ -291,7 +332,9 @@ internal static class Launcher
             window.CancelButton = cancel;
             Action translate = () => {
                 language.Text = T("English", "中文");
-                subtitle.Text = previous != null ? T(
+                subtitle.Text = parent != null ? T(
+                    "正在升级 Clip Archive。完成后会自动打开新版。\n你的录像、收藏、导出和设置都会保留。",
+                    "Updating Clip Archive. The app will reopen automatically.\nYour recordings, favorites, exports and settings stay in place.") : previous != null ? T(
                     "请先退出 Clip Archive，直接升级即可，无需卸载。\n新版本将替换原有程序入口并复用已校验的组件。\n录像、收藏、导出和设置都会保留。",
                     "Quit Clip Archive, then upgrade without uninstalling. Setup replaces the existing launcher and reuses verified components. Your recordings, favorites, exports and settings will be kept.") : T(
                     "仅为当前用户安装，并在开始菜单创建快捷方式。\n首次安装需联网下载约 127 MB，后续更新会复用已校验的组件。\n请先退出旧版。你的录像、收藏、导出和设置都会保留。",
@@ -315,11 +358,15 @@ internal static class Launcher
                 var ui = SynchronizationContext.Current;
                 try
                 {
-                    await Task.Run(() => Install(app, shortcut, (p, text) => ui.Post(_ => {
+                    Action<int, string> report = (p, text) => ui.Post(_ => {
                         if (window.IsDisposed) return;
                         progress.Value = p;
                         status.Text = text;
-                    }, null)));
+                    }, null);
+                    await Task.Run(() => {
+                        if (parent == null) Install(app, shortcut, report);
+                        else ApplyUpdate(app, parent, report);
+                    });
                     installed = true;
                     if (!launch.Checked) MessageBox.Show(window, T("安装完成，可从开始菜单打开。",
                         "Installation complete. Open Clip Archive from Start."), Product);
@@ -330,9 +377,16 @@ internal static class Launcher
                 {
                     MessageBox.Show(window, ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     busy = progress.Visible = status.Visible = false;
+                    if (parent != null) { window.Close(); return; }
                     desktop.Visible = launch.Visible = language.Enabled = install.Enabled = cancel.Enabled = true;
                 }
             };
+            if (parent != null)
+            {
+                desktop.Visible = launch.Visible = cancel.Visible = language.Visible = false;
+                window.ControlBox = false;
+                window.Shown += delegate { install.PerformClick(); };
+            }
             window.ShowDialog();
             return installed && launch.Checked;
         }
@@ -393,6 +447,7 @@ internal static class Launcher
     static int Main(string[] args)
     {
         bool prepareOnly = args.Length > 0 && args[0] == "--prepare";
+        bool waitingForConsent = args.Length > 0 && args[0] == "--apply-update";
         try
         {
             if (prepareOnly) { Sandbox(args); return 0; }
@@ -433,6 +488,17 @@ internal static class Launcher
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs),
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
             bool fromEntry = String.Equals(Application.ExecutablePath, app.Entry, StringComparison.OrdinalIgnoreCase);
+            if (waitingForConsent)
+            {
+                if (args.Length != 1 || app.OpenMutex(SetupMutex)) return 2;
+                using (File.OpenRead(Application.ExecutablePath))
+                using (var parent = app.UpdateParent())
+                {
+                    if (!ConfirmUpdate(120000)) return 2;
+                    waitingForConsent = false;
+                    return SetupWindow(app, parent) ? 0 : 1;
+                }
+            }
             if (args.Length == 1 && args[0] == "--uninstall") return Uninstall(app, fromEntry);
             bool browser = args.Length == 1 && args[0] == "--browser";
             if (args.Length > 0 && !browser) return 2;
@@ -457,6 +523,7 @@ internal static class Launcher
         }
         catch (Exception e)
         {
+            if (waitingForConsent) return 2;
             if (prepareOnly) Console.Error.WriteLine(e.ToString());
             else MessageBox.Show(e.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;

@@ -147,6 +147,8 @@ class Management:
         if not self.gate.acquire(blocking=False):
             raise ValueError(_BUSY)
         try:
+            if self.server.closing.is_set():
+                raise ValueError(_BUSY)
             yield
         finally:
             self.gate.release()

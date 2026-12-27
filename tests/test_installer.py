@@ -2,8 +2,10 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 from tools import build_windows
@@ -38,7 +40,7 @@ class InstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_rollback_uninstall(self):
-        self.run_upgrade("1.0.0")
+        self.run_upgrade("1.0.1")
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_does_not_remove_an_unverified_runtime(self):
@@ -52,7 +54,7 @@ class InstallerTests(unittest.TestCase):
             data = path / "ClipArchive"
             runtime = data / "runtime"
             home = runtime / build_windows.VERSION
-            previous = runtime / "1.0.0"
+            previous = runtime / "1.0.1"
             # A small fake runtime avoids any network or media activity.
             owned = ["ready", "python.exe", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                      "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"]
@@ -61,7 +63,7 @@ class InstallerTests(unittest.TestCase):
                     file = directory / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(version, encoding="utf-8")
-            preserve = old_marker != "1.0.0"
+            preserve = old_marker != "1.0.1"
             if preserve:
                 (path / ".keep-previous").touch()
             personal = [data / name for name in ("library.db", "preferences.json", "WebView/profile",
@@ -89,6 +91,66 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((previous / name).exists(), preserve, name)
             for folder in ("Start", "Desktop"):
                 self.assertEqual(list((path / folder).iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
+    def test_private_handoff_rollback_and_restart(self):
+        with tempfile.TemporaryDirectory(prefix="clip handoff ") as tmp:
+            path = Path(tmp)
+            exe = compile_harness(path)
+            (path / ".isolated-clip-archive-test").touch()
+            data = path / "ClipArchive"
+            updates = data / "updates"
+            home = data / "runtime" / build_windows.VERSION
+            updates.mkdir(parents=True)
+            entry = data / "Clip Archive.exe"
+            installer = updates / f"Clip-Archive-v{build_windows.VERSION}-windows-x64.exe"
+            shutil.copyfile(exe, installer)
+            shutil.copyfile(path / "Previous.exe", entry)
+            registered = path / "registered"
+            registered.write_text("1.0.1")
+            for name in ("ready", "installed.txt", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
+                         "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"):
+                file = home / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(build_windows.VERSION)
+            shutil.copyfile(path / "Previous.exe", home / "python.exe")
+            result = path / "result"
+            reopened = data / "reopened"
+
+            def parent(mode):
+                r = subprocess.run([entry, mode], cwd=path, capture_output=True, timeout=20)
+                self.assertEqual(r.returncode, 0, (mode, r.stderr))
+
+            # Standard input alone cannot authorize an update.
+            r = subprocess.run([installer, "--apply-update"], input=b"APPLY\n", cwd=path,
+                               capture_output=True, timeout=10)
+            self.assertEqual((r.returncode, r.stdout), (2, b""))
+            for mode in ("invalid", "partial", "eof", "timeout"):
+                parent(mode)
+            installer.rename(updates / "Clip-Archive-other.exe")
+            parent("deny")
+            (updates / "Clip-Archive-other.exe").rename(installer)
+            registered.write_text(build_windows.VERSION)
+            parent("deny")
+            registered.write_text("1.0.1")
+            self.assertFalse(result.exists() or reopened.exists())
+            self.assertEqual(entry.read_bytes(), (path / "Previous.exe").read_bytes())
+            for fail in (True, False):
+                if fail:
+                    (path / "fail").touch()
+                else:
+                    (path / "fail").unlink()
+                    result.unlink()
+                    reopened.unlink()
+                parent("apply")
+                until = time.monotonic() + 10
+                while time.monotonic() < until and not (result.is_file() and reopened.is_file()):
+                    time.sleep(.05)
+                outcome = result.read_text(encoding="utf-8") if result.is_file() else "No outcome"
+                self.assertIn("Simulated HKCU failure" if fail else "ok", outcome)
+                self.assertTrue(reopened.is_file(), outcome)
+                self.assertEqual(reopened.read_text(), "previous" if fail else build_windows.VERSION)
+                self.assertEqual(entry.read_bytes(), (path / "Previous.exe" if fail else exe).read_bytes())
 
 
 if __name__ == "__main__":

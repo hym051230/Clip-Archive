@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -96,6 +97,80 @@ internal class Installation
         if (Version.TryParse(RegisteredVersion(), out installed) && installed > new Version(Launcher.Release))
             throw new IOException(Launcher.T("已安装较新版本，请从开始菜单打开。",
                 "A newer version is installed. Open Clip Archive from Start."));
+    }
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetStdHandle(int handle);
+
+    [DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeServerProcessId(IntPtr handle, out int id);
+
+    internal bool MatchesEntry(string version)
+    {
+        if (version == null || RegisteredVersion() != version || !File.Exists(Entry) ||
+            IsLink(Path.GetDirectoryName(Entry)) || IsLink(Entry)) return false;
+        var info = FileVersionInfo.GetVersionInfo(Entry);
+        return info.ProductName == Product &&
+            new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart).ToString() == version;
+    }
+
+    // Both inherited anonymous pipes must have been created by the same
+    // installed desktop process. Do not accept paths or a PID on the command line.
+    internal Process UpdateParent()
+    {
+        int input, output;
+        Version previous;
+        var folder = Path.Combine(Path.GetDirectoryName(Entry), "updates");
+        var expected = Path.Combine(folder, "Clip-Archive-v" + Launcher.Release + "-windows-x64.exe");
+        if (!String.Equals(System.Windows.Forms.Application.ExecutablePath, expected, StringComparison.OrdinalIgnoreCase)
+            || IsLink(folder) || IsLink(expected) || !Version.TryParse(RegisteredVersion(), out previous)
+            || previous.Major < 1 || previous >= new Version(Launcher.Release) || !MatchesEntry(previous.ToString())
+            || !GetNamedPipeServerProcessId(GetStdHandle(-10), out input)
+            || !GetNamedPipeServerProcessId(GetStdHandle(-11), out output) || input != output)
+            throw new IOException("Invalid update handoff.");
+        var parent = Process.GetProcessById(input);
+        try
+        {
+            if (parent.HasExited || !String.Equals(parent.MainModule.FileName, Entry, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Unexpected update source.");
+            return parent;
+        }
+        catch { parent.Dispose(); throw; }
+    }
+
+    internal void WaitForRelease(Process parent, int timeout)
+    {
+        var elapsed = Stopwatch.StartNew();
+        if (parent.WaitForExit(timeout))
+        {
+            do
+            {
+                try
+                {
+                    RequireIdle(true);
+                    using (File.Open(Entry, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                    return;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                Thread.Sleep(180);
+            } while (elapsed.ElapsedMilliseconds < timeout);
+        }
+        throw new IOException(Launcher.T("旧版仍在运行或文件被占用。请稍后重试。",
+            "The previous version is still running or a file is in use. Try again later."));
+    }
+
+    internal void Reopen(string version, string hash)
+    {
+        using (File.OpenRead(Entry))
+        {
+            if (!MatchesEntry(version) || Launcher.Hash(Entry) != hash)
+                throw new IOException(Launcher.T("启动入口已变化，请从开始菜单打开。",
+                    "The launcher changed. Open Clip Archive from Start."));
+            Process.Start(new ProcessStartInfo(Entry) {
+                UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Entry)
+            }).Dispose();
+        }
     }
 
     static dynamic Shortcut(string path)

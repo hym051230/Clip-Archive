@@ -46,7 +46,7 @@ internal static class Desktop
         form.Activate();
     }
 
-    static async Task Attach(Form form, string url, string sdk, string profile)
+    static async Task Attach(Form form, string url, string sdk, string profile, Action<string> upgrade)
     {
         CoreWebView2Environment.SetLoaderDllFolderPath(sdk);
         var environment = await CoreWebView2Environment.CreateAsync(null, profile);
@@ -72,6 +72,7 @@ internal static class Desktop
         form.VisibleChanged += (s, e) => memoryTarget();
         if (!form.Visible) memoryTarget();
         core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.UserAgent += " ClipArchiveDesktop/" + Launcher.Release;
         core.Settings.IsWebMessageEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
@@ -87,6 +88,11 @@ internal static class Desktop
         core.NavigationStarting += (s, e) => {
             if (e.Uri == url + "/" || e.Uri.StartsWith(url + "/#", StringComparison.Ordinal)) return;
             e.Cancel = true;
+            string target = DesktopUpgrade.Target(url, e.Uri, e.IsUserInitiated && !e.IsRedirected, Launcher.Release);
+            if (target != null) {
+                form.BeginInvoke(upgrade, new object[] { target });
+                return;
+            }
             OpenProjectLink(e.Uri, e.IsUserInitiated);
         };
         core.NavigationCompleted += (s, e) => { if (e.IsSuccess) view.Focus(); };
@@ -100,6 +106,7 @@ internal static class Desktop
         using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "_Show"))
         {
             if (!first) { show.Set(); return 0; }
+            start.EnvironmentVariables["CLIP_ARCHIVE_UPGRADE"] = "1";
             using (var process = Process.Start(start))
             using (var form = new Form())
             using (var tray = new NotifyIcon())
@@ -130,6 +137,35 @@ internal static class Desktop
                 };
                 int result = 0;
                 bool detached = false;
+                bool upgrading = false;
+                form.FormClosing += (s, e) => {
+                    if (upgrading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+                };
+                Action<string> upgrade = async version => {
+                    if (upgrading || form.IsDisposed || detached || process.HasExited) return;
+                    upgrading = true;
+                    form.Enabled = false;
+                    timer.Stop();
+                    try {
+                        await DesktopUpgrade.Apply(process, Path.Combine(Path.GetDirectoryName(profile), "updates"), version);
+                        upgrading = false;
+                        form.Close();
+                    }
+                    catch (Exception error) {
+                        upgrading = false;
+                        if (form.IsDisposed) return;
+                        form.Enabled = true;
+                        string message = error.Message == "BUSY" ?
+                            Launcher.T("请在游戏退出、任务结束或暂停后再升级。", "Close the game and finish or pause tasks before upgrading.") :
+                            Launcher.T("无法完成升级。请重新检查更新，或在文件位置手动运行安装包。",
+                                "Update could not finish. Check for updates again or run the installer from its folder.");
+                        if (process.HasExited) message = Launcher.T("请从开始菜单重新打开 Clip Archive，再重试。",
+                            "Reopen Clip Archive from Start and try again.");
+                        MessageBox.Show(form, message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        if (process.HasExited) form.Close();
+                        else timer.Start();
+                    }
+                };
                 timer.Tick += (s, e) => {
                     if (show.WaitOne(0)) Restore(form);
                     if (process.HasExited && !detached) {
@@ -151,7 +187,7 @@ internal static class Desktop
                         if (form.IsDisposed) return;
                         string url = "http://127.0.0.1:" + origin.Port;
                         timer.Start();
-                        try { await Attach(form, url, sdk, profile); }
+                        try { await Attach(form, url, sdk, profile, upgrade); }
                         catch (Exception) {
                             if (form.IsDisposed) return;
                             timer.Stop();

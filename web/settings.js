@@ -25,10 +25,12 @@
     entry.setAttribute('aria-label',entry.title);
     const projectLink=(path,label)=>`<a href="https://github.com/hym051230/Clip-Archive${path}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
     const releases=projectLink('/releases',p('查看版本','Releases'));
+    const upgradeLink=(id,hint)=>`<a class="solid upgrade-link" id="${id}" aria-describedby="${hint}" hidden>${p('立即升级','Upgrade now')}</a>`;
     notice.innerHTML=`
       <div><strong role="status" id="updateTitle"></strong><small id="updateHint"></small></div>
       ${releases}
       <button class="solid" id="downloadNow"></button>
+      ${upgradeLink('upgradeNow','updateHint')}
       <button class="square" id="dismissUpdate" aria-label="${p('稍后提醒','Dismiss')}">${icon('x')}</button>`;
     $('dismissUpdate').onclick=()=>{dismissedVersion=state.settings.latest;notice.hidden=true;};
     $('downloadNow').onclick=installerAction;
@@ -48,13 +50,14 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.0.1</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.0.2</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
           <button class="outline" id="checkNow">${p('立即检查','Check now')}</button></div>
         <div class="pref-row pref-update" id="prefDownload" hidden>
           <span id="prefDownloadHint"></span><button class="solid" id="prefDownloadNow"></button>
+          ${upgradeLink('prefUpgradeNow','prefDownloadHint')}
         </div>
         <section class="pref-community" aria-labelledby="prefGithub">
           <h4 id="prefGithub">${p('反馈与贡献','Feedback & contributions')}</h4>
@@ -79,16 +82,33 @@
     }
     if(state) display(state);
   }
-  function updateControls(s,paused,newer){
-    const p=phrase, d=s.download || {};
+  function updateControls(info,newer){
+    const p=phrase, s=info.settings, d=s.download || {}, paused=info.automation.gamePaused;
     const running=d.state==='running', done=d.state==='done', failed=d.state==='error';
+    const desktop=info.desktop===true && info.upgradeReady===true;
+    const ready=desktop && done && s.newer===true && !s.checking &&
+      typeof d.version==='string' && d.version===s.latest && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(d.version);
+    const blocked=!!(paused || info.upgradeBusy || saving);
+    // Only a user-initiated WebView2 navigation can request an upgrade. Never
+    // expose a package path, execute it over HTTP or navigate automatically.
+    for(const id of ['upgradeNow','prefUpgradeNow']){
+      const link=$(id);
+      link.hidden=!ready;
+      link.setAttribute('aria-disabled',String(blocked || !ready));
+      if(ready && !blocked) link.setAttribute('href','/upgrade/'+d.version);
+      else link.removeAttribute('href');
+    }
     const percent=d.total?Math.floor(d.bytes/d.total*100)+'%':'…';
     const action=done?p('打开文件位置','Show in folder'):
       running?p('下载中 ','Downloading ')+percent:
       failed?p('重新下载','Retry download'):p('下载安装包','Download installer');
-    const hint=done?p('SHA-256 校验通过。退出 Clip Archive 后运行安装包，选择「升级」，无需卸载旧版。','SHA-256 verified. Quit Clip Archive, run the installer and select Upgrade. No uninstall needed.'):
+    const hint=ready && paused?p('校验通过。请在退出游戏后升级。','Verified. Close the game before upgrading.'):
+      ready && info.upgradeBusy?p('校验通过。请等当前任务结束后升级。','Verified. Wait for the current task to finish before upgrading.'):
+      ready?p('SHA-256 校验通过。请先保存编辑。升级会自动退出、覆盖安装并重启，无需卸载。','SHA-256 verified. Save your edits first. Clip Archive will close, upgrade in place and restart. No uninstall needed.'):
+      done?p('SHA-256 校验通过。退出 Clip Archive 后运行安装包，选择「升级」，无需卸载旧版。','SHA-256 verified. Quit Clip Archive, run the installer and select Upgrade. No uninstall needed.'):
       failed?p('下载或校验失败。请重新检查版本，或前往 GitHub 下载。','Download or verification failed. Check again or download from GitHub.'):
       running?p('下载完成后会自动校验，请保持应用开启。','Keep the app open until the installer has been verified.'):
+      desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
     $('prefDownload').hidden=!s.newer;
@@ -96,6 +116,7 @@
     if ($('updateTitle').textContent!==newer) $('updateTitle').textContent=newer;
     $('updateHint').textContent=$('prefDownloadHint').textContent=hint;
     for(const id of ['prefDownloadNow','downloadNow']){
+      $(id).className=ready?'outline':'solid';
       $(id).textContent=action;
       $(id).disabled=running || s.checking || saving;
     }
@@ -127,7 +148,7 @@
     const newer=p('发现新版本','Update available')+' v'+s.latest;
     entry.title=job.gamePaused?waiting:s.newer && s.autoUpdate?newer:label;
     entry.setAttribute('aria-label',label+(entry.title===label?'':' · '+entry.title));
-    updateControls(s,job.gamePaused,newer);
+    updateControls(info,newer);
     if (!panel.open) return;
     const busy=['analyzing','exporting'].includes(job.state), watching=job.autoAnalyze || job.autoClip;
     $('prefLive').classList.toggle('paused',job.gamePaused || ['error','paused'].includes(job.state));
@@ -184,6 +205,7 @@
   async function save(route,body){
     if(saving) return;
     saving=true;
+    if(state) display(state);
     for(const key of ['autoAnalyze','autoClip','autoUpdate','encoder','checkNow']) $(key).disabled=true;
     try{state=await api(route,body);}
     catch(e){toast(phrase(e.message,'Could not save or refresh settings.'));}
