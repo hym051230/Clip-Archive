@@ -1,0 +1,181 @@
+/* The library manager shares the theme and keeps review actions in sight. */
+#manager {
+  width:min(1060px,95vw);height:min(790px,93dvh);overflow:hidden;
+  font-variant-numeric:tabular-nums;
+}
+#manager[open] {display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto}
+#manager .dialog-head {height:55px}
+#manager .dialog-head>.icon,#manageOpen .icon {color:var(--accent)}
+#manager .dialog-head .square {height:32px;width:32px}
+.mg-tabs,.mg-switch {display:flex;align-items:center;gap:5px}
+.mg-tabs {border-bottom:1px solid var(--line);padding:0 18px;background:var(--sidebar)}
+.mg-tabs button {
+  min-height:47px;font-size:13px;color:var(--dim);padding:0 15px;
+  border-bottom:2px solid transparent;font-weight:600
+}
+.mg-tabs button:hover,.mg-switch button:hover {color:var(--ink)}
+.mg-tabs button[aria-pressed=true] {color:var(--accent);border-bottom-color:var(--accent)}
+.mg-tabs button .icon,.mg-bar button .icon,#mgFoot button .icon {width:15px;height:15px}
+#manager h2,#manager h3 {font-weight:600;line-height:1.5}
+#manager h2 {font-size:16px}
+#manager h3 {font-size:13px}
+#manager p,#manager small,#mgFoot>span,#manageReview p,#manageReview small {
+  color:var(--dim);font-size:13px;line-height:1.55;overflow-wrap:anywhere
+}
+#manager small,#manageReview small {display:block;font-size:12px}
+#manager strong,#manageReview strong {color:var(--ink);font-weight:600}
+#mgPane {min-height:0;min-width:0;overflow:auto;padding:20px 24px;scrollbar-width:thin}
+.mg-bar,#mgFoot {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mg-bar .mg-wide p {margin-top:4px}
+.mg-wide,#mgFoot>span {min-width:0;flex:1}
+.mg-cut {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mg-path {margin-top:4px;overflow-wrap:anywhere;word-break:break-word;user-select:text}
+#mgScope {width:auto;max-width:225px;font-size:13px}
+#mgPane progress {margin-top:15px;width:100%;height:8px;accent-color:var(--accent)}
+#mgNotice {
+  grid-row:3;margin:10px 24px 0;font-size:13px;line-height:1.55;overflow-wrap:anywhere;
+  color:var(--accent-muted);background:var(--accent-soft);border-radius:8px;
+  padding:8px 12px;max-height:96px;overflow:auto
+}
+#mgNotice.mg-error {color:#ffb5ac;background:#80362942}
+#manager[aria-busy=true] #mgNotice::before {
+  content:"";display:inline-block;border:2px solid;border-top-color:transparent;
+  width:10px;height:10px;margin-right:8px;vertical-align:-2px;border-radius:50%;
+  animation:mg-spin .85s linear infinite
+}
+@keyframes mg-spin {to{transform:rotate(1turn)}}
+#manager[aria-busy=true] #mgPane {opacity:.6}
+#mgFoot {
+  grid-row:5;min-height:60px;border-top:1px solid var(--line);padding:10px 24px;
+  background:var(--sidebar);flex-wrap:wrap;font-size:13px
+}
+#mgNotice:empty,#mgFoot:empty {display:none}
+#mgPane {grid-row:4}
+#mgFoot>span {flex-basis:220px}
+#mgFoot>span strong {font-size:14px}
+.mg-empty {
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;min-height:min(310px,36dvh);margin-top:20px;text-align:center;
+  background:var(--skin-field);border:1px dashed var(--skin-edge);border-radius:12px;padding:20px
+}
+#manager .mg-empty p {max-width:410px}
+.mg-empty .icon,.mg-box>.icon,.mg-cache>.icon {
+  padding:10px;width:42px;height:42px;border-radius:12px;background:var(--accent-soft);color:var(--accent)
+}
+.mg-empty .icon {width:54px;height:54px;padding:14px;margin-bottom:4px}
+.mg-compare {margin:16px 0 12px;padding-top:15px;border-top:1px solid var(--line)}
+.mg-score {font-size:23px;font-weight:700;color:var(--accent);margin-right:4px;letter-spacing:-.04em}
+.mg-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.mg-side {min-width:0}
+.mg-side video {height:clamp(160px,32dvh,290px);width:100%;object-fit:contain;background:#070809}
+.mg-side>.mg-bar {padding-block:6px}
+.mg-side>.mg-bar p {margin-right:auto}
+.mg-side>.mg-wide {border-top:1px solid var(--line);padding-top:10px}
+.mg-side>.mg-wide p {margin-top:4px}
+#manager .mg-letter {
+  display:grid;place-items:center;border-radius:5px;width:23px;height:23px;
+  color:var(--accent);background:var(--accent-soft);font-size:13px;flex:none
+}
+.mg-side .heart {fill:currentColor}
+.mg-box,.mg-cache,.mg-group {
+  min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:12px;
+  padding:16px;background:var(--skin-field)
+}
+.mg-cache {padding:13px;gap:14px}
+.mg-switch {background:var(--skin-field);border:1px solid var(--line);border-radius:9px;padding:3px}
+.mg-switch button {border-radius:6px;height:30px;padding:0 12px;color:var(--dim);font-size:13px}
+.mg-switch button[aria-pressed=true] {background:var(--accent-soft);color:var(--accent);font-weight:600}
+.mg-tools {margin:16px 0 6px}
+.mg-group {margin-top:14px;padding:0;overflow:hidden}
+.mg-group>.mg-bar {padding:10px 13px}
+.mg-group>.mg-bar span,.mg-record>span {font-size:12px;color:var(--dim)}
+#manager .mg-record,#manager .mg-check {
+  display:flex;align-items:center;flex-direction:row;gap:13px;padding:12px 14px;
+  font-size:13px;border-top:1px solid var(--line);color:var(--ink)
+}
+#manager .mg-check {border:0;padding:6px 0 0}
+#manager .mg-record .mg-wide p {font-size:12px;margin-top:3px}
+#manager .mg-record .mg-path {font-size:11px}
+.mg-record>img {width:92px;aspect-ratio:16/9;background:#070809;object-fit:contain;border-radius:6px}
+.mg-record>.icon {color:var(--accent)}
+#manager .mg-check {cursor:pointer}
+#manager .mg-record:has(input:enabled):hover {background:var(--skin-hover)}
+#manager .mg-record:has(input:checked) {background:var(--accent-soft)}
+.mg-choice {display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:12px;color:var(--dim)}
+.mg-choice .subtle {height:26px;font-size:12px;padding:0}
+#manager input[type=checkbox] {
+  width:16px;height:16px;min-height:0;accent-color:var(--accent);flex-shrink:0;cursor:pointer;margin:0
+}
+#manager input:disabled {cursor:default}
+.mg-record .mg-protected {color:var(--accent-muted)}
+.mg-pages {margin-top:16px;justify-content:center;gap:15px}
+.mg-cards .mg-box {display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:20px}
+.mg-cards .mg-box p {flex:1;margin-bottom:5px}
+.mg-caption {margin:12px 0}
+#mgSummary {border-color:var(--accent-edge);margin:12px 0}
+.mg-metrics {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;
+  border:1px solid var(--line);background:var(--line);border-radius:8px;overflow:hidden;margin:12px 0
+}
+.mg-metrics>div {display:flex;justify-content:space-between;align-items:center;gap:7px;padding:8px 12px;background:var(--panel)}
+.mg-metrics b {font-size:15px;font-weight:600}
+.mg-metrics>div:nth-child(2) b {color:var(--accent)}
+#manageReview {width:min(560px,92vw)}
+#manageReview .dialog-head {height:54px}
+.mg-review-body {padding:16px 22px}
+#manageReview p {color:var(--ink);line-height:1.65}
+.mg-review-list {max-height:37dvh;overflow:auto;scrollbar-width:thin;margin-top:10px}
+.mg-review-list>div {border-top:1px solid var(--line);padding:10px 0;font-size:13px;overflow-wrap:anywhere}
+.mg-review-body .mg-box {margin-top:12px}
+#manageReview .mg-box p {font-size:12px;color:var(--dim);margin-top:6px}
+.mg-review-buttons {justify-content:flex-end;flex-wrap:wrap;padding:14px 22px;border-top:1px solid var(--line)}
+@media(max-height:760px) {
+  #manager {height:96dvh;max-height:96dvh}
+  #manager .dialog-head {height:46px}
+  .mg-tabs button {min-height:40px}
+  #mgPane {padding:14px 19px}
+  .mg-compare {margin:9px 0;padding-top:9px}
+  .mg-side video {height:28dvh}
+  .mg-side>.mg-bar {padding:2px 0}
+  #mgFoot {padding:8px 19px;min-height:52px}
+}
+@media(max-width:760px) {
+  #manager {width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border:0;border-radius:0}
+  #manager .dialog-head,#mgFoot {padding-inline:13px}
+  #mgPane {padding:13px}
+  #mgNotice {margin-inline:13px}
+  .mg-tabs {padding:0 8px;gap:0}
+  .mg-tabs button {padding:0 5px;flex:1;min-width:0;gap:5px;font-size:12px}
+  .mg-bar {flex-wrap:wrap;gap:7px}
+  .mg-bar>.mg-wide {flex-basis:60%}
+  .mg-compare>.mg-wide {flex-basis:70%}
+  .mg-columns {gap:10px}
+  .mg-side>.mg-bar p {font-size:11px}
+  .mg-side video {height:clamp(110px,31vw,200px)}
+  .mg-side>.mg-bar button {padding:0}
+  .mg-cards {grid-template-columns:1fr}
+  .mg-cards .mg-box {padding:14px}
+  .mg-switch button {padding:0 8px}
+  .mg-metrics>div {flex-direction:column;padding:8px 3px;text-align:center;gap:2px}
+  #manager .mg-record {padding:10px;gap:8px}
+  .mg-record>img {display:none}
+}
+@media(max-width:500px) {
+  #manager .mg-tabs button {font-size:12px}
+  #manager .mg-tabs button .icon {display:none}
+  #manager h2 {font-size:15px}
+  #manager .mg-record {flex-wrap:wrap}
+  .mg-record .mg-wide {flex-basis:75%}
+  .mg-record .mg-choice {margin-left:24px;align-items:center;flex-direction:row;gap:9px}
+  #mgScope {max-width:58%;padding-inline:6px}
+  #manager .solid,#manager .outline,#mgFoot .subtle {font-size:12px;padding-inline:9px}
+  #mgFoot {gap:5px;justify-content:flex-end}
+  #mgFoot>span {flex-basis:100%;font-size:12px}
+  .mg-side>.mg-bar {justify-content:flex-start}
+  .mg-side>.mg-bar button {font-size:12px}
+  .mg-switch button {font-size:12px;padding:0 6px}
+  .mg-review-buttons {padding:10px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #manager[aria-busy=true] #mgNotice::before {animation:none}
+}

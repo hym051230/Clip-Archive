@@ -89,7 +89,8 @@ class HTTPTests(unittest.TestCase):
             defaults.update({"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"})
         try:
             connection.request("POST" if post else "GET", path,
-                               json.dumps(payload) if post else None, {**defaults, **(headers or {})})
+                               payload if isinstance(payload, bytes) else json.dumps(payload) if post else None,
+                               {**defaults, **(headers or {})})
             response = connection.getresponse()
             data = response.read()
             self.assertEqual(response.status, expected, (path, data[:200]))
@@ -169,6 +170,41 @@ class HTTPTests(unittest.TestCase):
         self.request("/api/result", {}, expected=404)
         self.assertFalse(list((self.base / "data" / "exports").iterdir()))
         self.assertEqual(self.video.read_bytes(), source)
+
+    def test_management_upload_scope_and_restore(self):
+        for route in ("/manage.js", "/manage.css"):
+            self.request(route)
+        self.api("/api/edit", dict(id=self.clip_id, fields={"map": "Olympus", "favorite": True}))
+        copy = self.api("/api/backup", {})
+        self.assertEqual(copy["count"], 1)
+        self.assertEqual(self.api("/api/manage")["backups"][0]["name"], copy["name"])
+        file = (self.base / "data" / "backups" / copy["name"]).read_bytes()
+        binary = {"Content-Type": "application/octet-stream"}
+        self.request("/api/backup-preview", {"file": "external"}, expected=403)
+        self.request("/api/backup-preview", file, {**binary, "Origin": "https://example.org"}, 403)
+        self.request("/api/backup-preview", file[:-2], binary, 400)
+        self.request("/api/backup-preview", file, {**binary, "Content-Length": "80000000"}, 400)
+        self.api("/api/edit", dict(id=self.clip_id, fields={"map": "Storm Point", "favorite": False}))
+        draft = json.loads(self.request("/api/backup-preview", file, binary)[1])
+        self.assertEqual((draft["matched"], draft["conflicts"]), (1, 1))
+        confirm = dict(token=draft["token"], overwrite=True)
+        result = self.api("/api/backup-apply", confirm)
+        self.assertEqual(result["updated"], 1)
+        self.assertTrue((self.base / "data" / "backups" / result["safety"]).is_file())
+        self.request("/api/backup-apply", confirm, expected=400)
+        clip = self.api("/api/library")["clips"][0]
+        self.assertTrue(clip["favorite"])
+        self.assertEqual(clip["map"], "Olympus")
+
+    def test_management_refuses_direct_paths_and_forgeries(self):
+        original = self.video.read_bytes()
+        self.assertEqual(self.api("/api/similarity")["state"], "idle")
+        self.request("/api/hold", {"items": [{"id": self.clip_id, "path": str(self.video)}]}, expected=400)
+        self.request("/api/restore-held", {"ids": [str(self.video)]}, expected=400)
+        self.request("/api/clear-cache", {"path": str(self.root)}, expected=400)
+        self.request("/api/similarity", {"action": "start", "ids": [str(self.video)]}, expected=400)
+        self.request("/api/backup", {"path": str(self.root)}, expected=400)
+        self.assertEqual(self.video.read_bytes(), original)
 
     def test_desktop_controls(self):
         for route in ("/i18n.js", "/settings.js", "/settings.css"):
@@ -257,7 +293,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.8.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.9.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

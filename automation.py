@@ -145,6 +145,7 @@ class Automation:
         self.failed = {}
         self.estimate = Estimate()
         self.current = None
+        self.maintenance = False
         self.rescan = rescan
         self.next_scan = 0
         for key, item in items.items():
@@ -403,7 +404,7 @@ class Automation:
                 job = next((j for j in eligible if j.stable), None)
                 verify = now >= self.next_scan and any(
                     not j.stable and now - j.observed >= 10 for j in eligible)
-                if self.held or self.game:
+                if self.held or self.game or self.maintenance:
                     job, verify = None, False
                 active = bool(self.pending)
             if verify:
@@ -439,6 +440,8 @@ class Automation:
 
         retry, failure, receipt = False, "", None
         with self.lock:
+            if self.maintenance:
+                return
             self.current = job
             self.estimate.start()
             self.state, self.progress, self.error = "analyzing", 0., ""

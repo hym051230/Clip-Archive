@@ -31,6 +31,9 @@ __pycache__/
 *.mp3
 *.flac
 *.part
+*.cliparchive
+.clip-archive-hold/
+backups/
 private/
 data/
 posters/

@@ -8,7 +8,9 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows launcher](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**New in v0.8.0** · [Montage Studio](#montage-studio) · [Multitrack editing and slow motion](#multitrack-editing-and-slow-motion) · [Transitions and music](#transitions-and-music) · [Preview and export](#preview-and-export)
+**New in v0.9.0** · [Smart Library](#smart-library) · [Similar clips](#similar-clips) · [Smart cleanup and recovery](#smart-cleanup-and-recovery) · [Backup and migration](#backup-and-migration)
+
+[Montage Studio](#montage-studio) · [Multitrack editing and slow motion](#multitrack-editing-and-slow-motion) · [Transitions and music](#transitions-and-music) · [Preview and export](#preview-and-export)
 
 [Statistics](#statistics) · [Year in review](#year-in-review) · [Themes](#themes)
 
@@ -16,20 +18,49 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 ## Quick start
 
-1. On the [v0.8.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v0.8.0), open **Assets** and download `Clip-Archive-v0.8.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.8.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
-2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.8.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
+1. On the [v0.9.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v0.9.0), open **Assets** and download `Clip-Archive-v0.9.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.9.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
+2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.9.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
 3. In the desktop window, click **EN** in the top bar for English. Click **中文** to switch back. The app remembers the choice in that WebView or browser profile. Recording titles and your own labels keep their original text.
 4. If your videos are missing, choose **Folders** → **Browse…** or paste a path and click **Add**. Select **Save and scan**. If Apex or Siege is running, the initial automatic scan waits until you exit the game.
 5. Open a thumbnail and click **Analyze** in the player. Choose a suggested cut, click **Preview** and adjust the endpoints. **Export for Discord** saves an MP4 on your PC. Open **Exports folder** to review it before sharing.
 
-**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.8.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
+**Upgrading?** Let exports finish, complete or pause both queues in **Task manager**, then quit the old version before starting v0.9.0. Run one version at a time because they share the local index and queue files. The new launcher uses a separate runtime and keeps your recordings, favorites, edits, HUD profiles and analysis results. Check **Task manager** after upgrading to resume a queue you paused. Use **Reanalyze** to refresh an individual detection. The first analysis may take longer while the app builds its local HUD reference cache.
 
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
 - **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
-- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.8.0-windows-x64.exe --browser` in PowerShell.
-- In browser mode, keep the [local library](http://127.0.0.1:17875/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
+- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.9.0-windows-x64.exe --browser` in PowerShell.
+- In browser mode, keep the [local library](http://127.0.0.1:17877/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
+
+## Smart Library
+
+Open **Smart Library** in the sidebar. To compare only your favorite Apex clips, first filter your library by game and favorites, then choose **Current results** as the scan scope. Opening the panel leaves all recordings in place.
+
+### Similar clips
+
+1. Select all clips or the current results and click **Start scan**. The local scanner compares up to 32 samples per recording from the same game, checking how the picture changes and how the timestamps line up. Pause, resume or cancel at any time. Closing the panel leaves the scan running. Game detection pauses it.
+2. Jump to matching frames and play both clips together. A Medal clip might start several seconds into a longer Outplayed recording of the same R6 engagement. Check the lead-in, ending and each audio track before choosing which copy to keep.
+3. Keep both recordings or manually move one to holding. A score ranks visual similarity. It cannot establish that the entire recording is identical. Static scenes, similar HUDs, short overlaps, speed changes and heavy edits can cause missed or false matches. The panel shows up to 300 top pairs.
+
+The local `similarity.sqlite3` cache stores reusable frame fingerprints. A size or modification time change triggers a new read. After cancellation or a restart, start a new scan to reuse completed fingerprints. Byte-identical files appear separately in **Smart cleanup**.
+
+### Smart cleanup and recovery
+
+- **Exact copies** groups files by size and full SHA-256 hash. Each group keeps a favorite, an edited recording or the most recent file in that order. **Select suggested** skips favorites and manually edited copies. In groups without favorites, click **Keep this copy** to choose another file and review the group again.
+- **Move to holding** handles up to 100 clips per action. Confirmation moves each file into a `.clip-archive-hold` subfolder beside the original. Medal or Outplayed may lose track of the old path. Favorites are protected. **Holding does not free disk space.**
+- **Restore** one or more files from **Smart cleanup → Holding area**. The folder button locates a held file. Keep the original drive connected and its library folder configured. A held clip reserves its indexed path. If another file occupies the original location, restoration skips it. Save the new file elsewhere before restoring and rescanning.
+- **Clear cache** removes generated thumbnails and posters. Review the estimated savings first. Images regenerate on demand. Originals, exports, library data and backups stay intact.
+
+### Backup and migration
+
+1. Connect the source drives and restore any held clips you want to include. Finish or pause background jobs and let scans and exports finish. Open **Smart Library → Backup & migration → Create local backup**.
+2. Choose **Open backup folder** and copy the `.cliparchive` file from `%LOCALAPPDATA%\ClipArchive\backups` to a safe location. It carries favorites, edits, corrected events, analyses, HUD profiles and assignments. The backup is compressed and checksummed. It contains personal metadata in unencrypted form. Keep it private.
+3. **Copy the original videos separately.** Add their folders to the destination library and scan. Choose **Choose backup file** to preview matches. The app uses game, size, duration and a digest of sampled file bytes. Path and filename digests help distinguish copies. Moved or renamed files can still match. Unavailable, ambiguous or re-encoded footage may be skipped.
+4. Review matches, moved files, conflicts and skipped items. The default **Fill missing data** keeps existing local values. Replacing matched data overwrites the corresponding edits, corrected events, analyses and HUD bindings. **Empty backup fields can clear local values.** Conflicting HUD profiles and defaults are replaced in this mode. Extra global profiles remain.
+5. Before applying changes, the app saves `Before-restore-*.cliparchive`. To revert data on matched entries, preview that file and choose replacement after review. A preview expires in 15 minutes or when the library changes.
+
+Backups are limited to 64 MiB compressed and 128 MiB uncompressed. They exclude recordings, music, exports, holding records, montage drafts, caches, pending jobs and device settings. Check the new library and footage before retiring the original drive.
 
 ## Statistics
 
@@ -220,9 +251,9 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 
 ## Local data and privacy
 
-- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17875`. No online game, recorder, GitHub or Discord login is required to use the library.
-- Recordings stay in their original folders. The index, thumbnails, recognition cache, logs and rendered exports live under `%LOCALAPPDATA%\ClipArchive` by default. Finished files are in `exports`. The app never posts them to a Discord channel.
-- Edits are linked to file paths. Moving a recording can detach its labels. To back up annotations, wait for the service to exit and copy `archive.sqlite3` and `hud-profiles.json`. Keep personal data, footage and soundtracks out of source control.
+- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17877`. No online game, recorder, GitHub or Discord login is required to use the library.
+- Recordings stay in their original folders unless you confirm a move to or from holding. The index, thumbnails, recognition cache, logs and rendered exports live under `%LOCALAPPDATA%\ClipArchive` by default. Finished files are in `exports`. The app never posts them to a Discord channel.
+- Edits are linked to file paths. Moving a recording can detach its labels. Use Smart Library to transfer annotations. Exit the service before manually copying the full data directory. Keep personal data, footage and soundtracks out of source control.
 - `queue.sqlite3` holds pending tasks, failures, pause and load settings and completed automatic job records. `hud-profiles.json` contains local HUD boxes and assignments. Corrected event times are stored with the local library.
 - `preferences.json` stores encoder and update preferences. `automation.json` stores the two automatic task switches. The desktop WebView profile lives under `WebView`. The logs and database can contain personal file paths.
 - Game detection compares executable names locally. Release checks send the app version in the request to GitHub. Footage, audio, paths, tags and process names stay on your machine. The app needs no music service connection.
@@ -231,7 +262,7 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 
 ## Run from source
 
-Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17875`. To run tests and start the service yourself, use PowerShell from the repository root.
+Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17877`. To run tests and start the service yourself, use PowerShell from the repository root.
 
 ```powershell
 py -3 -m venv .venv
@@ -240,12 +271,14 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe app.py --no-browser --stay-open
 ```
 
-With the flags above, open [the library](http://127.0.0.1:17875/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
+With the flags above, open [the library](http://127.0.0.1:17877/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
 To test statistics and the studio timeline separately, run `node --test tests/insights.test.js tests/tracks.test.js` with Node.js. These tests use synthetic data to cover date boundaries, duplicate selection, unknown values, rankings, chart grouping, track controls and waveform drawing. You can use the app without installing Node.js.
 
 | Files | Responsibility |
 | --- | --- |
+| `management.py`, `similarity.py`, `cleanup.py`, `backup.py` | Scan jobs, visual fingerprints, reversible moves and portable backups |
+| `web/manage.js`, `web/manage.css` | Comparison, cleanup review and import previews |
 | `app.py`, `archive.py`, `metadata.py` | Local HTTP service, SQLite index, scanning and recorder metadata |
 | `frames.py`, `hudlayout.py`, `recognition.py` | Decoding, HUD alignment and local reference matching |
 | `apex*.py`, `r6vision.py`, `siegeintel.py`, `weaponvision.py`, `fightvision.py` | Game-specific visual signals and event detection |

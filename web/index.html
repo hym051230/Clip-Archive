@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.8.0</title>
+<title>Clip Archive · 高光库 v0.9.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/studio.css">
 <link rel="stylesheet" href="/tracks.css">
+<link rel="stylesheet" href="/manage.css">
 <link rel="stylesheet" href="/themes.css">
 <script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
@@ -26,6 +27,7 @@
 <script defer src="/insights.js"></script>
 <script defer src="/poster.js"></script>
 <script defer src="/dashboard.js"></script>
+<script defer src="/manage.js"></script>
 </head>
 <body>
 <aside>
@@ -37,6 +39,7 @@
     <button id="hubOpen"><i data-icon="chart"></i>数据中心</button>
     <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
     <button id="montageOpen"><i data-icon="film"></i>集锦工作室</button>
+    <button id="manageOpen"><i data-icon="organize"></i>智能管理</button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
     <button data-nav="duplicate"><i data-icon="layers"></i>重复片段<small></small></button>
     <h3>游戏</h3>
@@ -52,7 +55,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.8.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.9.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
@@ -78,6 +81,7 @@
     <div class="library-head">
       <div class="section-name"><h1>全部高光</h1><span id="count"></span></div>
       <div class="spacer"></div>
+      <button id="cleanDuplicates" class="outline" hidden><i data-icon="organize"></i>智能清理</button>
       <button id="montageFiltered" class="outline" title="用当前筛选的片段制作合集"><i data-icon="film"></i><span>集锦工作室</span></button>
       <button class="outline" id="filter"><i data-icon="filter"></i><span>筛选</span></button>
       <label class="outline sort" id="sortLabel"><i data-icon="sort"></i>
@@ -113,6 +117,7 @@
   </div>
   <section id="hub" hidden aria-label="数据中心"></section>
 </main>
+<dialog id="manager" aria-label="智能管理"></dialog>
 <dialog id="montage" aria-labelledby="mixTitle">
   <div class="dialog-head">
     <i data-icon="film"></i><b id="mixTitle">集锦工作室</b>

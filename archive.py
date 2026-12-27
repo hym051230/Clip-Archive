@@ -1,4 +1,4 @@
-"""Local, read-only discovery of recordings and a persistent, user-editable index."""
+"""Local discovery of recordings and a persistent, user-editable index."""
 
 from __future__ import annotations
 
@@ -50,6 +50,8 @@ def _fixed_drives():
 
 
 def _recordings(root):
+    if ".clip-archive-hold" in (part.casefold() for part in Path(root).parts):
+        return
     folders = [root]
     while folders:
         folder = folders.pop()
@@ -283,6 +285,10 @@ class Archive:
                     size INTEGER, modified INTEGER, duration REAL,
                     imported TEXT, edits TEXT DEFAULT '{}', digest TEXT, active INTEGER DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS held_recordings (
+                    id TEXT PRIMARY KEY, path TEXT NOT NULL, title TEXT, game TEXT,
+                    size INTEGER, modified INTEGER, stamp INTEGER, digest TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS by_size ON clips(size, active);
                 CREATE INDEX IF NOT EXISTS by_digest ON clips(digest, active);
             """)
@@ -335,6 +341,7 @@ class Archive:
                 except Exception:
                     logging.exception("Could not read recorder metadata")
             with closing(self._connect()) as db:
+                held = {r[0] for r in db.execute("SELECT id FROM held_recordings")}
                 cached = {r["id"]: r for r in db.execute("""
                     SELECT id,path,game,source,size,modified,duration,imported,active FROM clips
                 """)}
@@ -345,7 +352,9 @@ class Archive:
                     if not labels:
                         continue
                     key = hashlib.sha256(os.path.normcase(str(path)).encode()).hexdigest()[:24]
-                    if key in rows:
+                    # A new recording at a held path must not inherit the held
+                    # clip's edits, nor replace its metadata before restoration.
+                    if key in rows or key in held:
                         continue
                     game, source, title = labels
                     size, modified = info.st_size, info.st_mtime_ns

@@ -4,6 +4,22 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["智能管理","Smart Library"],
+    ["智能清理","Smart cleanup"],
+    ["请勾选 1 至 100 条不同的录像，并为每条录像保留一个副本。","Select 1–100 distinct clips and keep a separate copy for each."],
+    ["录像库正在处理任务，请完成或暂停扫描、分析和导出后重试。","The library is busy. Let scans and exports finish, and pause or finish analysis before retrying."],
+    ["无效的录像管理操作。","Invalid library action."],
+    ["录像目录已变化。","The recordings folder has changed."],
+    ["相似检测已在运行。","A similarity scan is already running."],
+    ["相似检测失败，请检查录像和可用空间。","Scan failed. Check the recordings and available space."],
+    ["请先结束或取消相似检测。","Finish or cancel the similarity scan first."],
+    ["备份文件无效、损坏或版本不兼容。","Invalid, damaged or incompatible backup."],
+    ["备份过大，压缩后不得超过 64 MB，解压后不得超过 128 MB。","Backups are limited to 64 MB compressed and 128 MB uncompressed."],
+    ["备份写入失败，请检查目录权限、目录链接和磁盘空间。","Backup failed. Check permissions, folder links and free space."],
+    ["预览已过期或本地数据已更改，请重新选择备份。","The preview expired or the library changed. Select the backup again."],
+    ["没有可迁移的数据。","There is no data to migrate."],
+    ["导入后将超过 100 个 HUD 配置，请先整理配置。","Import would exceed 100 HUD profiles. Remove unused profiles first."],
+    ["恢复失败，请检查数据目录权限和磁盘空间。","Restore failed. Check permissions and free space."],
     ["数据中心","Insights"],
     ["游戏统计","Statistics"],
     ["年度回顾","Year in review"],

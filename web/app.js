@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  organize:'M3 5h18v4H3z M5 9v10q0 1 1 1h12q1 0 1-1V9 M9 13h6',
   chart:'M3 3v18h18M8 16v-5m5 5V4m5 12V8',
   palette:'M12 3a9 9 0 0 0 0 18c4 0-1-5 4-5 4 0 5-2 5-5a9 9 0 0 0-9-8ZM7 11h.5M10 7h.5M15 7h.5M17 11h.5',
   film:'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v18M17 3v18M3 8h4m-4 8h4M17 8h4m-4 8h4M3 12h18',
@@ -275,6 +276,7 @@ function draw() {
   const entries=weekly?weeklyPicks(rows):rows;
   // Keep the entire sorted result set, including rows beyond this page.
   filteredClips=weekly?entries.flatMap(([,items])=>items):entries;
+  $('cleanDuplicates').hidden=section!=='duplicate';
   $('montageFiltered').disabled=!filteredClips.length;
   const perPage=weekly?8:pageSize;
   const pages = Math.max(1,Math.ceil(entries.length/perPage));
@@ -743,19 +745,22 @@ function setStatus(info) {
     showJob();
   }
 }
+window.reloadManagedLibrary=async()=>{
+  const data=await api('library');
+  if(data.revision<revision) return;
+  const changed=JSON.stringify(clips)!==JSON.stringify(data.clips);
+  clips=data.clips;
+  roots=data.roots;
+  $('openExports').title=data.exports;
+  if(changed || revision<0 || !clips.length) {updateSidebar();choices();draw();}
+  revision=data.revision;
+};
+$('cleanDuplicates').onclick=()=>window.openManager('clean');
 async function poll() {
   try {
     const info=await api('status');
     setStatus(info);
-    if (revision!==info.revision) {
-      const data=await api('library');
-      const changed=JSON.stringify(clips)!==JSON.stringify(data.clips);
-      clips=data.clips;
-      roots=data.roots;
-      $('openExports').title=data.exports;
-      if(changed || revision<0 || !clips.length) {updateSidebar();choices();draw();}
-      revision=data.revision;
-    }
+    if (revision!==info.revision) await window.reloadManagedLibrary();
     schedule(scanning || currentJob.state==='running' || waiting ? 500 :
       analysisState.state==='running' ? 1600 : 5000);
   } catch(error) {

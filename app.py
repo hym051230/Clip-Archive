@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from archive import Archive
+from backup import MAX_BYTES
+from management import Management
 from autoclip import AnalysisQueue, selected_kills, suggestions
 from media import Media
 from montage import plan_montage, produce
@@ -33,8 +35,8 @@ import timeline
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.8.0"
-PORT = 17876
+VERSION = "0.9.0"
+PORT = 17877
 
 
 def reveal(path: Path):
@@ -108,6 +110,7 @@ class Server(ThreadingHTTPServer):
         self.preferences = Preferences(data_dir, VERSION)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan)
+        self.management = Management(self, data_dir)
         self.desktop = False
         self.closing = threading.Event()
         self.last_access = time.monotonic()
@@ -141,12 +144,18 @@ class Server(ThreadingHTTPServer):
             self.closing.set()
 
     def server_close(self):
+        self.management.close()
         self.analysis.close()
         self.automation.close()
         super().server_close()
+        with self.lock:
+            if self.preview_dir and self.job.get("state") != "running":
+                self.preview_dir.cleanup()
 
     def rescan(self, roots=None):
-        with self.lock:
+        if self.management.busy and roots is None:
+            return self.status()
+        with self.management.gate, self.lock:
             if self.scanning:
                 if roots is not None:
                     raise ValueError("扫描完成后再更改目录。")
@@ -160,6 +169,7 @@ class Server(ThreadingHTTPServer):
     def _scan(self):
         try:
             self.archive.scan()
+            self.management.search.prune()
             self.automation.scanned()
             with self.lock:
                 self.revision += 1
@@ -204,12 +214,6 @@ class Server(ThreadingHTTPServer):
             self.job = {"id": clip["id"], "title": clip["title"], "progress": 0, "state": "running"}
             threading.Thread(target=self._run_export, args=(self._export, clip, options), daemon=False).start()
             return self.job.copy()
-
-    def server_close(self):
-        super().server_close()
-        with self.lock:
-            if self.preview_dir and self.job.get("state") != "running":
-                self.preview_dir.cleanup()
 
     def montage(self, body, *, preview=False):
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
@@ -338,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
         static = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                  "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
+                  "/manage.css": ("manage.css", "text/css; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
                   "/tracks.js": ("tracks.js", "application/javascript; charset=utf-8"),
                   "/tracks.css": ("tracks.css", "text/css; charset=utf-8"),
@@ -369,6 +375,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(preview, "video/mp4")
         if path == "/api/status":
             return self.send_json(server.status())
+        if path == "/api/manage":
+            return self.send_json(server.management.summary())
+        if path == "/api/similarity":
+            return self.send_json(server.management.search.status())
         if path == "/api/queue":
             return self.send_json(server.automation.queue_status())
         if path == "/api/library":
@@ -408,6 +418,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path in ("/api/hold", "/api/restore-held", "/api/clear-cache", "/api/similarity",
+                    "/api/backup", "/api/backup-apply"):
+            return server.management.action(path, body)
+        if path == "/api/backups-folder":
+            reveal(server.management.folder())
+            return {}
+        if path == "/api/reveal-held":
+            reveal(server.management.clean.locate(body.get("id")))
+            return {}
         if path == "/api/report":
             from reports import save_report
             return save_report(server.media.exports, body)
@@ -518,11 +537,20 @@ class Handler(BaseHTTPRequestHandler):
             self.server.last_access = time.monotonic()
             if self.command != "POST":
                 return self.read(path)
-            if origin != self.server.url or self.headers.get_content_type() != "application/json":
+            preview = path == "/api/backup-preview"
+            mime = "application/octet-stream" if preview else "application/json"
+            if origin != self.server.url or self.headers.get_content_type() != mime:
                 return self.send_json({"error": "拒绝跨站操作。"}, 403)
             length = int(self.headers.get("Content-Length", 0))
+            if preview:
+                if not 0 < length <= MAX_BYTES:
+                    raise ValueError("请求长度无效。")
+                data = self.rfile.read(length)
+                if len(data) != length:
+                    raise ValueError("请求长度无效。")
+                return self.send_json(self.server.management.action(path, data))
             limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/montage-preview",
-                                        "/api/events", "/api/queue") else 65536
+                                        "/api/events", "/api/queue", "/api/similarity") else 65536
             if path == "/api/report":
                 limit = 4 * 1024 * 1024
             if not 0 < length <= limit:
@@ -530,7 +558,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("请求体无效。")
-            self.send_json(self.write(path, body))
+            if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
+                        "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
+                        "/api/export"):
+                with self.server.management.serial():
+                    result = self.write(path, body)
+            else:
+                result = self.write(path, body)
+            self.send_json(result)
         except (ConnectionError, TimeoutError):
             return
         except FileNotFoundError:
@@ -610,6 +645,7 @@ def main():
             now = time.monotonic()
             if (not opts.stay_open and not server.desktop and now - server.last_access > 600
                     and not server.automation.busy()
+                    and not server.management.search.active()
                     and server.job.get("state") != "running"
                     and server.analysis.status()["state"] != "running"):
                 break
