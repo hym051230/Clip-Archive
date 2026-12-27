@@ -12,6 +12,75 @@ def ranges(cuts):
 
 
 class TestCuts(unittest.TestCase):
+    def test_integer_clutch_and_explicit_win_keep_the_entire_finish(self):
+        signals = [hit(12, "clutch", value=3, score=.94), hit(64, "win", score=.94)]
+        kills = [hit(18), hit(38), hit(63), hit(63.5, "victory", origin="vision", score=.95)]
+        win, = plan("r6", 70, kills, intel=signals)
+        self.assertEqual(win["ranges"], [dict(start=11, end=65.5)])
+        self.assertIn("1v3 翻盘", win["tags"])
+        self.assertTrue(win["favoriteCandidate"])
+        for other in (signals[:1], [signals[0], hit(64, "loss")],
+                      [signals[0], hit(64, "win", score=.6)], [hit(12, "clutch", value=True), signals[1]]):
+            ordinary = plan("r6", 70, kills, intel=other)
+            self.assertEqual(len(ordinary), 3)
+            self.assertFalse(any(c["favoriteCandidate"] for c in ordinary))
+        self.assertFalse(plan("r6", 70, [], intel=signals))
+
+    def test_ace_is_one_candidate_without_crossing_a_round(self):
+        shots = [hit(t) for t in (8, 18, 33, 55, 65)]
+        cut, = plan("r6", 100, shots)
+        self.assertTrue(cut["favoriteCandidate"])
+        self.assertIn("ACE 候选", cut["tags"])
+        self.assertEqual(cut["kills"], 5)
+        split = plan("r6", 100, shots + [hit(40, "round_end")])
+        self.assertFalse(any(c["favoriteCandidate"] for c in split))
+
+    def test_win_banner_can_precede_final_kill_in_a_multiround_replay(self):
+        intel = [hit(6, "clutch", value=2), hit(24.75, "win")]
+        finish, later = plan("r6", 70, [hit(10), hit(25), hit(58)], intel=intel)
+        self.assertEqual(finish["ranges"], [dict(start=5, end=26.5)])
+        self.assertEqual(finish["kills"], 2)
+        self.assertIn("1v2 翻盘", finish["tags"])
+        self.assertEqual(later["ranges"], [dict(start=54, end=59.5)])
+
+    def test_r6_bonus_attaches_to_personal_kill_only(self):
+        evidence = [hit(5.7, "penetration", score=.93), hit(6, "headshot", score=.94)]
+        self.assertFalse(plan("r6", 25, [], intel=evidence))
+        one, two = plan("r6", 25, [hit(5), hit(16, longshot=True)], intel=evidence)
+        self.assertEqual((one["start"], one["end"]), (1, 6.5))
+        self.assertIn("穿墙候选", one["tags"])
+        self.assertIn("爆头", one["tags"])
+        self.assertIn("远距候选", two["tags"])
+        self.assertNotIn("穿墙候选", two["tags"])
+        manual, = plan("r6", 25, [hit(5, origin="manual")], intel=evidence)
+        self.assertEqual(manual["tags"], ["击杀"])
+
+    def test_apex_armor_and_reload_bridge_only_bounded_tactical_pauses(self):
+        marks = [hit(10, "armor_break"), hit(14, "reload"), hit(32, "reposition"),
+                 hit(34, "knockdown"), hit(35), hit(35.3), hit(37, "squad_wipe")]
+        cut, = plan("apex", 50, marks)
+        self.assertEqual((cut["start"], cut["end"]), (6, 38.5))
+        self.assertTrue({"破甲", "换弹", "拉扯", "团灭"} <= set(cut["tags"]))
+        hint, = plan("apex", 50, marks[:-1])
+        self.assertIn("团灭候选", hint["tags"])
+        self.assertNotIn("团灭", hint["tags"])
+        self.assertFalse(plan("apex", 50, [*marks[:3], marks[-1]]))
+        self.assertEqual(ranges(plan("apex", 50, [*marks[:2], hit(35)])), [(26, 38, 1)])
+
+    def test_uncertain_apex_menus_do_not_cut_a_live_fight(self):
+        for attributes in (dict(panel="inventory"), dict(panel="unknown"), dict(score=.88),
+                           dict(reason="物品栏或队伍面板"), dict(origin="vision", score=.99)):
+            actions = [hit(6, "damage"), hit(10), hit(11, "menu", **attributes), hit(14)]
+            self.assertEqual(ranges(plan("apex", 20, actions)), [(4, 17, 2)])
+
+    def test_condensed_cuts_leave_unrelated_travel_in_the_gap(self):
+        events = [hit(6, "damage"), hit(18, "push"), hit(35)]
+        full, = plan("apex", 40, events)
+        short, = plan("apex", 40, events, mode="highlights")
+        self.assertEqual(full["ranges"], [dict(start=4, end=38)])
+        self.assertEqual(len(short["ranges"]), 2)
+        self.assertFalse(any(r["start"] <= 18 < r["end"] for r in short["ranges"]))
+
     def test_headshot_requires_a_confirmed_kill(self):
         from metadata import _outplayed_events
         marks = _outplayed_events({"type": "replay", "startTime": 0, "endTime": 16,

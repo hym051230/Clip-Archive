@@ -123,7 +123,7 @@ def damage_strip(frame, layout=None):
     if luma is None:
         return None
     layout = layout or Layout(active_rect(luma))
-    x0, y0, x1, y1 = layout.right_region(1680, 67, 1776, 96)
+    x0, y0, x1, y1 = layout.damage or layout.right_region(1680, 67, 1776, 96)
     if x1 - x0 < 50 or y1 - y0 < 17:
         return None
     field = luma[y0:y1, x0:x1]

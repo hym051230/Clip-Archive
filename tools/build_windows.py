@@ -12,9 +12,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
+    "calibration.py", "timeline.py", "queue_store.py", "web/calibration.js", "web/calibration.css",
+    "web/timeline.js", "web/timeline.css", "web/queue.js", "web/queue.css",
     "automation.py", "acceleration.py", "preferences.py",
     "web/settings.js", "web/settings.css", "web/i18n.js",
     "hudlayout.py", "music.py", "montage.py", "montage_render.py", "web/montage.js", "README.en.md",

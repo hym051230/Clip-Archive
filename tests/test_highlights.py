@@ -74,6 +74,42 @@ class HudTests(unittest.TestCase):
 
 
 class SearchTests(unittest.TestCase):
+    def test_corrected_push_and_kill_support_close_range(self):
+        events = [dict(kind=k, t=t) for t,k in enumerate(("push","damage","kill"),3)]
+        clip = dict(game="apex", duration=12, events=events, eventEdits=events, kills=1)
+        enrich(clip, {})
+        self.assertIn("前压", clip["tags"])
+        self.assertIn("贴脸秒人", clip["tags"])
+
+    def test_manual_kill_suppresses_inferred_bonus_and_pending_count(self):
+        from archive import _clip
+        from autoclip import suggestions
+        marks = [dict(kind="kill", t=5)]
+        analysis = dict(complete=True, labels={"kills":dict(auto=False, value=2)},
+                        intel=[dict(kind="headshot", t=5.8, score=.95)], events=[])
+        row = dict(id="1", game="r6", source="Medal", duration=10, size=1, modified=100,
+                   path="a.mp4", duplicate="", imported="{}", edits="{}",
+                   analysis=json.dumps(analysis), corrected_events=json.dumps(marks))
+        clip = _clip(row)
+        self.assertFalse(clip["pending"])
+        self.assertTrue(_clip(row, automatic=True)["pending"])
+        self.assertEqual(clip["rating"], suggestions(clip, analysis)["cuts"][0]["rating"])
+
+    def test_clutch_and_ace_are_searchable_without_setting_favorite(self):
+        events = [dict(kind="kill", t=t) for t in (4, 8, 14, 32, 49)]
+        clip = dict(game="r6", duration=55, events=events, favorite=False, kills=5)
+        intel = [dict(kind="clutch", value=2, t=21, score=.94), dict(kind="win", t=50, score=.94),
+                 dict(kind="penetration", t=32.8, score=.94)]
+        enrich(clip, dict(intel=intel))
+        self.assertTrue(clip["favoriteCandidate"])
+        self.assertFalse(clip["favorite"])
+        for term in ("1v2 翻盘", "ACE 候选", "建议收藏", "wallbang"):
+            self.assertIn(term, clip["keywords"])
+        clip["eventEdits"] = [dict(kind="kill", t=32)]
+        enrich(clip, dict(intel=intel))
+        self.assertNotIn("wallbang", clip["keywords"])
+        self.assertNotIn("ACE 候选", clip["keywords"])
+
     def test_r6_outcome_and_replacement(self):
         c = {"game": "r6", "kills": 4, "events": []}
         analysis = {"intel": [{"kind": k, "value": 3, "score": .95} for k in ("clutch", "win", "headshot")]}
@@ -126,6 +162,9 @@ class SearchTests(unittest.TestCase):
                       "labels": {"rank": {"value": "钻石 I", "auto": True}}, "events": []}
             db.save_analysis(clip, result)
             self.assertEqual(db.get(key)["rank"], "钻石 I")
+            self.assertTrue(db.get(key)["analyzed"])
+            self.assertFalse(db.get(key)["indexedCombat"])  # v3 remains readable, eligible for refresh
+            db.save_analysis(clip, dict(result, editVersion=4))
             self.assertTrue(db.get(key)["indexedCombat"])
             with sqlite3.connect(db._file) as conn:
                 raw = json.loads(conn.execute("SELECT result FROM analyses").fetchone()[0])

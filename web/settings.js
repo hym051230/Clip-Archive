@@ -32,7 +32,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v0.5.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v0.6.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('每天查询一次 GitHub 正式版。仅提示，由你决定是否下载。','Check GitHub once a day for stable releases. Downloads stay manual.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           <a href="https://github.com/hym051230/Clip-Archive/releases" target="_blank" rel="noopener noreferrer" id="releaseLink">${p('查看版本 ↗','Releases ↗')}</a>
@@ -60,9 +60,10 @@
     entry.setAttribute('aria-label',label+(entry.title===label?'':' · '+entry.title));
     if (!panel.open) return;
     const busy=['analyzing','exporting'].includes(job.state), watching=job.autoAnalyze || job.autoClip;
-    $('prefLive').classList.toggle('paused',job.gamePaused || job.state==='error');
+    $('prefLive').classList.toggle('paused',job.gamePaused || ['error','paused'].includes(job.state));
     const game=job.game==='暂时无法读取游戏状态'?p('游戏状态未知','Game status unavailable'):job.game;
     $('prefNow').textContent=job.gamePaused?game+' · '+p('已暂停','Paused'):
+      job.state==='paused'?p('已手动暂停','Paused manually'):
       job.state==='error'?p('后台任务未完成','Task failed'):
       busy?(job.state==='analyzing'?p('正在识别','Analyzing'):p('正在剪辑','Exporting'))+' · '+Math.floor(job.progress*100)+'%':
       watching?p('正在留意新录像','Watching for new recordings'):p('自动任务已关闭','Automatic tasks are off');
@@ -100,7 +101,7 @@
       s.latest?p('已是最新版本','Up to date'):p('尚未检查','Not checked');
     $('checkNow').disabled=s.checking || saving;
     $('prefFooter').textContent=info.desktop?
-      p('最小化至托盘可继续工作，关闭窗口会停止自动任务。','Minimize to keep working in the tray. Closing stops automatic tasks.'):
+      p('最小化至托盘可继续工作。退出会保存队列，下次启动时恢复。','Minimize to keep working. The queue is saved on exit and restored on startup.'):
       p('浏览器模式 · 关闭自动任务后可让本机服务空闲退出。','Browser mode · Turn off automatic tasks to allow idle shutdown.');
     clearTimeout(checkTimer);
     if(s.probing || s.checking || busy){

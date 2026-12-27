@@ -37,6 +37,22 @@ def hud(teammates, opponents):
 
 
 class TestSiegeIntel(unittest.TestCase):
+    def test_penetration_requires_kill_bonus_and_matching_width(self):
+        image = frame()
+        notice(image)
+        text = image[307:312, 737:798]
+        text[1:4, 15:57:2] = 220
+        self.assertFalse(observe(image))
+        digits = image[307:312, 798:810]
+        digits[:, 6] = 225
+        digits[1:4, 3] = digits[2, 1:5] = 215
+        digits[:, 8] = digits[:, 10] = digits[[0, 4], 9] = 215
+        self.assertEqual([e["kind"] for e in observe(image)], ["penetration"])
+        text[1:4, 5:15:2] = 220  # Longer "Carrier Denied" caption.
+        self.assertFalse(observe(image))
+        image[282:302] = 55
+        self.assertFalse(observe(image))
+
     def test_clutch_needs_all_four_crosses_and_only_reports_initial_odds(self):
         tracker = SiegeIntel()
         for i, remaining in enumerate((3, 3, 3, 2, 2, 2, 1, 1, 1)):

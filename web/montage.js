@@ -450,6 +450,7 @@
       const track=await api('music',{});
       if(track.cancelled || !dialog.open) return;
       music=track;
+      window.dispatchEvent(new CustomEvent('montagebeats',{detail:music.beats||[]}));
       $('mixSync').checked=!!music.beats?.length;
       plan(history.length>0 && parts.length>0);
     } catch(error){if(dialog.open) toast(error.message);}
@@ -457,6 +458,7 @@
   };
   $('mixMusicClear').onclick=()=>{
     music=null;
+    window.dispatchEvent(new CustomEvent('montagebeats',{detail:[]}));
     musicInfo();
     plan(history.length>0 && parts.length>0);
   };

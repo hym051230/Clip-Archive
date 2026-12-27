@@ -13,7 +13,7 @@ internal static class Desktop
 {
     const string Title = "Clip Archive";
     const string Releases = "https://github.com/hym051230/Clip-Archive/releases";
-    const string Instance = @"Local\ClipArchive_Desktop_v050";
+    const string Instance = @"Local\ClipArchive_Desktop_v060";
 
     static void Restore(Form form)
     {
@@ -68,7 +68,7 @@ internal static class Desktop
             using (var menu = new ContextMenuStrip())
             using (var timer = new System.Windows.Forms.Timer { Interval = 700 })
             {
-                form.Text = Title + "  ·  v0.5.0";
+                form.Text = Title + "  ·  v0.6.0";
                 form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 form.BackColor = Color.FromArgb(12, 14, 17);
                 form.MinimumSize = new Size(840, 570);

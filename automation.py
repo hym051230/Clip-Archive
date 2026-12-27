@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
+import hashlib
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ import threading
 import time
 
 from autoclip import selected_kills, suggestions
+from queue_store import Estimate, LowSpace, PROFILES, Store, check_space
 
 
 _APEX = {"r5apex.exe", "r5apex_dx12.exe", "r5apex_dx11.exe"}
@@ -83,12 +85,32 @@ class _Job:
     version: tuple
     analyze: bool
     export: bool
+    title: str = ""
+    signature: str = ""
+    observed: float = 0
+    stable: bool = False
+    weight: float = 1
+    error: str = ""
+
+    def row(self, current):
+        kind = "both" if self.analyze and self.export else "export" if self.export else "analyze"
+        return dict(ticket=self.key, title=self.title, kind=kind, current=current,
+                    error=self.error, waiting=not self.stable and not self.error)
+
+
+def _signature(clip):
+    # Compare two independent recorder reads, not transient analysis output.
+    data = [clip.get(k) for k in ("duration", "events", "source", "title", "eventEdits")]
+    for key in ("kills", "map", "character"):
+        data.append(clip.get(key) or None if key not in clip.get("vision", {}) else None)
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
 
 
 class Automation:
-    """One monitor and one low-priority worker. Jobs belong to this watch session."""
+    """One monitor and one low-priority worker with durable queue checkpoints."""
 
-    def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto"):
+    def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None):
         self.analysis, self.archive, self.media = analysis, archive, media
         self.changed, self.get_encoder = changed, get_encoder
         self.path = Path(data_dir) / "automation.json"
@@ -112,6 +134,42 @@ class Automation:
         self.state = "idle"
         self.error = self.last = ""
         self.progress = 0.
+        self.store = Store(data_dir, "automatic")
+        meta, items = self.store.load()
+        self.mode = meta.get("mode", "low")
+        self.analysis.mode = self.mode
+        self.held = meta.get("paused", False)
+        self.last = meta.get("last", "")
+        self.done = meta.get("done", 0)
+        self.completed = self.store.receipts()
+        self.failed = {}
+        self.estimate = Estimate()
+        self.current = None
+        self.rescan = rescan
+        self.next_scan = 0
+        for key, item in items.items():
+            item.update(version=tuple(item["version"]), stable=False)
+            job = self._enabled(_Job(**item))
+            if job and (key, *job.version) not in self.completed:
+                (self.failed if job.error else self.pending)[key] = job
+        if self.pending or self.failed:
+            self.roots = tuple(meta.get("roots", ()))
+            self.state = "waiting" if self.pending else "error"
+
+    def _enabled(self, job):
+        adjusted = replace(job, analyze=job.analyze and self.options["autoAnalyze"],
+                           export=job.export and self.options["autoClip"])
+        if not adjusted.analyze and not adjusted.export:
+            return None
+        return job if adjusted == job else adjusted
+
+    def _save(self, receipt=None):
+        meta = dict(mode=self.mode, paused=self.held, last=self.last, done=self.done,
+                    roots=self.roots or ())
+        items = {k: asdict(v) for group in (self.pending, self.failed) for k, v in group.items()}
+        self.store.save(meta, items, reset=True, receipt=receipt)
+        if receipt:
+            self.completed.add(receipt)
 
     def start(self):
         if self.threads:
@@ -123,9 +181,15 @@ class Automation:
         try:
             roots = self._roots()
             self.seen = set(self.archive.recording_versions())
+            if self.roots is not None and self.roots != roots:
+                self.pending.clear()
+                self.failed.clear()
+                self.state = "idle"
+                self._save()
             self.roots = roots
         except (OSError, ValueError, sqlite3.Error):
             logging.warning("Background baseline unavailable; waiting for a successful scan")
+        self.analysis.restore()
         for target in (self._watch, self._worker):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
@@ -144,8 +208,61 @@ class Automation:
     def status(self):
         with self.lock:
             return dict(self.options, gamePaused=bool(self.game), game=self.game,
-                        pending=len(self.pending), state="paused" if self.game else self.state,
+                        pending=len(self.pending), state="paused" if self.game or self.held else self.state,
                         progress=self.progress, last=self.last, error=self.error)
+
+    def queue_status(self):
+        batch = self.analysis.queue_status()
+        with self.lock:
+            rows = [j.row(self.current is j) for group in (self.failed, self.pending)
+                    for j in group.values()]
+            weight = sum(j.weight for j in self.pending.values())
+            eta = self.estimate.seconds(weight, self.current.weight if self.current else 0,
+                                        self.progress)
+            auto = dict(rows=rows, failed=len(self.failed), paused=self.held,
+                        pending=len(self.pending), progress=self.progress, done=self.done,
+                        total=self.done+len(rows), eta=eta, active=bool(rows) or self.busy())
+            return dict(mode=self.mode, game=self.game, batch=batch, automatic=auto)
+
+    def control(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("无效的任务操作。")
+        action, lane, ticket = (body.get(k) for k in ("action", "lane", "ticket"))
+        if action == "mode":
+            mode = body.get("mode")
+            if not isinstance(mode, str) or mode not in PROFILES:
+                raise ValueError("无效的性能模式。")
+            with self.lock:
+                self.analysis.mode = self.mode = mode
+                self._save()
+        else:
+            if action not in ("cancel", "retry", "pause", "resume") or (
+                    action in ("cancel", "retry") and not isinstance(ticket, str)):
+                raise ValueError("无效的任务操作。")
+            if lane == "batch":
+                self.analysis.control(action, ticket)
+            elif lane == "automatic":
+                with self.lock:
+                    if action in ("pause", "resume"):
+                        self.held = action == "pause"
+                    elif action == "cancel" and ticket in self.pending:
+                        del self.pending[ticket]
+                    elif action == "cancel" and ticket in self.failed:
+                        del self.failed[ticket]
+                    elif action == "retry" and ticket in self.failed:
+                        self.pending[ticket] = replace(self.failed.pop(ticket), error="",
+                                                       stable=False, observed=0)
+                    else:
+                        raise ValueError("任务已更改，请刷新后重试。")
+                    if not self.current:
+                        self.state = "waiting" if self.pending else "error" if self.failed else "idle"
+                    if not self.failed:
+                        self.error = ""
+                    self._save()
+            else:
+                raise ValueError("无效的任务队列。")
+        self.wake.set()
+        return self.queue_status()
 
     def configure(self, options):
         if not isinstance(options, dict) or not options or any(
@@ -168,13 +285,14 @@ class Automation:
                 if values[name] and not self.options[name]:
                     self.since[name] = time.time()
             self.options = values
-            for key, job in list(self.pending.items()):
-                updated = replace(job, analyze=job.analyze and values["autoAnalyze"],
-                                  export=job.export and values["autoClip"])
-                if not updated.analyze and not updated.export:
-                    del self.pending[key]
-                elif updated != job:
-                    self.pending[key] = updated
+            for group in (self.failed, self.pending):
+                for key, job in list(group.items()):
+                    updated = self._enabled(job)
+                    if updated:
+                        group[key] = updated
+                    else:
+                        del group[key]
+            self._save()
             if not self.pending:
                 self.state, self.progress, self.error = "idle", 0., ""
             self.wake.set()
@@ -184,7 +302,7 @@ class Automation:
         return tuple(sorted({os.path.normcase(p) for p in self.archive.roots()}))
 
     def scanned(self):
-        """Called only after a successful scan. First scan and root changes are baselines."""
+        """New files need two stable, separated file and recorder snapshots."""
         roots = self._roots()
         versions = self.archive.recording_versions()
         with self.lock:
@@ -192,29 +310,63 @@ class Automation:
                 self.roots = roots
                 self.seen = set(versions)
                 self.pending.clear()
+                self.failed.clear()
                 self.state, self.progress = "idle", 0.
                 self.since = dict.fromkeys(_DEFAULTS, time.time())
+                self._save()
                 return
-            for key, job in list(self.pending.items()):
-                if key not in versions:
-                    del self.pending[key]
-                elif versions[key] != job.version:
-                    self.pending[key] = replace(job, version=versions[key])
+            if self.closed.is_set():
+                return
+            candidates = set(self.pending)
             if self.busy():
-                for key, version in versions.items():
-                    # Reconnected drives and old recordings copied into a
-                    # watched folder should not cause a batch of old exports.
-                    if key in self.seen:
+                candidates.update(k for k, v in versions.items() if k not in self.seen
+                                  and v[0] >= min(self.since.values()))
+        # Never query the archive while blocking the status endpoint.
+        details = {key: self.archive.get(key) for key in candidates if key in versions}
+        with self.lock:
+            if self.closed.is_set() or roots != self.roots:
+                return
+            dirty = False
+            now = time.time()
+            for key in candidates:
+                job = self.pending.get(key)
+                version = versions.get(key)
+                clip = details.get(key)
+                if not version or not clip:
+                    if job:
+                        self.failed[key] = replace(job, error="source")
+                        del self.pending[key]
+                        dirty = True
+                    continue
+                if (key, *version) in self.completed:
+                    if job:
+                        del self.pending[key]
+                        dirty = True
+                    continue
+                if not job:
+                    if key in self.seen or key in self.failed:
                         continue
                     analyze = self.options["autoAnalyze"] and version[0] >= self.since["autoAnalyze"]
                     export = self.options["autoClip"] and version[0] >= self.since["autoClip"]
-                    if analyze or export:
-                        self.pending[key] = _Job(key, version, analyze, export)
+                    if not analyze and not export:
+                        continue
+                    job = _Job(key, version, analyze, export)
+                signature = _signature(clip)
+                if job.version != version or job.signature != signature:
+                    updated = replace(job, version=version, title=clip["title"], signature=signature,
+                                      weight=max(1, clip["duration"]), observed=now, stable=False)
+                elif not job.stable and now - job.observed >= 10 and now - version[0] >= 5:
+                    updated = replace(job, stable=True)
+                else:
+                    updated = job
+                if self.pending.get(key) != updated:
+                    self.pending[key] = updated
+                    dirty = True
             self.seen.update(versions)
-            if self.pending and self.state in ("idle", "error"):
-                self.state = "waiting"
-            elif not self.pending:
-                self.state, self.progress = "idle", 0.
+            if not self.current:
+                self.state = "waiting" if self.pending else "error" if self.failed else "idle"
+            if dirty:
+                self._save()
             self.wake.set()
 
     def _poll(self):
@@ -227,6 +379,7 @@ class Automation:
             if game == self.game:
                 return
             self.game = game
+            self.estimate.pause(bool(game))
             self.analysis.set_game(bool(game))
             self.wake.set()
 
@@ -245,40 +398,54 @@ class Automation:
             with self.lock:
                 if self.closed.is_set():
                     return
-                cutoff = time.time() - 5
-                job = next((j for j in self.pending.values() if j.version[0] <= cutoff), None)
+                now = time.time()
+                eligible = [j for j in self.pending.values() if j.version[0] <= now - 5]
+                job = next((j for j in eligible if j.stable), None)
+                verify = now >= self.next_scan and any(
+                    not j.stable and now - j.observed >= 10 for j in eligible)
+                if self.held or self.game:
+                    job, verify = None, False
                 active = bool(self.pending)
-            if not job or self.game or self.analysis.status()["state"] == "running":
+            if verify:
+                self.next_scan = now + 10
+                try:
+                    (self.rescan or self.scanned)()
+                except (OSError, ValueError, sqlite3.Error):
+                    logging.exception("Could not verify pending recordings")
+            if not job or self.analysis.status()["state"] == "running":
                 self.wake.wait(1 if active else None)
                 continue
             self._run(job)
 
     def _cancel(self, job):
         with self.lock:
-            stale = self.closed.is_set() or self.pending.get(job.key) is not job or bool(self.game)
+            stale = self.closed.is_set() or self.held or self.pending.get(job.key) is not job or bool(self.game)
         return stale or self.analysis.status()["state"] == "running"
 
     def _run(self, job):
         def progress(value):
             # Yield between analysis frames. Suspend the decoder in place
             # while gaming, but release the slot for a foreground request.
-            self.closed.wait(.025)
+            self.closed.wait(PROFILES[self.mode])
             while self.game and not self.closed.wait(.25):
                 with self.lock:
-                    stale = self.pending.get(job.key) is not job
+                    stale = self.held or self.pending.get(job.key) is not job
                 if stale or self.analysis.status()["state"] == "running":
                     raise InterruptedError
             if self._cancel(job):
                 raise InterruptedError
             with self.lock:
-                self.progress = round(value, 3)
+                self.progress = round(value * (.7 if job.export else 1), 3)
 
-        retry = False
+        retry, failure, receipt = False, "", None
         with self.lock:
+            self.current = job
+            self.estimate.start()
             self.state, self.progress, self.error = "analyzing", 0., ""
         try:
             if self._cancel(job):
                 raise InterruptedError
+            check_space(self.path.parent, job.export)
             clip = self.archive.get(job.key)
             if not clip:
                 raise FileNotFoundError
@@ -289,6 +456,12 @@ class Automation:
                 with self.lock:
                     self.seen.discard(job.key)
                 return
+            if _signature(clip) != job.signature:
+                with self.lock:
+                    if self.pending.get(job.key) is job:
+                        self.pending[job.key] = replace(job, signature=_signature(clip),
+                                                        stable=False, observed=time.time())
+                return
             result = self.archive.analysis(job.key)
             if not clip.get("indexedCombat") and (job.analyze or not suggestions(clip, result)["cuts"]):
                 result = self.analysis.automatic(clip, progress, save=job.analyze)
@@ -296,23 +469,42 @@ class Automation:
                 raise InterruptedError
             if job.export:
                 self._export(job, result)
+            receipt = (job.key, *job.version)
         except InterruptedError:
             retry = True
+        except LowSpace:
+            failure = "space"
         except Exception:
             logging.exception("Background clip task failed for %s", job.key)
-            with self.lock:
-                self.error = "自动任务未完成，请检查录像和可用空间。"
+            failure = "source"
         finally:
             with self.lock:
+                self.current = None
+                if receipt:
+                    self.estimate.finish(job.weight)
+                    self.done += 1
+                    current = self.pending.get(job.key)
+                    # A concurrent options change or rescan may have replaced
+                    # the in-memory object just after FFmpeg published a file.
+                    if current and current.version == job.version:
+                        del self.pending[job.key]
                 if self.pending.get(job.key) is job and not retry:
                     del self.pending[job.key]
-                self.state = "waiting" if self.pending else "error" if self.error else "idle"
+                    if failure:
+                        self.failed[job.key] = replace(job, error=failure)
+                        self.error = ("磁盘空间不足，请清理后重试。" if failure == "space"
+                                      else "自动任务未完成，请检查录像和可用空间。")
+                self.state = "waiting" if self.pending else "error" if self.failed else "idle"
                 self.progress = 0.
+                self._save(receipt)
+            if receipt:
+                self.changed()
 
     def _export(self, job, result):
         clip = self.archive.get(job.key)
         if not clip or (clip["mtime"], clip["size"]) != job.version:
-            return
+            raise ValueError("录像已更改，请重新扫描。")
+        check_space(self.path.parent, True)
         cuts = suggestions(clip, result)["cuts"]
         if not cuts:
             return
@@ -323,15 +515,15 @@ class Automation:
         if self._cancel(job):
             raise InterruptedError
         with self.lock:
-            self.state, self.progress = "exporting", 0.
+            start = self.progress
+            self.state = "exporting"
 
         def report(value):
             with self.lock:
-                self.progress = round(value, 3)
+                self.progress = round(start + (1 - start) * value, 3)
 
         path = self.media.export(dict(clip, export_kills=kills), best["start"], best["end"], 25,
                                  report, track, normalize=True, ranges=best["ranges"],
                                  encoder=self.get_encoder(), cancel=lambda: self._cancel(job))
         with self.lock:
             self.last = Path(path).name
-        self.changed()

@@ -16,7 +16,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from archive import Archive
 from autoclip import AnalysisQueue, selected_kills, suggestions
@@ -25,12 +25,13 @@ from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
 from automation import Automation
 from preferences import Preferences
+import timeline
 
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "0.5.0"
-PORT = 17873
+VERSION = "0.6.0"
+PORT = 17874
 
 
 def reveal(path: Path):
@@ -102,7 +103,7 @@ class Server(ThreadingHTTPServer):
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
         self.preferences = Preferences(data_dir, VERSION)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
-                                     get_encoder=lambda: self.preferences.encoder)
+                                     get_encoder=lambda: self.preferences.encoder, rescan=self.rescan)
         self.desktop = False
         self.closing = threading.Event()
         self.last_access = time.monotonic()
@@ -136,7 +137,7 @@ class Server(ThreadingHTTPServer):
             self.closing.set()
 
     def server_close(self):
-        self.analysis.pause()
+        self.analysis.close()
         self.automation.close()
         super().server_close()
 
@@ -314,15 +315,41 @@ class Handler(BaseHTTPRequestHandler):
                   "/i18n.js": ("i18n.js", "application/javascript; charset=utf-8"),
                   "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
                   "/settings.css": ("settings.css", "text/css; charset=utf-8"),
+                  "/calibration.js": ("calibration.js", "application/javascript; charset=utf-8"),
+                  "/calibration.css": ("calibration.css", "text/css; charset=utf-8"),
+                  "/timeline.js": ("timeline.js", "application/javascript; charset=utf-8"),
+                  "/timeline.css": ("timeline.css", "text/css; charset=utf-8"),
+                  "/queue.js": ("queue.js", "application/javascript; charset=utf-8"),
+                  "/queue.css": ("queue.css", "text/css; charset=utf-8"),
                   "/mark.svg": ("mark.svg", "image/svg+xml")}
         if path in static:
             file, mime = static[path]
             return self.send_file(STATIC / file, mime)
         if path == "/api/status":
             return self.send_json(server.status())
+        if path == "/api/queue":
+            return self.send_json(server.automation.queue_status())
         if path == "/api/library":
-            return self.send_json(dict(server.status(), clips=server.archive.clips(),
+            clips = server.archive.clips()
+            for item in clips:
+                item.pop("_hud", None)
+            return self.send_json(dict(server.status(), clips=clips,
                                        roots=server.archive.roots(), exports=str(server.media.exports)))
+        match = re.fullmatch(r"/(frame|timeline)/([a-f0-9]{24})", path)
+        if match:
+            clip = self.clip(match[2])
+            params = parse_qs(urlsplit(self.path).query, max_num_fields=8)
+            if match[1] == "timeline":
+                return self.send_json(timeline.waveform(clip, int(params.get("audio", ["0"])[0])))
+            data = timeline.jpeg(clip, float(params.get("t", ["0"])[0]), params.get("large") == ["1"])
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+            return
         match = re.fullmatch(r"/(video|poster|thumb|tracks|audio-options)/([^/]+)", path)
         if match:
             kind, key = match.groups()
@@ -339,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/queue":
+            return server.automation.control(body)
         if path == "/api/settings":
             if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder"}:
                 raise ValueError("无效的设置。")
@@ -394,14 +423,31 @@ class Handler(BaseHTTPRequestHandler):
             reveal(Path(job["path"]))
             return {}
         clip = self.clip(body.get("id"))
+        if path == "/api/hud":
+            result = server.archive.profiles.handle(clip, body)
+            if body.get("action", "load") != "load":
+                server.analysis._trained = None
+                server.refresh()
+            return result
+        if path == "/api/events":
+            if "events" not in body:
+                raise ValueError("请提供事件列表。")
+            result = server.archive.correct_events(clip, body["events"])
+            result.setdefault("eventEdits", None)
+            server.refresh()
+            return result
         if path == "/api/cuts":
             mode = body.get("mode", "full")
             if mode not in ("full", "highlights", "clutch"):
                 raise ValueError("请选择有效的剪辑模式。")
-            return suggestions(clip, server.archive.analysis(clip["id"]),
-                               body.get("before", 4), body.get("after", 1.5), mode)
+            analysis = server.archive.analysis(clip["id"])
+            result = suggestions(clip, analysis, body.get("before", 4), body.get("after", 1.5), mode)
+            result["evidence"] = timeline.evidence(clip, result, analysis)
+            return result
         if path == "/api/edit":
             result = server.archive.update(clip["id"], body.get("fields"))
+            if set(body["fields"]) & {"character", "map"}:
+                server.analysis._trained = None
             if result is None:
                 raise FileNotFoundError
             with server.lock:
@@ -428,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin != self.server.url or self.headers.get_content_type() != "application/json":
                 return self.send_json({"error": "拒绝跨站操作。"}, 403)
             length = int(self.headers.get("Content-Length", 0))
-            limit = 1048576 if path in ("/api/montage-plan", "/api/montage") else 65536
+            limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/events", "/api/queue") else 65536
             if not 0 < length <= limit:
                 raise ValueError("请求长度无效。")
             body = json.loads(self.rfile.read(length))

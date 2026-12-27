@@ -77,3 +77,23 @@ class FightTests(unittest.TestCase):
         self.assertLessEqual(event["t"], 0.5)
         self.assertFalse(detect(moving(0, pan=8)))
         self.assertFalse(detect(moving(-0.06)))
+
+    def test_reposition_follows_a_real_advance(self):
+        frames = list(moving(.08))
+        events = detect(frames + frames[-2::-1])
+        self.assertEqual([e["kind"] for e in events], ["push", "reposition"])
+
+    def test_empty_to_filled_requires_same_weapon(self):
+        empty = scene()
+        empty[495:501, 785:844] = 218
+        digit = empty[497:508, 878:889]
+        digit[[0, 9], :] = 225
+        digit[:, [1, 9]] = 225
+        digit[4:7, 4:7] = 225
+        full = empty.copy()
+        full[497:508, 866:870] = 220
+        event, = detect([empty] * 5 + [full] * 8)
+        self.assertEqual((event["kind"], event["t"]), ("reload", 0))
+        full[492:511, 768:856] = 30
+        full[495:508, 771:782] = 230
+        self.assertFalse(detect([empty] * 5 + [full] * 5))

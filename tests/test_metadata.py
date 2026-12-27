@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from metadata import _legend, load_metadata, parse_filename
+from metadata import _legend, _outplayed_events, load_metadata, parse_filename
 
 
 def medal_string(value):
@@ -19,6 +19,21 @@ def record(payload):
 
 
 class TestMetadata(unittest.TestCase):
+    def test_kill_traits_require_explicit_flags_or_metric_distance(self):
+        marks = _outplayed_events(dict(type="replay", startTime=5, endTime=15, events=[
+            dict(type="headshot", time=250),
+            dict(type="kill", time=1000, distance=88, isLongRange="true"),
+            dict(type="kill", time=1000, isWallbang=True, distanceMeters=30),
+            dict(type="kill", time=2000, isHeadshot=True, distanceMeters=29.9),
+            dict(type="armorBreak", time=2400), dict(type="squadWipe", time=2600),
+            dict(type="kill", time=5000, distanceMeters=float("inf"), throughWall=1),
+        ]))
+        self.assertEqual(marks, [
+            dict(kind="kill", t=1), dict(kind="kill", t=1, penetration=True, longshot=True),
+            dict(kind="kill", t=2, headshot=True), dict(kind="armor_break", t=2.4),
+            dict(kind="squad_wipe", t=2.6), dict(kind="kill", t=5),
+        ])
+
     def test_legend_alias(self):
         self.assertEqual(_legend("character_overdrive_NAME"), "Axle")
         self.assertEqual(_legend("Overdrive"), "Overdrive")

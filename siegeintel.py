@@ -100,8 +100,28 @@ def _health(frame):
     return 5 * round(20 * int(length) / len(strip))
 
 
-def _headshot(frame):
-    """Require a +20 bonus with the Head Shot caption under our +100 kill."""
+def _penetration(gray, x, y):
+    """English Penetration +10. Reject a longer Carrier Denied +10."""
+    if x < 51 or y + 5 > gray.shape[0]:
+        return False
+    bonus = gray[y:y+5, x+10:x+22]
+    # Plus, upright 1 and hollow zero. Avoid a +20 or a floating +10
+    # elsewhere on screen. The second bonus line is one pixel higher.
+    if (bonus[:4, 6].mean() < 168 or bonus[:4, 6].mean() - bonus[:4, 7].mean() < 33
+            or bonus[1:3, 3].mean() - bonus[1:3, 0].mean() < 57
+            or min(bonus[1:3, 8].mean(), bonus[1:3, 10].mean()) - bonus[1:3, 9].mean() < 30):
+        return False
+    text = gray[y:y+5, x-51:x+10]
+    ink = text > gray[y-3:y-1, x-51:x+10].mean(axis=0) + 21
+    # Leading P and a continuous word spanning approximately 42 pixels.
+    return (ink[:, :13].sum() < 10 and ink[:, 14:17].sum(axis=0).max() >= 3
+            and ink[:, 15:24].sum() >= 9 and ink[:, 24:43].sum() >= 14
+            and ink[:, 43:57].sum() >= 11 and ink[:, 57:].sum() < 8)
+
+
+def _bonuses(frame):
+    """Require a labeled bonus under our +100 kill, never a generic +10."""
+    found = set()
     panel = frame[190:330, 716:]
     gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY).astype(np.float32)
     scores = cv2.matchTemplate(gray[:-22, 35:], _SCORES[100], cv2.TM_CCOEFF_NORMED)
@@ -118,7 +138,11 @@ def _headshot(frame):
         letters = (label > 160) & (label > bg + 30)
         if letters[:, :28].sum() > 10 or letters[:, 30:].sum() < 13:
             continue
+        if _penetration(gray, x, y + 24):
+            found.add("penetration")
         bonus = gray[y+24:y+29, x+10:x+22]
+        if len(bonus) < 5:
+            continue
         if bonus.max() < 174 or bonus.max() - bonus.min() < 42:
             continue
         if cv2.matchTemplate(bonus, _BONUS, cv2.TM_CCOEFF_NORMED)[0, 0] < .62:
@@ -127,8 +151,10 @@ def _headshot(frame):
         ink = text > gray[y+21:y+23, x-34:x+9].mean(axis=0) + 24
         if (ink[:, :13].sum() >= 13 and ink[:, 20:36].sum() >= 13
                 and ink[:, 37:].sum() < 10):
-            return True
-    return False
+            found.add("headshot")
+            if _penetration(gray, x, y + 33):
+                found.add("penetration")
+    return found
 
 
 class SiegeIntel:
@@ -170,8 +196,11 @@ class SiegeIntel:
             value = _health(frame)
             if value is not None:
                 self._observe("health", value, t, 0, "按本人干员头像下方血条长度估算剩余百分比")
-        if _headshot(frame):
+        bonuses = _bonuses(frame)
+        if "headshot" in bonuses:
             self._observe("headshot", 1, t, 5, "个人击杀提示下方出现爆头 +20 奖励")
+        if "penetration" in bonuses:
+            self._observe("penetration", 1, t, 5, "个人击杀后出现穿透 +10 奖励")
 
     def events(self):
         events = self._events + ([self._minimum] if self._minimum else [])

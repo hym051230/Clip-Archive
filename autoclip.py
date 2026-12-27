@@ -13,6 +13,7 @@ from apexstats import ApexStats
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
+from queue_store import Estimate, LowSpace, PROFILES, Store, check_space
 from r6vision import R6Detector
 from recognition import Recognizer
 from siegeintel import SiegeIntel
@@ -21,9 +22,6 @@ from weaponvision import WeaponDetector
 
 def selected_kills(clip, analysis, start, end, ranges=None):
     """Count only kills retained by the export. None omits an uncertain label."""
-    total = clip.get("kills")
-    if total == 0 or (clip.get("killsEdited") and total is None):
-        return total
     duration = clip["duration"]
     end = duration if end is None else end
     parts = ([(start, end)] if ranges is None else
@@ -32,6 +30,12 @@ def selected_kills(clip, analysis, start, end, ranges=None):
     def kept(t):
         # Count each credit once, even when two credits share a timestamp.
         return any(a <= t < b for a, b in parts)
+
+    if isinstance(clip.get("eventEdits"), list):
+        return sum(kept(e["t"]) for e in clip["eventEdits"] if e["kind"] == "kill")
+    total = clip.get("kills")
+    if total == 0 or (clip.get("killsEdited") and total is None):
+        return total
 
     # Export intervals are ordered and validated by the caller. A gap in a
     # montage means a whole-clip count may include discarded action.
@@ -60,6 +64,8 @@ def selected_kills(clip, analysis, start, end, ranges=None):
 
 def reconcile(clip, visual):
     """Do not double count an event just because both sources observed it."""
+    if isinstance(clip.get("eventEdits"), list):
+        return [dict(e, origin="manual") for e in clip["eventEdits"]], []
     recorded = [dict(e, origin="recorder") for e in clip.get("events", [])]
     seen = [dict(e, origin="vision") for e in visual if 0 <= e["t"] < clip["duration"]]
     warnings = []
@@ -69,7 +75,8 @@ def reconcile(clip, visual):
             # picture for the approach and first damage that are not logged.
             kinds = {e["kind"] for e in recorded}
             seen = [e for e in seen if e["kind"] not in kinds
-                    and (e["kind"] in ("damage", "push", "low_health", "menu") or e["score"] >= .92)]
+                    and (e["kind"] in ("damage", "push", "low_health", "menu", "armor_break",
+                                       "reload", "reposition", "squad_wipe") or e["score"] >= .92)]
         merged = recorded + seen
         if any(e["kind"] == "kill" and e["score"] < .92 for e in seen):
             warnings.append("计数栏变化可能是击杀，请预览确认。")
@@ -85,8 +92,9 @@ def reconcile(clip, visual):
             if near and abs(near["t"]-mark["t"]) <= 2:
                 hits.remove(near)
                 mark.update(origin="both", reason="录制标记与击杀画面相符")
-                if near.get("headshot"):
-                    mark["headshot"] = True
+                for tag in ("headshot", "penetration"):
+                    if near.get(tag):
+                        mark[tag] = True
             elif any(abs(e["t"]-mark["t"]) <= 1.8 for e in other):
                 warnings.append("录制标记附近出现助攻或回合胜利提示，已排除此处疑似击杀。")
                 continue
@@ -101,11 +109,15 @@ def reconcile(clip, visual):
     return sorted(merged, key=lambda e: e["t"]), list(dict.fromkeys(warnings))
 
 
-def hud_labels(clip, recognizer, frames):
+def hud_labels(clip, recognizer, frames, frame_times=()):
     labels = recognizer.predict(clip, frames)
     badge = rank_label(clip, frames)
     if badge:
         labels["rank"] = badge
+    for label in labels.values():
+        index = label.pop("sampleIndex", None)
+        if type(index) is int and 0 <= index < len(frame_times):
+            label["t"] = frame_times[index]
     return labels
 
 
@@ -123,7 +135,7 @@ def analyze(clip, recognizer, progress):
     stats = ApexStats() if apex else None
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
-    frames = []
+    frames, frame_times = [], []
     opts = {"background": True} if clip.get("_background") else {}
     source = samples(clip, observe=stats.observe, **opts) if apex else samples(clip, **opts)
     with closing(source) as stream:
@@ -138,36 +150,38 @@ def analyze(clip, recognizer, progress):
             # Spread HUD votes across the video instead of using adjacent frames.
             if len(frames) < 7 and stamp >= clip["duration"] * (.07 + len(frames) * .14):
                 frames.append(frame)
+                frame_times.append(stamp)
     events = sorted(detector.events() + context.events(), key=lambda e: e["t"])
     evidence = intel.events()
     if not apex:
         for cue in evidence:
-            if cue["kind"] == "headshot":
+            if cue["kind"] in ("headshot", "penetration"):
                 hit = next((e for e in reversed(events) if e["kind"] == "kill"
                             and 0 <= cue["t"] - e["t"] <= 1.8), None)
                 if hit is not None:
-                    hit["headshot"] = True
-    labels = hud_labels(clip, recognizer, frames)
+                    hit[cue["kind"]] = True
+    labels = hud_labels(clip, recognizer, frames, frame_times)
     observed = [e for e in events if e["kind"] == "kill" and not (
         clip["game"] == "apex" and clip.get("events") and e["score"] < .92)]
     if observed and (clip["kills"] is None or "kills" in clip.get("vision", {})):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 3, "labels": labels, "events": events,
+    return {"complete": True, "editVersion": 4, "labels": labels, "events": events,
             "intel": evidence, **(stats.summary() if stats else {})}
 
 
 def suggestions(clip, analysis, before=4, after=1.5, mode="full"):
     analysis = analysis or {}
     events, warnings = reconcile(clip, analysis.get("events", []))
-    if not analysis.get("complete") and events:
+    if not analysis.get("complete") and events and not isinstance(clip.get("eventEdits"), list):
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
-    if analysis.get("complete") and analysis.get("editVersion", 0) < 3:
+    if analysis.get("complete") and analysis.get("editVersion", 0) < 4:
         warnings.append("旧版结果已保留，重新分析可检测战斗标签和新版画面特征。")
-    if clip["game"] == "apex" and mode == "full" and not any(e["kind"] == "damage" for e in events):
+    if clip["game"] == "apex" and mode == "full" and not any(
+            e["kind"] in ("damage", "armor_break") for e in events):
         warnings.append("未识别到起手伤害，按战斗事件向前保留 9 秒。")
-    cuts = plan(clip["game"], clip["duration"], events, before, after, mode)
+    cuts = plan(clip["game"], clip["duration"], events, before, after, mode, intel=analysis.get("intel", []))
     for cut in cuts:
         for part in [cut, *cut["ranges"]]:
             for key in ("start", "end"):
@@ -198,6 +212,37 @@ class AnalysisQueue:
         self.priority = None
         self.state = {"state": "idle"}
         self.last_notify = 0
+        self.store = Store(data_dir, "batch")
+        self.batch, items = self.store.load()
+        self.jobs = {k: v for k, v in items.items() if not v.get("error")}
+        self.failures = {k: v for k, v in items.items() if v.get("error")}
+        self.mode = "low"
+        self.active = None
+        self.estimate = Estimate()
+        self.low_space = False
+        self.closing = False
+        self.worker = None
+        if self.batch:
+            self.state = self._batch_status("paused")
+
+    def _batch_status(self, state):
+        return dict(state=state, id=None, batch=True, phase="学习已标注录像", progress=0,
+                    done=self.batch["done"], total=self.batch["total"], filled=self.batch["filled"],
+                    failed=self.batch["failed"], error="", last=None, priority=None)
+
+    def restore(self):
+        with self.lock:
+            if self.batch and not self.batch["held"]:
+                self.start()
+
+    def close(self):
+        # An application shutdown is not a request to hold the queue on restart.
+        with self.lock:
+            self.closing = True
+            self.stop.set()
+            worker = self.worker
+        if worker and worker is not threading.current_thread():
+            worker.join(timeout=2)
 
     def status(self):
         with self.lock:
@@ -206,14 +251,88 @@ class AnalysisQueue:
                 state.update(gamePaused=True, phase="游戏运行中，已暂停分析")
             return state
 
+    def queue_status(self):
+        with self.lock:
+            busy = self.state["state"] == "running" and self.state.get("batch")
+            progress = self.state.get("progress", 0) if busy and self.active else 0.
+            active = self.jobs.get(self.active, {}).get("weight", 0)
+            remaining = sum(v["weight"] for v in self.jobs.values())
+            rows = [dict(ticket=k, title=v["title"], kind=v["kind"], error=v.get("error", ""),
+                         current=k == self.active) for k, v in (*self.failures.items(), *self.jobs.items())]
+            return dict(rows=rows, paused=self.batch.get("held", False), lowSpace=self.low_space,
+                        pending=len(self.jobs),
+                        failed=len(self.failures), active=bool(self.batch), progress=progress,
+                        done=self.batch.get("done", 0), total=self.batch.get("total", 0),
+                        eta=self.estimate.seconds(remaining, active, progress) if busy else None)
+
+    def control(self, action, ticket=None):
+        with self.lock:
+            if action == "pause" and self.batch:
+                if self.state.get("batch"):
+                    self.pause()
+                else:
+                    self.batch["held"] = True
+                    self.store.save(self.batch)
+                return
+            if action == "resume" and self.batch:
+                if self.state["state"] == "running":
+                    raise ValueError("请等待当前分析暂停或完成。")
+                self.start()
+                return
+            if action == "cancel" and ticket in self.jobs:
+                self._finish(ticket, cancelled=True)
+                if not self.jobs and self.state["state"] != "running":
+                    self.batch = {}
+                    self.state = {"state": "idle"}
+                    self.store.save({})
+                return
+            if action == "cancel" and ticket in self.failures:
+                del self.failures[ticket]
+                self.store.save(self.batch, remove=[ticket])
+                return
+            if action == "retry" and ticket in self.failures:
+                if self.state["state"] == "running" and not self.state["batch"]:
+                    raise ValueError("请等待当前片段分析完成。")
+                if self.batch and not self.batch["planned"]:
+                    raise ValueError("正在建立分析队列。")
+                old = self.failures[ticket]
+                # An explicit retry may adopt the new version after a rescan.
+                # Automatic resume always checks the original version.
+                clip = self.archive.get(old["id"])
+                if not clip:
+                    raise ValueError("找不到原文件，请重新扫描。")
+                item = self._item(clip, old["kind"] == "quick")
+                del self.failures[ticket]
+                item["force"] = True
+                self.jobs[ticket] = item
+                if not self.batch:
+                    self.batch = self._new_batch(False, False)
+                    self.batch["planned"] = True
+                self.batch["total"] += 1
+                self.state["total"] = self.batch["total"]
+                self.store.save(self.batch, {ticket: item})
+                if not self.batch["held"]:
+                    self.start()
+                return
+            raise ValueError("任务已更改，请刷新后重试。")
+
     def set_game(self, playing):
-        if playing:
-            self.game.set()
-        else:
-            self.game.clear()
+        with self.lock:
+            self.estimate.pause(playing)
+            if playing:
+                self.game.set()
+            else:
+                self.game.clear()
+
+    @staticmethod
+    def _new_batch(rematch, index_all):
+        return dict(rematch=rematch, indexAll=index_all, held=False, planned=False,
+                    done=0, total=0, failed=0, filled=0)
 
     def start(self, clip_id=None, rematch=False, index_all=False):
         with self.lock:
+            if self.closing:
+                raise ValueError("任务管理器已关闭。")
             if self.state["state"] == "running":
                 if clip_id and self.state.get("batch") and (
                         self.state.get("id") != clip_id or self.state.get("phase") == "匹配角色和地图"):
@@ -223,40 +342,56 @@ class AnalysisQueue:
                     raise ValueError("请等待当前片段分析完成。")
                 return self.status()
             self.stop.clear()
+            self.low_space = False
             self.priority = None
-            self.state = dict(state="running", id=clip_id, batch=clip_id is None,
-                              phase="学习已标注录像", progress=0, done=0, total=0,
-                              failed=0, filled=0, error="", last=None, priority=None)
-            threading.Thread(target=self._run, args=(clip_id, rematch, index_all), daemon=True).start()
+            if clip_id:
+                self.state = dict(state="running", id=clip_id, batch=False, phase="学习已标注录像",
+                                  progress=0, done=0, total=1, failed=0, filled=0,
+                                  error="", last=None, priority=None)
+            else:
+                self.batch = self.batch or self._new_batch(rematch, index_all)
+                self.batch["held"] = False
+                rematch, index_all = self.batch["rematch"], self.batch["indexAll"]
+                self.store.save(self.batch)
+                self.state = self._batch_status("running")
+            self.worker = threading.Thread(target=self._run, args=(clip_id, rematch, index_all), daemon=True)
+            self.worker.start()
             return self.status()
 
     def pause(self):
-        self.stop.set()
-        return self.status()
+        with self.lock:
+            self.stop.set()
+            if self.batch:
+                self.batch["held"] = True
+                self.store.save(self.batch)
+            return self.status()
 
     def _progress(self, value):
         while self.game.is_set():
-            if self.stop.wait(.25):
+            if self.stop.wait(.25) or (self.active and self.active not in self.jobs):
                 raise Paused()
-        if self.stop.is_set():
-            raise Paused()
         with self.lock:
+            if self.stop.is_set() or (self.active and self.active not in self.jobs):
+                raise Paused()
             self.state["progress"] = round(value, 3)
 
     def _checkpoint(self, value):
         """Serve an interactive request between frames without restarting a long replay."""
         # Batch passes yield briefly. Single-clip requests bypass this throttle.
-        self.stop.wait(.01)
+        self.stop.wait(PROFILES[self.mode])
         self._progress(value)
         with self.lock:
             if not self.priority:
                 return
             saved = {k: self.state[k] for k in ("id", "title", "phase", "progress")}
+            active, self.active = self.active, None
         try:
             self._priority()
         finally:
             with self.lock:
+                self.active = active
                 self.state.update(saved)
+            self._progress(value)
 
     def _one(self, key, quick, urgent=False, rematch=False):
         self._progress(0)
@@ -267,14 +402,18 @@ class AnalysisQueue:
             self.state.update(id=key, title=clip["title"], phase="匹配角色和地图" if quick else "分析战斗画面")
         try:
             if quick:
-                views = []
-                for view in keyframes(clip):
+                views, stamps = [], []
+                try:
+                    frames = keyframes(clip, timestamps=stamps)
+                except TypeError:
+                    frames = keyframes(clip)
+                for view in frames:
                     self._progress(0)
                     views.append(view)
                 if not views:
-                    return
+                    raise ValueError("无法读取录像关键帧。")
                 result = self.archive.analysis(key) or {"complete": False, "labels": {}, "events": []}
-                for field, label in hud_labels(clip, self.recognizer, views).items():
+                for field, label in hud_labels(clip, self.recognizer, views, stamps).items():
                     if not clip[field]:
                         result["labels"][field] = label
                 if clip["game"] == "apex" and result.get("editVersion", 0) < 3:
@@ -294,6 +433,9 @@ class AnalysisQueue:
             with self.lock:
                 if saved:
                     self.state["filled"] += len(set(saved["vision"]) - set(clip["vision"]))
+                if urgent and "full-" + key in self.failures:
+                    del self.failures["full-" + key]
+                    self.store.save(self.batch, remove=["full-" + key])
                 self.state["last"] = key
             if urgent or time.monotonic() - self.last_notify > 12:
                 self.changed()
@@ -303,12 +445,27 @@ class AnalysisQueue:
         except Exception as exc:
             logging.exception("Analysis of clip %s failed", key)
             with self.lock:
+                if urgent:
+                    ticket = "full-" + key
+                    if ticket not in self.jobs:
+                        item = self._item(clip, False)
+                        item["error"] = "source"
+                        self.failures[ticket] = item
+                        self.store.save(self.batch, {ticket: item})
                 self.state["failed"] += 1
                 self.state["failedId"] = key
                 self.state["error"] = str(exc) if isinstance(exc, ValueError) else "无法分析该原片，请检查文件。"
+            return "source"
 
     def _full(self, clip, progress, background=False):
-        source = dict(clip, _background=True) if background else clip
+        # Keep the automatic layer usable after a later "Restore events".
+        # Manual overrides are applied when reading, reviewing and exporting.
+        if isinstance(clip.get("eventEdits"), list):
+            raw = self.archive.get(clip["id"], automatic=True)
+            if not raw or (raw["mtime"], raw["size"]) != (clip["mtime"], clip["size"]):
+                raise ValueError("录像已更改，请重新扫描。")
+            clip = raw
+        source = dict(clip, _background=True) if background and self.mode != "performance" else clip
         result = analyze(source, self.recognizer, progress)
         # Retain high-confidence quick labels when later gameplay hides the HUD.
         old = self.archive.analysis(clip["id"]) or {}
@@ -322,7 +479,7 @@ class AnalysisQueue:
             elif new and new["value"] != label["value"]:
                 new["auto"] = False
         matched, _ = reconcile(clip, result["events"])
-        planned = plan(clip["game"], clip["duration"], matched)
+        planned = plan(clip["game"], clip["duration"], matched, intel=result.get("intel", []))
         result["rating"] = max((c["rating"] for c in planned), default=None)
         if clip["game"] == "apex":
             result["hudVersion"] = 1
@@ -346,58 +503,115 @@ class AnalysisQueue:
         with self.work_slot:
             self._foreground(key, rematch, index_all)
 
+    @staticmethod
+    def _item(clip, quick):
+        return dict(id=clip["id"], title=clip["title"], kind="quick" if quick else "full",
+                    weight=2 if quick else max(1, clip["duration"]),
+                    mtime=clip["mtime"], size=clip["size"])
+
+    def _plan(self, library, rematch, index_all):
+        quick = [(c, True) for c in library if c["duration"] and _needs_hud(c, rematch)]
+        ordered = sorted(library, key=lambda c: (not c["favorite"], c["duration"] > 120,
+                                                 c["duration"] > 600))
+        full = [(c, False) for c in ordered if c["duration"] and (
+            not c["indexedCombat"] if index_all else not c["analyzed"] and c["kills"] is None)]
+        first = [t for t in full if index_all and t[0]["favorite"]]
+        rest = [t for t in full if not index_all or not t[0]["favorite"]]
+        jobs = {("quick-" if q else "full-") + c["id"]: self._item(c, q)
+                for c, q in first + quick + rest}
+        with self.lock:
+            self.jobs = jobs
+            for ticket in jobs:
+                self.failures.pop(ticket, None)
+            self.batch.update(planned=True, total=len(jobs))
+            self.state["total"] = len(jobs)
+            self.store.save(self.batch, {**self.failures, **jobs}, reset=True)
+
+    def _finish(self, ticket, error=None, cancelled=False):
+        item = self.jobs.pop(ticket, None)
+        if not item:
+            return
+        if not cancelled:
+            self.estimate.finish(item["weight"])
+        if error:
+            item["error"] = error
+            self.failures[ticket] = item
+        self.batch["done"] += 1
+        if self.state.get("batch"):
+            self.state["done"] = self.batch["done"]
+            self.batch.update(failed=self.state["failed"], filled=self.state["filled"])
+        self.store.save(self.batch, {ticket: item} if error else None, remove=[ticket])
+
+    def _task(self, item):
+        check_space(self.store.path.parent)
+        target, quick = item["id"], item["kind"] == "quick"
+        current = self.archive.get(target)
+        if not current or (current["mtime"], current["size"]) != (item["mtime"], item["size"]):
+            with self.lock:
+                self.state["failed"] += 1
+                self.state["failedId"] = target
+                self.state["error"] = "录像已更改或不可用，请重新扫描。"
+            return "version"
+        if not quick and not item.get("force") and (
+                current["indexedCombat"] if self.batch["indexAll"] else
+                current["analyzed"] or current["kills"] is not None):
+            return
+        return self._one(target, quick, rematch=self.batch["rematch"] or item.get("force"))
+
     def _foreground(self, key, rematch, index_all):
-        outcome = None
         try:
             self._progress(0)
+            check_space(self.store.path.parent)
             library = self.archive.clips()
+            if not key and not self.batch["planned"]:
+                self._plan(library, rematch, index_all)
             self.recognizer.train(library, self._progress)
             self._trained = time.monotonic()
             if key:
-                tasks = [(key, False)]
+                error = self._one(key, False, urgent=True)
+                with self.lock:
+                    self.state.update(state="error" if error else "done", done=1)
             else:
-                quick = [(c["id"], True) for c in library if c["duration"] and _needs_hud(c, rematch)]
-                # Finish ordinary clips before very long full-match recordings.
-                ordered = sorted(library, key=lambda c: (not c["favorite"], c["duration"] > 120,
-                                                          c["duration"] > 600))
-                full = [(c["id"], False) for c in ordered if c["duration"] and (
-                    not c["indexedCombat"] if index_all else not c["analyzed"] and c["kills"] is None)]
-                favorites = {c["id"] for c in library if c["favorite"]} if index_all else set()
-                tasks = ([t for t in full if t[0] in favorites] + quick +
-                         [t for t in full if t[0] not in favorites])
-            with self.lock:
-                self.state["total"] = len(tasks)
-            for target, quick in tasks:
-                self._priority()
-                if not key and not quick:
-                    current = self.archive.get(target)
-                    if not current or (current["indexedCombat"] if index_all else
-                                       current["analyzed"] or current["kills"] is not None):
+                while True:
+                    self._priority()
+                    with self.lock:
+                        if self.stop.is_set():
+                            raise Paused()
+                        if not self.jobs:
+                            if self.priority:
+                                continue
+                            self.batch = {}
+                            self.store.save({})
+                            self.state.update(state="done", priority=None)
+                            break
+                        ticket, item = next(iter(self.jobs.items()))
+                        self.active = ticket
+                        self.estimate.start()
+                        self.state.update(progress=0, id=item["id"], title=item["title"])
+                    try:
+                        error = self._task(item)
+                    except Paused:
+                        if self.stop.is_set() or ticket in self.jobs:
+                            raise
+                        continue  # user cancelled only this task
+                    finally:
                         with self.lock:
-                            self.state["done"] += 1
-                        continue
-                self._one(target, quick, urgent=bool(key), rematch=rematch)
-                with self.lock:
-                    self.state["done"] += 1
-            # Atomically drain late requests and retire the batch. A click
-            # arriving after retirement starts a new worker instead.
-            while True:
-                with self.lock:
-                    if not self.priority:
-                        finished = "error" if key and self.state["failed"] else "done"
-                        self.state.update(state=finished, priority=None)
-                        break
-                self._priority()
+                            self.active = None
+                    with self.lock:
+                        self._finish(ticket, error)
         except Paused:
-            outcome = "paused"
-        except Exception:
-            logging.exception("Analysis queue failed")
-            outcome = "error"
             with self.lock:
-                self.state["error"] = "未能建立画面参考库，请检查录像目录和磁盘空间。"
-        if outcome:
+                self.state.update(state="paused", priority=None)
+        except Exception as exc:
+            if not isinstance(exc, LowSpace):
+                logging.exception("Analysis queue failed")
             with self.lock:
-                self.state.update(state=outcome, priority=None)
+                self.low_space = isinstance(exc, LowSpace)
+                if not key and self.batch:
+                    self.batch["held"] = True
+                    self.store.save(self.batch)
+                message = str(exc) if isinstance(exc, LowSpace) else "未能建立画面参考库，请检查录像目录和磁盘空间。"
+                self.state.update(state="error", priority=None, error=message)
         self.changed()
 
     def _priority(self):

@@ -8,26 +8,26 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows launcher](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**New in v0.5.0** · English and Simplified Chinese · Minimize to tray · Automatic analysis and export · Pause while gaming · Hardware encoding
+**New in v0.6.0** · Saved queues · Editable event timeline · Evidence frames · Local HUD profiles · Updated fight and round detection
 
-[Quick start](#quick-start) · [Background tasks](#automate-new-recordings) · [Encoding](#choose-an-encoder) · [Search](#find-a-highlight) · [Montages](#build-a-montage) · [Tagging](#analyze-and-correct-tags) · [Single clips](#trim-one-recording) · [Privacy](#local-data-and-privacy) · [Development](#run-from-source)
+[Quick start](#quick-start) · [Automation](#automate-new-recordings) · [Queues](#manage-tasks) · [Timeline](#review-the-timeline) · [HUD](#calibrate-the-hud) · [Search](#find-a-highlight) · [Montages](#build-a-montage) · [Tagging](#analyze-and-correct-tags) · [Single clips](#trim-one-recording) · [Privacy](#local-data-and-privacy) · [Development](#run-from-source)
 
 ## Quick start
 
-1. On the release page, open **Assets** and download `Clip-Archive-v0.5.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.5.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
-2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.5.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
+1. On the release page, open **Assets** and download `Clip-Archive-v0.6.0-windows-x64.exe`. Keep it somewhere convenient. The launcher requires Windows 10 or 11 x64 and .NET Framework 4.8. It is unsigned. You can compare the result of `Get-FileHash .\Clip-Archive-v0.6.0-windows-x64.exe` in PowerShell with the accompanying `.sha256` file.
+2. Double-click the launcher. On the first run of this version it downloads about 127 MB from Python.org and PyPI, verifies the packages and unpacks a private runtime under `%LOCALAPPDATA%\ClipArchive\runtime\0.6.0`. You can use the library offline afterward. No separate Python installation or system PATH change is needed.
 3. In the desktop window, click **EN** in the top bar for English. Click **中文** to switch back. The app remembers the choice in that WebView or browser profile. Recording titles and your own labels keep their original text.
 4. If your videos are missing, choose **Folders** → **Browse…** or paste a path and click **Add**. Select **Save and scan**. If Apex or Siege is running, the initial automatic scan waits until you exit the game.
 5. Open a thumbnail and click **Analyze** in the player. Choose a suggested cut, click **Preview** and adjust the endpoints. **Export for Discord** saves an MP4 on your PC. Open **Exports folder** to review it before sharing.
 
-**Upgrading?** Pause any batch analysis, let exports finish and close the old version. The new launcher uses a separate runtime and keeps your index, favorites and edits. Choose **Reanalyze** in the player to update older results. The first analysis may take longer while the app builds its local HUD reference cache.
+**Upgrading?** Pause any batch analysis, let exports finish and close the old version. The new launcher uses a separate runtime and keeps your index, favorites and edits. Choose **Reanalyze** in the player for newer combat cues and evidence timestamps. The upgrade keeps earlier results and leaves completed clips out of a full-library rerun. The first analysis may take longer while the app builds its local HUD reference cache.
 
 ### Desktop and browser modes
 
 - **Minimize** sends the window to the Windows notification area. Double-click the tray icon or choose **Open** to restore it. Leave it minimized to watch for recordings while you play.
-- **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. Pending automatic jobs last only for the current session.
-- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.5.0-windows-x64.exe --browser` in PowerShell.
-- In browser mode, keep the [local library](http://127.0.0.1:17873/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
+- **Close** or **Quit** stops background work. A clip or montage export you started manually can finish after the window closes. The next launch resumes unfinished batch and automatic jobs unless you paused their queue.
+- The desktop view uses the Microsoft Edge WebView2 Runtime installed on the machine. The launcher includes the SDK bindings and loader. If the runtime is unavailable, the app opens in your default browser. To choose browser mode directly, run `.\Clip-Archive-v0.6.0-windows-x64.exe --browser` in PowerShell.
+- In browser mode, keep the [local library](http://127.0.0.1:17874/) open while working. Closing the tab leaves active jobs running. The service normally exits after about ten idle minutes without requests or jobs. With automatic tasks enabled, it keeps watching for recordings. Turn both switches off before closing the tab to let the service exit.
 
 ## Automate new recordings
 
@@ -41,11 +41,23 @@ Click the sliders button **Settings & updates** in the top bar. Under **New reco
 
 Settings persist across launches. The app uses file modification times to consider only new recordings made while it is running and the relevant switch is on. Adding a folder establishes a new starting point. To process older recordings, use [batch analysis](#analyze-and-correct-tags) or open a clip manually.
 
+Before starting an automatic job, the app waits until the file has been quiet for at least five seconds. It compares file size, modification time and recording metadata across two scans at least ten seconds apart. A change restarts the wait. This gives the recorder time to finish writing its event markers. Markers can still arrive late, so check the timeline if an export misses a kill.
+
+## Manage tasks
+
+Open **Task manager** from either **Analyze** or **Settings & updates**. Select **Batch analysis** for a library pass or **Automatic** for new recordings. Each queue has its own **Pause** and **Resume** buttons.
+
+- **Track progress.** Review the current clip, task type, pending and failed counts, and approximate time left. The estimate needs a few progress samples. Waiting for files or a game to close can extend the actual time.
+- **Recover after a restart.** The app saves progress at task boundaries. An unfinished task starts again from the beginning. A queue you paused stays paused across restarts. Completed automatic jobs are recorded by clip ID, file size and modification time to prevent repeat exports of the same version.
+- **Resolve one problem.** Use **Cancel** to remove a pending or running task. For a failed task, check the source, rescan if it moved or changed, then use **Retry** or **Dismiss**. These controls leave original recordings intact. A quick HUD pass and a detailed combat pass can be separate tasks for the same clip.
+- **Adjust resource use.** The **Load** menu applies to both queues. **Low** is the default. **Balanced** reduces pauses between frames. **Performance** removes the extra delay and allows more decoder threads. An individual clip requested from the player takes priority over background work.
+- **Check disk space.** Analysis checks for at least 128 MiB free on the local data drive. Automatic exports check for 256 MiB. If a check fails, free space before resuming the batch or retrying an automatic job.
+
 ### What pauses during a match
 
 The app checks Windows process names about once per second for Apex (`r5apex.exe`) and Siege (`RainbowSix.exe`), including known DirectX and Vulkan variants. While a game is running, periodic library scans, hardware tests and automatic update checks wait. Video analysis, including analysis you started yourself, pauses at a processing checkpoint. Automatic encoding stops and retries from the beginning after the game exits. **Manual exports continue** and can compete with the game for CPU or GPU time.
 
-The automatic worker handles one recording at a time at low priority. Batch analysis also limits decoder threads and yields between frames. Resource use varies with video format and resolution. If Windows cannot report process names, tasks pause until detection recovers. A renamed executable may go undetected.
+The automatic worker handles one recording at a time at low priority. Game detection applies in every load mode. Resource use varies with video format and resolution. If Windows cannot report process names, tasks pause until detection recovers. A renamed executable may go undetected.
 
 ## Choose an encoder
 
@@ -101,10 +113,31 @@ Music selection and beat analysis run locally. The app looks for rhythm in the f
 
 The quick pass samples keyframes. Detailed analysis checks about four frames per second. One recording may enter both passes, so the progress count measures tasks. Large libraries can take hours. Pause and resume from completed tasks or prioritize a specific clip in the player.
 
-### Reading the results
+## Review the timeline
+
+1. **Find the moment.** Hover over the timeline to preview a source frame. Click to seek or use **Previous event**, **Next event** and the event list. Change playback speed from 0.25× to 2×. With focus in the player outside text fields and video controls, press `,` or `.` to step backward or forward. The step uses the reported frame rate and can be approximate on variable-frame-rate recordings.
+2. **Read the audio.** The waveform shows the selected track. Purple ticks show **Clip beats** or **Music beats** from your selected montage music, aligned to zero. Choose **Hide beats** to clear the guide. This display leaves single-clip audio unchanged. Recordings longer than 15 minutes use a lower-resolution waveform and skip clip beat detection. A muted or unavailable track can leave the display empty.
+3. **Check the evidence.** Choose **Review & edit** → **Evidence**. Select a detection to inspect its source, reason and confidence when available. Click the timestamp to seek or enlarge the frame for a closer look. Older labels may lack timestamps. A recorder marker or manual edit has no inferred confidence.
+4. **Fix events.** Use **Add event** at the playhead or open **Review & edit** → **Events**. Adjust the event type and time in seconds. For a kill you can mark **Headshot**, **Wallbang** or **Long shot**. Choose **Save correction** or **Delete event** and preview the updated cuts.
+5. **Return to automatic timing.** Saving an event edit stores the whole corrected list for that version of the recording. It takes priority over recorder and visual event times, even if you remove every event. **Restore events** removes the manual timeline and brings back automatic timing. Manual combat tags are separate and have their own **Restore auto** control.
+
+## Calibrate the HUD
+
+Use **Calibrate HUD** in the player if the portrait, kill counter or other overlays fall outside the detected boxes.
+
+1. Scrub to a clear frame with the relevant elements visible. Start with **Detect layout** or choose **4:3 native / stretched**, **16:9**, **16:10** or **21:9** and click **Set layout**.
+2. Choose a **Detection region**. Drag its box or corners and check the magnified preview. Use the arrow keys for one-pixel moves and **Shift + arrows** to resize. **Reset box** restores that region.
+3. Under **Local profiles**, click **New** and enter a name. Start with **Just this recording**. Use **Save & analyze clip** to check the result. **Save & apply** stores the profile for future analysis and leaves existing detections in place.
+4. If the alignment also fits your other clips, choose the default for that game, recorder and file aspect ratio. Two 16:9 files can contain differently stretched gameplay. Give those clips separate assignments. **Use matching default** removes a clip override. **Restore automatic** returns the selected scope to layout detection.
+
+Profiles adjust the regions sampled during analysis. They leave playback and exported framing unchanged. The file aspect ratio may differ from the HUD layout, for example when a recorder stretches a 4:3 game to 16:9. Moving a box cannot recover a cropped or obscured HUD. Editing a shared profile under **Just this recording** creates a separate copy when needed. Updating the shared default affects its other assignments on their next analysis.
+
+## Read the results
 
 - **Apex** uses the lower-left player portrait, the upper-right ranked badge and RP panel, and the active weapon icon and ammo indicator. When the division is unclear the app may show only the tier. Damage is the highest stable cumulative reading visible in the clip and may include damage dealt before recording began. Estimated health excludes shields.
+- **Apex combat** can use a shield break as the first contact. The on-screen armor-break prompt has been verified only with the Traditional Chinese HUD. A reload cue requires an empty magazine followed by a refill on the same weapon. A reposition cue looks for retreat after a push. A knockdown followed by near-simultaneous kills can suggest a **Possible squad wipe**. Check the footage for confirmation.
 - **Siege** uses operator icons, room captions, score notices and the round HUD. It looks for the player's headshot bonus and English WON or LOST banners. Remaining health is approximate. The default blue-versus-red HUD works best.
+- **Siege kill details** depend on recorder metadata and visible rewards. The visual wallbang cue has been verified only on the English +10 penetration reward line. Automatic long-shot tagging requires an explicit long-shot flag or a distance of at least 30 metres in `distanceMeters` or `killDistanceMeters` (accepted range 30–1,000 m). The app cannot estimate that distance from the weapon or image alone.
 - **Layout and accuracy** depend on visible HUD landmarks. The analyzer checks for black borders, stretched footage and edge-anchored layouts including 4:3, 16:10 and ultrawide recordings. It can inspect landscape gameplay inside a portrait canvas. A crop that removed part of the HUD cannot be reversed. Spectating, overlays, color settings, HUD scale and game updates can all affect results.
 - **Combat tags** describe visual clues. For example, **Close range** combines movement, damage and a fast finish. It does not measure distance. **Low-health clutch** marks a finish shortly after a low-health signal. A high highlight score helps choose a clip and does not measure recognition accuracy.
 
@@ -114,10 +147,12 @@ Existing recorder events can suggest ranges immediately. Run analysis to add vis
 
 | Mode | What it keeps |
 | --- | --- |
-| Apex · **Full fight** | Starts about two seconds before first detected damage, with a nine-second lead-in when the opener is missing. Nearby hits, pushes and repositioning stay together. Opening the map alone does not end a fight. |
+| Apex · **Full fight** | Starts about two seconds before first damage, four seconds before an opening armor break or nine seconds before combat if the opener is missing. Pushes, reloads and repositioning can help link nearby exchanges. Opening the map alone does not end a fight. |
 | Apex · **Highlights** | Retains bursts of action around knockdowns and kills and skips longer gaps. Separate green ranges form one output file. |
 | Apex · **Clutch** | Ranks suggestions by highlight score and allows extra buildup for low-health plays. |
 | Rainbow Six Siege | Defaults to four seconds before a kill and 1.5 seconds after it. Choose 3–5 seconds before and 1–2 seconds after. Kills up to eight seconds apart can stay in one sequence within the same round. |
+
+In Siege, five credited kills in a single detected round within three minutes can produce a **Possible ace**. A 1vN situation followed by a qualifying kill and a win can extend the cut through the result banner. Both cases can keep kills together across longer gaps. Missed round boundaries and delayed rewards can change these suggestions. **Suggested favorite** leaves the decision to you. Click the heart to save the clip.
 
 A single export can join up to 16 ranges. Manual endpoint changes return to one continuous range. Reselect the suggestion to restore its ranges. Preview before exporting, especially near menus, deaths or round transitions.
 
@@ -127,16 +162,17 @@ Choose a size cap of 10, 25, 50, 100 or 500 MB for a single clip. If the bitrate
 
 ## Local data and privacy
 
-- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17873`. No online game, recorder, GitHub or Discord login is required to use the library.
+- The service listens on the loopback interface. Both desktop and browser modes use a local interface at `127.0.0.1`, normally on port `17874`. No online game, recorder, GitHub or Discord login is required to use the library.
 - Recordings stay in their original folders. The index, thumbnails, recognition cache, logs and rendered exports live under `%LOCALAPPDATA%\ClipArchive` by default. Finished files are in `exports`. The app never posts them to a Discord channel.
-- Edits are linked to file paths. Moving a recording can detach its labels. To back up annotations, wait for the service to exit and copy `archive.sqlite3`. Keep personal data, footage and soundtracks out of source control.
+- Edits are linked to file paths. Moving a recording can detach its labels. To back up annotations, wait for the service to exit and copy `archive.sqlite3` and `hud-profiles.json`. Keep personal data, footage and soundtracks out of source control.
+- `queue.sqlite3` holds pending tasks, failures, pause and load settings and completed automatic job records. `hud-profiles.json` contains local HUD boxes and assignments. Corrected event times are stored with the local library.
 - `preferences.json` stores encoder and update preferences. `automation.json` stores the two automatic task switches. The desktop WebView profile lives under `WebView`. The logs and database can contain personal file paths.
 - Game detection compares executable names locally. Release checks send the app version in the request to GitHub. Footage, audio, paths, tags and process names stay on your machine. The app needs no music service connection.
 - If a source codec will not play in the desktop window or browser, open the original in a local media player or try exporting a compatible MP4.
 
 ## Run from source
 
-Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17873`. To run tests and start the service yourself, use PowerShell from the repository root.
+Choose **Use this template** to create a repository, clone the project or download the source ZIP. Install [64-bit Python for Windows](https://www.python.org/downloads/windows/) with pip, venv and Tk support. Python 3.14 is recommended. Double-click **Start.cmd** to create a virtual environment, install dependencies and open the library in your browser. Source runs use browser mode by default on port `17874`. To run tests and start the service yourself, use PowerShell from the repository root.
 
 ```powershell
 py -3 -m venv .venv
@@ -145,7 +181,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe app.py --no-browser --stay-open
 ```
 
-With the flags above, open [the library](http://127.0.0.1:17873/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
+With the flags above, open [the library](http://127.0.0.1:17874/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
 | Files | Responsibility |
 | --- | --- |
@@ -154,7 +190,9 @@ With the flags above, open [the library](http://127.0.0.1:17873/) yourself and p
 | `apex*.py`, `r6vision.py`, `siegeintel.py`, `weaponvision.py`, `fightvision.py` | Game-specific visual signals and event detection |
 | `autoclip.py`, `cuts.py`, `highlights.py` | Analysis queue, suggested cuts, scoring and search tags |
 | `media.py`, `montage.py`, `montage_render.py`, `music.py` | FFmpeg exports, montage planning, rendering and local soundtrack analysis |
-| `automation.py`, `preferences.py`, `acceleration.py` | Background jobs, game detection, update checks and encoder tests |
+| `calibration.py`, `timeline.py` | HUD profiles, source frames, waveforms, evidence and timeline edits |
+| `automation.py`, `queue_store.py` | Game detection, background work, queue checkpoints and export history |
+| `preferences.py`, `acceleration.py` | Release checks and encoder tests |
 | `web/` | Library, player, montage editor, language switch and settings |
 | `tools/Launcher.cs`, `tools/Desktop.cs` | Runtime setup, WebView2 window and tray controls |
 

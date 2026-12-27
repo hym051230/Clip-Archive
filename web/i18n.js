@@ -4,6 +4,63 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["上一帧（,）","Previous frame (,)"],
+    ["上一帧","Previous frame"],
+    ["下一帧（.）","Next frame (.)"],
+    ["下一帧","Next frame"],
+    ["播放速度","Playback speed"],
+    ["上一事件","Previous event"],
+    ["下一事件","Next event"],
+    ["定位事件","Jump to event"],
+    ["在播放位置添加事件","Add an event at the playhead"],
+    ["添加事件","Add event"],
+    ["节拍标记来源","Beat markers"],
+    ["原声节拍","Clip beats"],
+    ["合集配乐节拍","Music beats"],
+    ["隐藏节拍","Hide beats"],
+    ["识别与纠错","Review & edit"],
+    ["HUD 校准","Calibrate HUD"],
+    ["识别依据","Evidence"],
+    ["放大证据帧","Enlarge evidence frame"],
+    ["证据帧","Evidence frame"],
+    ["请提供事件列表。","Provide an event list."],
+    ["音轨无效。","Invalid audio track."],
+    ["时间轴事件","Events"],
+    ["＋ 添加事件","＋ Add event"],
+    ["恢复自动事件","Restore events"],
+    ["事件类型","Event type"],
+    ["时间（秒）","Time (s)"],
+    ["删除事件","Delete event"],
+    ["穿墙","Wallbang"],
+    ["远距","Long shot"],
+    ["穿墙候选","Possible wallbang"],
+    ["远距候选","Possible long shot"],
+    ["破甲","Armor break"],
+    ["换弹","Reload"],
+    ["拉扯","Reposition"],
+    ["团灭","Squad wipe"],
+    ["团灭候选","Possible squad wipe"],
+    ["ACE 候选","Possible ace"],
+    ["建议收藏","Suggested favorite"],
+    ["战利品列表","Loot list"],
+    ["战利品面板","Loot panel"],
+    ["物品栏或队伍面板","Inventory or squad screen"],
+    ["地图面板","Map screen"],
+    ["生命条低于约三分之一","Health bar below roughly one third"],
+    ["连续向前移动","Sustained forward movement"],
+    ["右上角出现敌人破甲提示","Enemy shield break in the upper right"],
+    ["同一武器弹匣耗空后重新装填","The same weapon was reloaded after its magazine ran dry"],
+    ["前压后连续回撤","Sustained retreat after a push"],
+    ["连续多帧出现 WON 回合胜利横幅","WON banner across consecutive frames"],
+    ["连续多帧出现 LOST 回合失败横幅","LOST banner across consecutive frames"],
+    ["按本人干员头像下方血条长度估算剩余百分比","Estimated from the health bar below your operator portrait"],
+    ["个人击杀提示下方出现爆头 +20 奖励","+20 headshot bonus beneath your kill notification"],
+    ["个人击杀后出现穿透 +10 奖励","+10 penetration bonus after your kill"],
+    ["事件列表无效。","Invalid event list."],
+    ["事件格式无效。","Invalid event format."],
+    ["请检查事件类型和时间。","Check the event type and time. Events must fall inside the clip."],
+    ["请检查画面时间。","Check the frame timestamp."],
+    ["无法读取这一帧。","This frame could not be decoded."],
     ["片段库","Library"],
     ["全部高光","All highlights"],
     ["我的收藏","Favorites"],
@@ -472,6 +529,9 @@
     if(!text || !/[\u4e00-\u9fff]/.test(text)) return text;
     if(messages.has(text)) return messages.get(text);
     let match;
+    if((match=text.match(/^1v([1-5]) 翻盘$/))) return '1v'+match[1]+' clutch';
+    if((match=text.match(/^顶部面板显示己方仅剩一人，对方剩 (\d+) 人$/))) return 'The HUD shows you alone against '+match[1]+' opponents';
+    if((match=text.match(/^(\d+) 帧右下角当前武器轮廓与弹药类型相符$/))) return 'Weapon silhouette and ammo type agree in '+match[1]+' frames';
     if((match=text.match(/^Clip Archive · 高光库 (v[\d.]+)$/))) return 'Clip Archive · Highlights '+match[1];
     if((match=text.match(/^(v[\d.]+)　·　开发者$/))) return match[1]+' · Built by';
     if((match=text.match(/^文字长度上限为 (\d+) 个字符$/))) return 'Use at most '+match[1]+' characters.';

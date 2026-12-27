@@ -53,7 +53,29 @@ def _legend(key: object) -> str:
     return names.get(name, name.replace("_", " ").title())
 
 
-_EVENT_TYPES = {"kill", "knockdown", "damage", "assist", "death", "victory"}
+_EVENT_TYPES = {"kill", "knockdown", "damage", "assist", "death", "victory",
+                "armor_break", "squad_wipe", "reload", "round_end"}
+_KINDS = {
+    "armorbreak": "armor_break", "shieldbreak": "armor_break", "squadwipe": "squad_wipe",
+    "roundend": "round_end", "wallbang": "penetration", "longrange": "longshot",
+}
+_KILL_FLAGS = {
+    "headshot": ("headshot", "isHeadshot"),
+    "penetration": ("penetration", "isPenetration", "wallbang", "isWallbang", "throughWall"),
+    "longshot": ("longshot", "isLongshot", "isLongRange"),
+}
+
+
+def _kill_traits(event):
+    # Never infer a distance from a score, a unitless number or a weapon name.
+    for kind, fields in _KILL_FLAGS.items():
+        if any(event.get(key) is True for key in fields):
+            yield kind
+    for key in ("distanceMeters", "killDistanceMeters"):
+        distance = event.get(key)
+        if _number(distance) and 30 <= distance <= 1000:
+            yield "longshot"
+            break
 
 
 def _number(value):
@@ -66,20 +88,24 @@ def _timed_events(duration, markers):
     if not _number(duration) or duration <= 0:
         return []
     events = []
-    headshots = set()
-    for kind, t in markers:
+    extras = {}
+    for kind, t, *source in markers:
         if not _number(t) or not 0 <= t < duration:
             continue
-        if kind == "headshot":
-            headshots.add(t)
+        kind = _KINDS.get(kind, kind)
+        if kind in _KILL_FLAGS:
+            extras.setdefault(t, set()).add(kind)
         elif kind in _EVENT_TYPES:
-            events.append({"kind": kind, "t": float(t)})
+            event = {"kind": kind, "t": float(t)}
+            # Same-tick multikills can have different per-kill flags.
+            if kind == "kill" and source:
+                event.update(dict.fromkeys(_kill_traits(source[0]), True))
+            events.append(event)
     for event in events:
         # A headshot alone is not necessarily a kill. Only credit an explicit
         # companion marker at the same time and never count the kill twice.
-        if event["kind"] == "kill" and event["t"] in headshots:
-            event["headshot"] = True
-            headshots.discard(event["t"])
+        if event["kind"] == "kill":
+            event.update(dict.fromkeys(extras.pop(event["t"], ()), True))
     return sorted(events, key=lambda event: event["t"])
 
 
@@ -94,9 +120,7 @@ def _outplayed_events(clip: dict) -> list:
         if not _number(event.get("time")):
             continue
         kind, t = event["type"].casefold(), event["time"] / 1000
-        markers.append((kind, t))
-        if kind == "kill" and (event.get("headshot") is True or event.get("isHeadshot") is True):
-            markers.append(("headshot", t))
+        markers.append((kind, t, event))
     return _timed_events(end - start, markers)
 
 

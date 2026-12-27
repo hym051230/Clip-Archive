@@ -7,9 +7,11 @@ similarities, not probabilities. Unsupported HUD layouts can yield no result.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import logging
+import sqlite3
 from pathlib import Path
 import subprocess
 from typing import Callable
@@ -36,12 +38,12 @@ def _label(clip, field):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _references(clips):
+def _references(clips, priority=()):
     """Stratify each game. A selected clip can provide both labels."""
     for game, (operators, maps, maximum) in _BUDGET.items():
         pools = {field: defaultdict(list) for field in _FIELDS}
         seen = set()
-        for clip in sorted(clips, key=lambda c: c["id"]):
+        for clip in sorted(clips, key=lambda c: (c["id"] not in priority, c["id"])):
             if clip["game"] != game or clip.get("duration", 0) < 2:
                 continue
             group = clip.get("duplicate") or clip["id"]
@@ -55,7 +57,7 @@ def _references(clips):
         counts = Counter()
         selected = set()
         for field, target in zip(_FIELDS, (operators, maps)):
-            groups = sorted(pools[field].items(), key=lambda item: -len(item[1]))
+            groups = sorted(pools[field].items(), key=lambda item: (item[1][0]["id"] not in priority, -len(item[1])))
             for n in range(1, target + 1):
                 for label, pool in groups:
                     if counts[field, label] >= n or len(selected) >= maximum:
@@ -102,6 +104,8 @@ def _features(game, frame):
 
 def _key(clip):
     signature = (_CACHE_VERSION, clip["game"], clip["id"], clip.get("mtime"), clip.get("size"))
+    if clip.get("_hud"):
+        signature += (clip["_hud"],)
     return sha256(repr(signature).encode()).hexdigest()
 
 
@@ -117,7 +121,7 @@ def _extract(clip):
         pass
     # Standalone decoder fallback, with the same layout selection as queries.
     rows = []
-    normalizer = HudNormalizer(clip["game"])
+    normalizer = HudNormalizer(clip["game"], clip.get("_hud"))
     for fraction in (0.18, 0.78):
         command = [
             imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
@@ -239,7 +243,7 @@ class _Bank:
             auto = unanimous and len({h[4] for h in strong}) >= 2
         auto = auto and np.any((self.labels != label) & (self.groups != group))
         return {"value": label, "score": round(min(1., score), 3), "auto": bool(auto),
-                "reason": f"{n} 帧{cue}与本地已标注录像相似"}
+                "sampleIndex": best[0][3], "reason": f"{n} 帧{cue}与本地已标注录像相似"}
 
 
 def _portrait_vectors(patches):
@@ -274,7 +278,7 @@ class _PortraitBank(_Bank):
         group = clip.get("duplicate") or clip["id"]
         eligible = self.groups != group
         votes = []
-        for frame in frames:
+        for index, frame in enumerate(frames):
             queries = _portrait_queries(frame)
             if queries is None:
                 continue
@@ -297,7 +301,7 @@ class _PortraitBank(_Bank):
             others = sum(len(s) for k, s in support.items() if k != label)
             consensus = score >= .93 and others and sources >= 4 * others
             if margin >= .10 or consensus:
-                votes.append((label, score, sources))
+                votes.append((label, score, sources, index))
         if not votes:
             return None
         label, n = Counter(v[0] for v in votes).most_common(1)[0]
@@ -309,6 +313,7 @@ class _PortraitBank(_Bank):
         auto = (confirmed >= 2 and n == len(votes) and n * 2 >= len(frames)
                 and np.any(eligible & (self.labels != label)))
         return {"value": label, "score": round(min(1., score), 3), "auto": bool(auto),
+                "sampleIndex": max(matches, key=lambda v:v[1])[3],
                 "reason": f"{n} 帧左下角本人头像与本地已标注录像相似"}
 
 
@@ -320,7 +325,19 @@ class Recognizer:
     def train(self, clips: list[dict], progress: Callable[[float], None]):
         """Refresh cached references. A raising callback cancels the update."""
         progress(0.0)
-        refs = list(_references(clips))
+        priority = set()
+        # A corrected character or map should enter the next reference sample
+        # even when the class already has many imported labels.
+        path = self.cache.parent / "archive.sqlite3"
+        if path.is_file():
+            try:
+                with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+                    priority = {r[0] for r in db.execute(
+                        """SELECT id FROM clips WHERE active=1
+                           AND (edits LIKE '%"character"%' OR edits LIKE '%"map"%')""")}
+            except sqlite3.Error:
+                pass
+        refs = list(_references(clips, priority))
         features = _read_cache(self.cache, refs)
         missing = [c for c in refs if _key(c) not in features]
         # Bounded batches let cancellation stop before the next pair of files.
@@ -368,10 +385,11 @@ class Recognizer:
         game = clip["game"]
         if game not in _BUDGET or not frames:
             return {}
-        unique = []
-        for frame in frames:
+        unique, indexes = [], []
+        for index, frame in enumerate(frames):
             if not any(np.array_equal(frame, seen) for seen in unique):
                 unique.append(frame)
+                indexes.append(index)
         samples = [_features(game, frame) for frame in unique]
         banks = self.banks
         result = {}
@@ -384,5 +402,7 @@ class Recognizer:
             else:
                 suggestion = bank.match(clip, [row[i] for row in samples], field)
             if suggestion:
+                if "sampleIndex" in suggestion:
+                    suggestion["sampleIndex"] = indexes[suggestion["sampleIndex"]]
                 result[field] = suggestion
         return result

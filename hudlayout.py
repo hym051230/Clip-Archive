@@ -6,7 +6,9 @@ same size icons anchored to narrower edges. Compare visible HUD landmarks
 instead of assuming a particular game configuration from the container.
 """
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -59,6 +61,7 @@ class Layout:
     rect: tuple
     width: int = 960
     inset: bool = False
+    damage: tuple | None = field(default=None, compare=False)
 
     def right_region(self, x0, y0, x1, y1):
         """Map an upper-right 1920x1080 reference box to original luma pixels."""
@@ -140,8 +143,9 @@ def _siege(frame):
 class HudNormalizer:
     """One instance per recording. Freeze a reliable layout to avoid jitter."""
 
-    def __init__(self, game):
+    def __init__(self, game, profile=None):
         self.game = game
+        self.profile = profile
         self.layout = None
         self._hits = 0
         self._shape = None
@@ -179,6 +183,12 @@ class HudNormalizer:
             return _project(base, self.layout.width, self.layout.inset, self.game, source)
         else:
             self._hits = 0
+            # Without reliable landmarks (e.g. a map or loading screen),
+            # start from the visible picture, not a guessed 16:9 stretch.
+            # Keep looking on later frames so a strong HUD can override it.
+            if score == 0 and 600 <= width <= 2048 and abs(width-960) > 8:
+                layout = Layout(rect, width)
+                result = _project(base, width, False, self.game, source)
         self.layout = layout
         return result
 
@@ -207,4 +217,8 @@ class HudNormalizer:
             source = base = image[top:bottom, left:right]
             if base.shape[:2] != (540, 960):
                 base = cv2.resize(base, (960, 540), interpolation=cv2.INTER_LINEAR)
-        return self._choose(base, self._rect, source)
+        canvas = self._choose(base, self._rect, source)
+        if self.profile:
+            from calibration import calibrated
+            canvas, self.layout = calibrated(self.game, self.layout, image, canvas, self.profile)
+        return canvas

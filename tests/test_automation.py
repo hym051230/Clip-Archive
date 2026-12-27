@@ -9,12 +9,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from archive import Archive
-from autoclip import AnalysisQueue
+from autoclip import AnalysisQueue, hud_labels, reconcile, selected_kills, suggestions
 from automation import Automation, _game_name
 
 
 def result():
-    return {"complete": True, "editVersion": 3, "labels": {}, "events": [
+    return {"complete": True, "editVersion": 4, "labels": {}, "events": [
         {"kind": "kill", "t": 7., "score": .98}]}
 
 
@@ -44,6 +44,7 @@ class AutomationTests(unittest.TestCase):
         self.media.export.return_value = self.folder / "highlight.mp4"
         self.queue = AnalysisQueue(self.archive, self.data, Mock())
         self.queue.recognizer.train = Mock()
+        self.queue.recognizer.predict = Mock(return_value={})
         self.bot = self.create()
         self.bot.scanned()
 
@@ -267,6 +268,214 @@ class AutomationTests(unittest.TestCase):
             self.queue.set_game(False)
             self.assertTrue(done.wait(2))
             analyze.assert_called_once()
+
+    def test_automatic_pause_restart_and_completed_version(self):
+        self.bot.configure({"autoClip": True})
+        clip = self.add(markers=True)
+        self.bot.scanned()
+        self.bot.control({"lane": "automatic", "action": "pause"})
+        self.bot.control({"action": "mode", "mode": "balanced"})
+        self.bot.close()
+        self.bot = self.create()
+        summary = self.bot.queue_status()
+        self.assertTrue(summary["automatic"]["paused"])
+        self.assertEqual(summary["automatic"]["pending"], 1)
+        self.assertEqual(summary["mode"], "balanced")
+        self.run_next()
+        self.media.export.assert_not_called()
+        self.bot.control({"lane": "automatic", "action": "resume"})
+        self.run_next()
+        self.media.export.assert_called_once()
+        self.bot.close()
+        self.bot = self.create()
+        # Model a disconnected drive: an already exported version must not
+        # be admitted even if it appears newer than the start boundary.
+        self.bot.scanned()
+        self.bot.seen.discard(clip["id"])
+        self.bot.scanned()
+        self.assertFalse(self.bot.pending)
+        self.assertEqual(self.bot.status()["last"], "highlight.mp4")
+
+    def test_recording_markers_must_also_be_stable(self):
+        self.bot.configure({"autoClip": True})
+        clip = self.add()
+        self.bot.scanned()
+        key = clip["id"]
+        self.assertFalse(self.bot.pending[key].stable)
+        self.metadata[clip["path"].casefold()] = {"events": [{"kind": "kill", "t": 6}]}
+        self.clock.return_value = self.now + 30
+        self.archive.scan()
+        self.bot.scanned()
+        self.assertFalse(self.bot.pending[key].stable)
+        self.clock.return_value += 11
+        self.bot.scanned()
+        self.assertTrue(self.bot.pending[key].stable)
+
+    def test_low_disk_then_retry_one_after_restart(self):
+        self.bot.configure({"autoClip": True})
+        clip = self.add(markers=True)
+        with patch("queue_store.shutil.disk_usage", return_value=Mock(free=128*1024**2)):
+            self.run_next()
+        self.media.export.assert_not_called()
+        self.bot.close()
+        self.bot = self.create()
+        row = self.bot.queue_status()["automatic"]["rows"][0]
+        self.assertEqual(row["error"], "space")
+        self.bot.control({"lane": "automatic", "action": "retry", "ticket": clip["id"]})
+        self.run_next()
+        self.media.export.assert_called_once()
+        self.assertFalse(self.bot.failed)
+
+    def test_cancel_while_exporting_leaves_other_job(self):
+        self.bot.configure({"autoClip": True})
+        self.add("one", markers=True)
+        self.add("two", markers=True)
+        self.bot.scanned()
+        key = next(iter(self.bot.pending))
+
+        def cancel_export(*args, cancel, **kwargs):
+            self.bot.control({"lane": "automatic", "action": "cancel", "ticket": key})
+            self.assertTrue(cancel())
+            raise InterruptedError
+
+        self.media.export.side_effect = cancel_export
+        self.bot._run(self.bot.pending[key])
+        self.bot.close()
+        self.bot = self.create()
+        self.assertEqual(len(self.bot.pending), 1)
+        self.assertNotIn(key, self.bot.pending)
+        self.media.export.side_effect = None
+        self.run_next()
+        self.assertEqual(self.bot.queue_status()["automatic"]["done"], 1)
+
+    def _reopen_batch(self):
+        queue = AnalysisQueue(self.archive, self.data, Mock())
+        queue.recognizer.train = Mock()
+        queue.recognizer.predict = Mock(return_value={})
+        return queue
+
+    def test_shutdown_resumes_only_unfinished_tasks(self):
+        self.add("one")
+        self.add("two")
+        calls = []
+
+        def analyze(clip, model, progress):
+            calls.append(clip["id"])
+            if len(calls) == 2:
+                self.queue.close()
+                progress(.25)
+            return result()
+
+        with patch("autoclip.keyframes", return_value=[object()]), patch(
+                "autoclip.analyze", side_effect=analyze):
+            self.queue.start(index_all=True)
+            self.queue.worker.join(timeout=4)
+            self.assertEqual(self.queue.status()["state"], "paused")
+            queue = self._reopen_batch()
+            self.assertFalse(queue.queue_status()["paused"])
+            queue.restore()
+            queue.worker.join(timeout=4)
+            self.assertEqual(queue.status()["state"], "done")
+            self.assertEqual(queue.status()["done"], queue.status()["total"])
+            self.assertEqual(calls, [calls[0], calls[1], calls[1]])
+            self.assertNotEqual(calls[0], calls[1])
+            self.assertFalse(self._reopen_batch().queue_status()["active"])
+
+    def test_manual_pause_survives_restart_and_single_cancellation(self):
+        self.add("one")
+        self.add("two")
+
+        def pause(*args):
+            self.queue.pause()
+            return result()
+
+        with patch("autoclip.keyframes", return_value=[object()]), patch("autoclip.analyze", side_effect=pause):
+            self.queue.start(index_all=True)
+            self.queue.worker.join(timeout=4)
+        queue = self._reopen_batch()
+        queue.restore()
+        self.assertIsNone(queue.worker)
+        status = queue.queue_status()
+        self.assertTrue(status["paused"])
+        self.assertEqual(status["pending"], 2)
+        queue.control("cancel", status["rows"][0]["ticket"])
+        queue = self._reopen_batch()
+        self.assertTrue(queue.queue_status()["paused"])
+        with patch("autoclip.analyze", return_value=result()) as analyze:
+            queue.control("resume")
+            queue.worker.join(timeout=4)
+            analyze.assert_called_once()
+            self.assertEqual(queue.status()["state"], "done")
+
+    def test_failed_batch_item_retries_independently(self):
+        clip = self.add()
+        with patch("autoclip.keyframes", return_value=[object()]), patch(
+                "autoclip.analyze", side_effect=ValueError), self.assertLogs(level="ERROR"):
+            self.queue.start(index_all=True)
+            self.queue.worker.join(timeout=4)
+        queue = self._reopen_batch()
+        row = queue.queue_status()["rows"][0]
+        self.assertEqual(row["error"], "source")
+        with patch("autoclip.analyze", return_value=result()) as analyze:
+            queue.control("retry", row["ticket"])
+            queue.worker.join(timeout=4)
+            analyze.assert_called_once()
+        self.assertTrue(self.archive.get(clip["id"])["indexedCombat"])
+        self.assertFalse(self._reopen_batch().queue_status()["rows"])
+
+    def test_bad_task_requests_rejected(self):
+        for body in (None, {}, [], {"action": "mode", "mode": []},
+                     {"lane": "batch", "action": "retry", "ticket": "unknown"},
+                     {"lane": "automatic", "action": "cancel", "ticket": []}):
+            with self.assertRaises(ValueError):
+                self.bot.control(body)
+
+    def test_manual_timeline_overrides_recording_and_visual_events(self):
+        clip = self.add(markers=True)
+        clip["eventEdits"] = [{"kind": "kill", "t": 12.}]
+        self.assertEqual(selected_kills(clip, result(), 0., 10.), 0)
+        self.assertEqual(selected_kills(clip, result(), 11., 14.), 1)
+        hits, warnings = reconcile(clip, result()["events"])
+        self.assertEqual([e["origin"] for e in hits], ["manual"])
+        self.assertEqual(warnings, [])
+        clip["eventEdits"] = []
+        self.assertFalse(suggestions(clip, result())["cuts"])
+
+    def test_reanalyze_then_restore_automatic_timing(self):
+        clip = self.add()
+        cleared = self.archive.correct_events(clip, [])
+        event = dict(kind="kill", score=.98, t=7., reason="HUD")
+        with patch("autoclip.samples", return_value=(x for x in ())), \
+                patch("autoclip.ApexDetector") as detector:
+            detector.return_value.events.return_value = [event]
+            payload = self.queue._full(cleared, lambda v: None)
+        self.archive.save_analysis(cleared, payload)
+        self.assertIsNone(self.archive.get(clip["id"])["rating"])
+        restored = self.archive.correct_events(cleared, None)
+        self.assertEqual(restored["kills"], 1)
+        self.assertGreater(restored["rating"], 0)
+
+    def test_evidence_uses_original_sample_timestamps_only(self):
+        model = Mock()
+        model.predict.return_value = {"character": {"sampleIndex": 1}, "map": {"value": "Olympus"}}
+        labels = hud_labels({"game": "r6"}, model, [object(), object()], [4.25, 14.5])
+        self.assertEqual(labels["character"], {"t": 14.5})
+        self.assertNotIn("t", labels["map"])
+
+    def test_armor_break_preserves_opening_with_recorder_hits(self):
+        clip = self.add(markers=True)
+        evidence = result()
+        evidence["events"] = [{"kind": "armor_break", "t": 2., "score": .7}]
+        plan = suggestions(clip, evidence)
+        self.assertEqual(plan["events"][0]["kind"], "armor_break")
+        self.assertFalse(any("起手伤害" in message for message in plan["warnings"]))
+
+    def test_siege_matched_kill_preserves_both_rewards(self):
+        clip = dict(game="r6", source="Medal", duration=15., events=[{"kind": "kill", "t": 5.}])
+        hits, _ = reconcile(clip, [dict(kind="kill", t=5.1, score=.98, headshot=True, penetration=True)])
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(hits[0]["headshot"])
+        self.assertTrue(hits[0]["penetration"])
 
     def test_windows_game_process_names(self):
         for name in ("R5Apex.exe", "r5apex_dx12.EXE"):

@@ -140,6 +140,44 @@ class HTTPTests(unittest.TestCase):
         self.request("/api/settings", {"autoClip": False}, headers={"Origin": "https://example.invalid"},
                      expected=403)
 
+    def test_frame_waveform_and_timeline_corrections(self):
+        key = self.clip_id
+        stats = self.api(f"/timeline/{key}?audio=0")
+        self.assertAlmostEqual(stats["fps"], 30, delta=.05)
+        self.assertGreater(len(stats["peaks"]), 100)
+        self.assertEqual(max(stats["peaks"]), 1)
+        self.assertEqual(self.api(f"/timeline/{key}?audio=-1")["peaks"], [])
+        headers, frame = self.request(f"/frame/{key}?t=1.5")
+        self.assertEqual(headers.get_content_type(), "image/jpeg")
+        self.assertEqual(frame[:2], bytes((255,216)))
+        self.request(f"/frame/{key}?t=nan", expected=400)
+        self.request(f"/frame/{key}?t=-1", expected=400)
+        self.request("/api/events", {"id":key,"events":[dict(kind="kill",t=99)]},expected=400)
+        marks = [dict(kind="kill", t=1.3, headshot=True),dict(kind="damage", t=.4)]
+        clip = self.api("/api/events", {"id":key,"events":marks})
+        self.assertEqual(clip["kills"],1)
+        cuts = self.api("/api/cuts", {"id":key})
+        self.assertTrue(cuts["cuts"])
+        self.assertEqual([e["origin"] for e in cuts["events"]], ["manual","manual"])
+        self.assertEqual(cuts["evidence"][-1]["t"],1.3)
+        self.assertTrue(cuts["events"][-1]["headshot"])
+        self.assertIsNone(self.api("/api/events", {"id":key,"events":None})["eventEdits"])
+        self.assertEqual(self.api("/api/cuts", {"id":key})["events"],[])
+
+    def test_hud_profiles_and_task_controls(self):
+        key = self.clip_id
+        info = self.api("/api/hud",dict(id=key,t=.55))
+        self.assertEqual((info["width"], info["height"]), (320,180))
+        data = dict(id=key,action="save",boxes=info["presets"]["4:3"],scope="format",name="Stretch")
+        record = self.api("/api/hud", data)
+        self.assertEqual(record["active"],record["default"])
+        self.assertNotIn("_hud",self.api("/api/library")["clips"][0])
+        self.request("/api/hud",dict(data,name=""),expected=400)
+        self.request("/api/hud",dict(data,boxes={}),expected=400)
+        self.request("/api/queue")
+        self.request("/api/queue",dict(action="mode",mode="low"))
+        self.request("/api/queue",dict(action="mode",mode="other"),expected=400)
+
     def test_library_and_media(self):
         library = self.api("/api/library")
         self.assertEqual(library["roots"], [str(self.root)])
@@ -168,7 +206,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "0.5.0")
+        self.assertEqual(self.api("/api/status")["version"], "0.6.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

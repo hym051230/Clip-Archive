@@ -20,7 +20,7 @@ def samples(clip, fps=4, observe=None, *, background=False):
         raise ValueError("无法读取录像时长。")
     count = 0
     threads = 2 if background else 6
-    normalizer = HudNormalizer(clip.get("game"))
+    normalizer = HudNormalizer(clip.get("game"), clip.get("_hud"))
     try:
         with av.open(clip["path"], options={"protocol_whitelist": "file"}) as container:
             stream = container.streams.video[0]
@@ -75,14 +75,14 @@ def samples(clip, fps=4, observe=None, *, background=False):
                 p.kill()
 
 
-def keyframes(clip, fractions=(.16, .39, .62, .84)):
+def keyframes(clip, fractions=(.16, .39, .62, .84), timestamps=None):
     """Seek directly to distant keyframes for a quick first pass over the library."""
     with av.open(clip["path"], options={"protocol_whitelist": "file"}) as container:
         stream = container.streams.video[0]
         stream.codec_context.thread_count = 2
         stream.codec_context.skip_frame = "NONKEY"
         seen = set()
-        normalizer = HudNormalizer(clip.get("game"))
+        normalizer = HudNormalizer(clip.get("game"), clip.get("_hud"))
         for fraction in fractions:
             pos = int(clip["duration"] * fraction / stream.time_base) + (stream.start_time or 0)
             container.seek(pos, stream=stream)
@@ -90,4 +90,6 @@ def keyframes(clip, fractions=(.16, .39, .62, .84)):
             if frame is None or frame.pts in seen:
                 continue
             seen.add(frame.pts)
+            if timestamps is not None:
+                timestamps.append(max(0., float((frame.pts - (stream.start_time or 0)) * stream.time_base)))
             yield normalizer.normalize(frame)

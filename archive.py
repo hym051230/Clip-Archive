@@ -185,11 +185,12 @@ def _validate(fields):
 ANALYSIS_VERSION = 1
 
 _SELECT = f"""
-    SELECT c.*, a.result AS analysis, CASE WHEN c.digest IS NOT NULL AND EXISTS (
+    SELECT c.*, a.result AS analysis, e.events AS corrected_events, CASE WHEN c.digest IS NOT NULL AND EXISTS (
         SELECT 1 FROM clips d WHERE d.digest=c.digest AND d.active=1 AND d.id<>c.id
     ) THEN c.digest ELSE '' END AS duplicate
     FROM clips c LEFT JOIN analyses a ON a.id = c.id AND a.modified = c.modified
       AND a.size = c.size AND a.version = {ANALYSIS_VERSION}
+    LEFT JOIN event_corrections e ON e.id=c.id AND e.modified=c.modified AND e.size=c.size
     WHERE c.active=1
 """
 
@@ -203,7 +204,7 @@ def _read_analysis(row):
     return data
 
 
-def _clip(row):
+def _clip(row, *, automatic=False):
     imported = json.loads(row["imported"])
     edits = json.loads(row["edits"])
     result = {
@@ -229,9 +230,11 @@ def _clip(row):
     if row["analysis"]:
         analysis = _read_analysis(row)
         result["hudChecked"] = bool(analysis.get("hudVersion"))
-        result["indexedCombat"] = analysis.get("editVersion", 0) >= 3 and analysis.get("complete", False)
+        result["indexedCombat"] = analysis.get("editVersion", 0) >= 4 and analysis.get("complete", False)
         result["analyzed"] = analysis.get("complete", False)
         result["rating"] = analysis.get("rating")
+        if not automatic and row["corrected_events"] is not None:
+            analysis["labels"].pop("kills", None)
         for key, label in analysis["labels"].items():
             if key in edits or result[key] not in ("", None):
                 continue
@@ -239,8 +242,19 @@ def _clip(row):
                 result["pending"] = True
                 continue
             result["vision"][key] = result[key] = label["value"]
-    if result["events"] and not result["analyzed"]:
-        suggestions = plan(result["game"], result["duration"], result["events"])
+    if not automatic and row["corrected_events"] is not None:
+        events = json.loads(row["corrected_events"])
+        result["eventEdits"] = events
+        result["events"] = events
+        if not result["killsEdited"]:
+            result["kills"] = sum(e["kind"] == "kill" for e in events)
+            result["vision"].pop("kills", None)
+        analysis = dict(analysis, events=events)
+    if "eventEdits" in result or (result["events"] and not result["analyzed"]):
+        marks = result["events"]
+        if "eventEdits" in result:
+            marks = [dict(e, origin="manual") for e in marks]
+        suggestions = plan(result["game"], result["duration"], marks, intel=analysis.get("intel", []))
         result["rating"] = max((cut["rating"] for cut in suggestions), default=None)
     enrich(result, analysis)
     return result
@@ -248,14 +262,19 @@ def _clip(row):
 
 class Archive:
     def __init__(self, data_dir: Path):
+        from calibration import Profiles
         data_dir = Path(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
+        self.profiles = Profiles(data_dir)
         self._file = data_dir / "archive.sqlite3"
         self._scan_lock = threading.Lock()
         with closing(self._connect()) as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE IF NOT EXISTS event_corrections (
+                    id TEXT PRIMARY KEY, modified INTEGER, size INTEGER, events TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS analyses (
                     id TEXT PRIMARY KEY, modified INTEGER, size INTEGER, version INTEGER, result TEXT
                 );
@@ -365,7 +384,7 @@ class Archive:
 
     def clips(self) -> list[dict]:
         with closing(self._connect()) as db:
-            return [_clip(r) for r in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id")]
+            return [self.profiles.attach(_clip(r)) for r in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id")]
 
     def recording_versions(self):
         """Lightweight watch list, without loading labels or decoding analysis JSON."""
@@ -373,10 +392,25 @@ class Archive:
             return {row["id"]: (row["modified"] / 1e9, row["size"]) for row in db.execute(
                 "SELECT id,modified,size FROM clips WHERE active=1 AND duration>0")}
 
-    def get(self, clip_id: str):
+    def get(self, clip_id: str, *, automatic=False):
         with closing(self._connect()) as db:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
-            return _clip(row) if row else None
+            return self.profiles.attach(_clip(row, automatic=automatic)) if row else None
+
+    def correct_events(self, clip: dict, events):
+        from timeline import clean_events
+        values = clean_events(events, clip["duration"])
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT modified,size FROM clips WHERE active=1 AND id=?", (clip["id"],)).fetchone()
+            if not row or (row[0]/1e9, row[1]) != (clip["mtime"], clip["size"]):
+                raise ValueError("录像已更改，请重新扫描。")
+            if values is None:
+                db.execute("DELETE FROM event_corrections WHERE id=?", (clip["id"],))
+            else:
+                db.execute("INSERT OR REPLACE INTO event_corrections VALUES(?,?,?,?)",
+                           (clip["id"], row[0], row[1], json.dumps(values, allow_nan=False)))
+        return self.get(clip["id"])
 
     def analysis(self, clip_id: str):
         with closing(self._connect()) as db:
@@ -385,6 +419,8 @@ class Archive:
                 return None
             analysis = _read_analysis(row)
             manual = json.loads(row["edits"])
+            if row["corrected_events"] is not None:
+                analysis["labels"].pop("kills", None)
             for key in manual:
                 analysis["labels"].pop(key, None)
             return analysis
@@ -421,7 +457,7 @@ class Archive:
             edits = json.loads(row[0])
             edits.update(changes)
             db.execute("UPDATE clips SET edits=? WHERE id=?", (json.dumps(edits), clip_id))
-            return _clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone())
+            return self.profiles.attach(_clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()))
 
     def dedupe(self) -> None:
         # Only read bytes for equal-size candidates. Hold no lock during hashing.

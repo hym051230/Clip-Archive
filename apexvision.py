@@ -50,6 +50,36 @@ def _notices(frame):
     return hits
 
 
+def _armor_break(frame):
+    """Match the Chinese enemy-shield line, not arbitrary orange ping text."""
+    # Seven pale characters ending in a short horizontal dash, followed by
+    # an orange legend name. The feed is right-aligned and slides in rows.
+    for y in range(79, 140, 12):
+        color = frame[y:y+8, 870:895].astype(np.int16)
+        amber = ((color[..., 2] - color[..., 0] > 32)
+                 & (color[..., 2] - color[..., 1] > 18) & (color[..., 2] > 105))
+        if amber.sum() < 30:
+            continue
+        for length in (2, 3, 4, 5):
+            x = round(814 - length * 10.5)
+            row = frame[y:y+8, x:x+81].min(2).astype(np.float32)
+            dash = row[:, 74:]
+            if dash[4:6].mean() - dash[[0, 1, 2, 7]].mean() < 13:
+                continue
+            background = frame[[y-1, y+9], x:x+81].min(2).mean(0)
+            ink = row - background
+            blocks = ink[:, :72].reshape(8, 6, 12).mean((0, 2))
+            if blocks.min() < 12 or blocks.mean() < 24:
+                continue
+            # The second glyph (人) has a narrow stem and two feet.
+            stem = ink[1:4, 14:17].mean()
+            gap = ink[1:4, [11, 12, 18, 19]].mean()
+            feet = ink[5:7, [12, 13, 17, 18]].mean()
+            if stem - gap > 25 and feet - gap > 14 and ink[5:7, 15].mean() < stem - 12:
+                return True
+    return False
+
+
 def _damage_signature(frame):
     # Read changes in the damage digits, not in the neighbouring RP or kill counters.
     # Ignore nonstandard overlays and red spectating/death banners.
@@ -76,9 +106,18 @@ class ApexDetector:
         self._previous = None
         self._stable = None
         self._last_damage = -10.
+        self._shield = -10.
+        self._last_break = -10.
 
     def feed(self, t, frame):
         self._counter.feed(t, frame)
+        if _armor_break(frame):
+            if t - self._shield <= .55 and t - self._last_break > 1.25:
+                self._found.append({"kind": "armor_break", "t": round(self._shield, 3),
+                                    "score": .86, "reason": "右上角出现敌人破甲提示"})
+            if t - self._shield <= .55:
+                self._last_break = t
+            self._shield = t
         notices = _notices(frame)
         self._recent = [(at, items) for at, items in self._recent if t-at <= 1.55]
         self._recent.append((t, notices))
@@ -104,14 +143,14 @@ class ApexDetector:
             return
         previous = self._previous
         self._previous = (t, sig)
-        if previous is None or float(previous[1] @ sig) < .87:
+        if previous is None or t - previous[0] > .55 or float(previous[1] @ sig) < .87:
             return
         stable = self._stable
         self._stable = (t, sig)
         if stable is None:
             # In BR the panel appears after the first damage. Exclude the clip's
             # opening frames where an already visible total is not evidence.
-            if t < 2 or t > 45:
+            if t < 2:
                 return
             score = .58
         elif t-stable[0] > 5 or float(stable[1] @ sig) >= .79:

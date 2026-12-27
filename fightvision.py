@@ -51,7 +51,31 @@ def _low_health(frame):
 _CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 10, 0.1)
 
 
-def _advance(previous, current):
+def _magazine(frame):
+    """Read empty vs replenished, not the caliber, ammo pool or gun name."""
+    box = frame[497:508, 865:889].min(axis=2).astype(np.float32)
+    if box.max() < 185 or box.std() < 24:
+        return None
+    glyph = box[:, -11:]
+    ink = glyph > max(155, (glyph.min() + glyph.max()) * .5)
+    if not .15 <= ink.mean() <= .88:
+        return None
+    # The empty magazine shows one illuminated slashed zero. Ignore the
+    # faint leading zero. A reload has to light up a second digit.
+    if (box[:, :11] > 168).sum() >= 17:
+        empty = False
+    elif (min(ink[0, 2:9].mean(), ink[9, 2:9].mean(), ink[1:9, 1].mean(),
+              ink[1:9, 9].mean()) >= .7 and ink[4:7, 4:7].mean() > .4
+          and ink[1:4, 6:8].mean() < .35 and ink[7:9, 3:5].mean() < .35):
+        empty = True
+    else:
+        return None
+    gun = cv2.cvtColor(frame[492:511, 768:856], cv2.COLOR_BGR2GRAY)
+    if gun.std() >= 23:
+        return empty, gun
+
+
+def _motion(previous, current):
     """Check outward optical flow on both sides of a small central view.
 
     Uniform camera turns and strafes are not forward motion. Exclude the
@@ -72,15 +96,16 @@ def _advance(previous, current):
     if min(left.sum(), right.sum()) < 4:
         return False
     dx = np.median(flow[right, 0]) - np.median(flow[left, 0])
-    if not 3.5 < dx < 38:
+    if not 3.5 < abs(dx) < 38:
         return False
     # Compare displacement with the radial direction after removing translation.
     centered = origins - np.median(origins, axis=0)
     relative = flow - np.median(flow, axis=0)
-    radial = np.sum(relative * centered, axis=1)
+    direction = 1 if dx > 0 else -1
+    radial = direction * np.sum(relative * centered, axis=1)
     radius = np.linalg.norm(centered, axis=1)
     consistent = radial > radius * np.maximum(1.0, np.linalg.norm(relative, axis=1) * 0.55)
-    return consistent.mean() > 0.47 and np.count_nonzero(consistent) >= 10
+    return direction if consistent.mean() > 0.47 and np.count_nonzero(consistent) >= 10 else 0
 
 
 class FightDetector:
@@ -93,6 +118,9 @@ class FightDetector:
         self._time = -10.0
         self._pending = {}
         self._last = {}
+        self._empty = None
+        self._advanced = -10.
+        self._panel = None
 
     def _observe(self, kind, t, reason, score, onset=None):
         # Require two observations. Suppress repeats while a panel stays open
@@ -108,8 +136,13 @@ class FightDetector:
                 return
             event = {"kind": kind, "t": round(self._pending.pop(kind), 3),
                      "score": score, "reason": reason}
-            if reason == "地图面板":
-                event["panel"] = "map"
+            if kind == "menu":
+                event["panel"] = {"地图面板": "map", "物品栏或队伍面板": "inventory",
+                                  "战利品列表": "loot"}.get(reason, "unknown")
+            if kind == "push":
+                self._advanced = t
+            if kind == "reload":
+                self._empty = None
             self._events.append(event)
 
     def feed(self, t, frame):
@@ -117,20 +150,43 @@ class FightDetector:
             return
         menu = _menu(frame)
         if menu:
+            if menu[0] != self._panel:
+                self._last.pop("menu", None)
+                self._panel = menu[0]
             self._observe("menu", t, *menu)
             self._view = None
-            for kind in ("push", "low_health"):
+            self._empty = None
+            self._advanced = -10.
+            for kind in ("push", "low_health", "reposition", "reload"):
                 self._last.pop(kind, None)
                 self._pending.pop(kind, None)
             return
         if _low_health(frame):
             self._observe("low_health", t, "生命条低于约三分之一", 0.88)
+        mag = _magazine(frame)
+        if mag:
+            empty, gun = mag
+            if empty:
+                if self._empty is None or t - self._empty[1] > .55:
+                    self._empty = (t, t, gun)
+                else:
+                    self._empty = self._empty[0], t, gun
+            elif self._empty:
+                onset, last, shape = self._empty
+                if (last > onset and .4 <= t - onset <= 4.5
+                        and cv2.matchTemplate(shape, gun, cv2.TM_CCOEFF_NORMED)[0, 0] >= .82):
+                    self._observe("reload", t, "同一武器弹匣耗空后重新装填", .85, onset)
+                else:
+                    self._empty = None
         # A 168×84 motion view is enough for relative movement at 4 fps.
         view = cv2.resize(frame[60:480, 60:900], (168, 84), interpolation=cv2.INTER_AREA)
         view = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
-        if (self._view is not None and 0 < t - self._time <= 0.55
-                and _advance(self._view, view)):
-            self._observe("push", t, "连续向前移动", 0.76, self._time)
+        if self._view is not None and 0 < t - self._time <= 0.55:
+            direction = _motion(self._view, view)
+            if direction == 1:
+                self._observe("push", t, "连续向前移动", 0.76, self._time)
+            elif direction == -1 and t - self._advanced < 7:
+                self._observe("reposition", t, "前压后连续回撤", .76, self._time)
         self._view, self._time = view, t
 
     def events(self):

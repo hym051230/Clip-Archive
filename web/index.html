@@ -3,14 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v0.5.0</title>
+<title>Clip Archive · 高光库 v0.6.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/timeline.css">
+<link rel="stylesheet" href="/calibration.css">
+<link rel="stylesheet" href="/queue.css">
 <script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
 <script defer src="/montage.js"></script>
 <script defer src="/settings.js"></script>
+<script defer src="/timeline.js"></script>
+<script defer src="/calibration.js"></script>
+<script defer src="/queue.js"></script>
 </head>
 <body>
 <aside>
@@ -36,7 +42,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <div class="credit">v0.5.0　·　开发者 <b>往事却寻</b></div>
+  <div class="credit">v0.6.0　·　开发者 <b>往事却寻</b></div>
 </aside>
 <main>
   <header>
@@ -212,11 +218,38 @@
         <div id="cutDetail" hidden></div>
         <p id="cutHint"></p>
       </section>
-      <div class="trim-head"><strong><i data-icon="cut"></i>裁剪片段</strong><span id="length"></span><button id="allTime">重置</button></div>
+      <div class="trim-head">
+        <strong><i data-icon="cut"></i>裁剪片段</strong>
+        <div class="frame-step">
+          <button id="frameBack" title="上一帧（,）" aria-label="上一帧" disabled><i data-icon="left"></i></button>
+          <output id="frameTime">00:00.00</output>
+          <button id="frameNext" title="下一帧（.）" aria-label="下一帧" disabled><i data-icon="right"></i></button>
+        </div>
+        <select id="timelineRate" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+        <span id="length"></span><button id="allTime">重置</button>
+      </div>
       <div id="timeline">
-        <div class="trail"><div id="selection"></div><div id="slices"></div><div id="needle"></div></div>
+        <div id="timeRuler" aria-hidden="true"></div>
+        <div class="trail" id="timeTrack">
+          <div id="selection"></div><div id="slices"></div>
+          <canvas id="waveform" aria-hidden="true"></canvas>
+          <div id="timePins"></div><div id="needle"></div>
+        </div>
         <input type="range" id="inPoint" min="0" step="0.01" aria-label="片段起点">
         <input type="range" id="outPoint" min="0" step="0.01" aria-label="片段终点">
+        <div id="framePeek" hidden><img alt=""><span></span></div>
+      </div>
+      <div class="time-tools">
+        <div class="event-nav">
+          <button id="prevMarker" title="上一事件" aria-label="上一事件"><i data-icon="left"></i></button>
+          <select id="eventJump" aria-label="定位事件"></select>
+          <button id="nextMarker" title="下一事件" aria-label="下一事件"><i data-icon="right"></i></button>
+        </div>
+        <button id="newMarker" class="subtle" title="在播放位置添加事件"><span aria-hidden="true">＋</span>添加事件</button>
+        <span id="waveState"></span>
+        <select id="beatSource" aria-label="节拍标记来源">
+          <option value="original">原声节拍</option><option value="music">合集配乐节拍</option><option value="off">隐藏节拍</option>
+        </select>
       </div>
       <div class="trim-actions">
         <button id="markIn" title="将当前位置设为起点">设起点</button>
@@ -229,6 +262,10 @@
     </div>
     <div class="detail" id="clipDetails">
       <div id="info"></div>
+      <div class="inspect-launch">
+        <button id="openEvidence" class="outline"><i data-icon="layers"></i>识别与纠错<span id="evidenceCount"></span></button>
+        <button id="calibrateHUD" class="outline"><i data-icon="target"></i>HUD 校准</button>
+      </div>
       <div id="combatStats" hidden></div>
       <div id="suggest" hidden></div>
       <form id="labels">
@@ -270,6 +307,53 @@
       <div id="insideJob"></div>
     </div>
   </div>
+</dialog>
+<dialog id="evidenceDialog" aria-label="识别与纠错">
+  <div class="dialog-head"><b>识别与纠错</b><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <div class="inspect-body">
+    <div class="inspect-pane">
+      <div class="inspect-tabs"><button id="showCandidates">识别依据</button><button id="showMarkers">时间轴事件</button></div>
+      <div id="inspectList"></div>
+      <div class="inspect-actions">
+        <button id="addMarker" class="subtle">＋ 添加事件</button>
+        <button id="autoMarkers" class="subtle" hidden>恢复自动事件</button>
+      </div>
+    </div>
+    <div class="inspect-main">
+      <div id="inspectMedia">
+        <img id="inspectFrame" alt="">
+        <p id="inspectEmpty"></p>
+        <button id="zoomEvidence" class="square" title="放大证据帧" aria-label="放大证据帧" hidden><i data-icon="search"></i></button>
+      </div>
+      <div class="inspect-title">
+        <b id="inspectTitle"></b><span id="inspectScore"></span>
+        <button id="seekEvidence" class="subtle"><i data-icon="play"></i><span id="inspectStamp"></span></button>
+      </div>
+      <p id="inspectReason"></p>
+      <form id="inspectForm">
+        <div id="markerFields">
+          <label>事件类型<select id="markerKind"></select></label>
+          <label>时间（秒）<input type="number" id="markerTime" step="any" min="0" required></label>
+          <div id="killTraits">
+            <label><input type="checkbox" id="isHeadshot">爆头</label>
+            <label><input type="checkbox" id="isPenetration">穿墙</label>
+            <label><input type="checkbox" id="isLongshot">远距</label>
+          </div>
+        </div>
+        <div id="labelFields"><label><span id="fieldName"></span><input id="fieldValue"></label></div>
+        <div class="inspect-actions">
+          <button id="deleteMarker" type="button" class="subtle">删除事件</button>
+          <span id="inspectNote"></span>
+          <button id="saveEvidence" class="solid"></button>
+        </div>
+      </form>
+      <p id="inspectError" role="alert"></p>
+    </div>
+  </div>
+</dialog>
+<dialog id="frameZoom" aria-label="证据帧">
+  <button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button>
+  <img id="frameLarge" alt="">
 </dialog>
 <dialog id="analysisDialog" aria-label="本地画面分析">
   <div class="dialog-head"><b>本地画面分析</b><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

@@ -1,0 +1,29 @@
+#taskManager{width:min(590px,94vw)}
+#taskManager [hidden]{display:none}
+#taskManager .qBody{padding:19px 23px 22px}
+#taskManager .qBar,#taskManager .qTask,#taskManager .qMode,#taskManager .qSwitch{display:flex;align-items:center;gap:9px}
+#taskManager .qBar{justify-content:space-between;flex-wrap:wrap}
+#taskManager .qSwitch{background:var(--bg);border-radius:9px;padding:3px;gap:2px}
+#taskManager .qSwitch button{padding:7px 10px;color:var(--dim);font-size:13px;border-radius:7px}
+#taskManager .qSwitch [aria-pressed=true]{background:#243b36;color:var(--accent)}
+#taskManager .qMode,#taskManager #qDetail,#taskManager small,#taskManager .qNote,#qPager{font-size:12px;color:var(--dim);line-height:1.65}
+#taskManager select{background:#1a1f25;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px}
+#taskManager .qSummary{margin:20px 0 8px}
+#taskManager #qDetail{margin-top:4px}
+#qProgress{display:block;width:100%;height:6px;accent-color:var(--accent)}
+#taskManager .qTask{padding:10px 0;border-top:1px solid var(--line)}
+#qRows:not(:empty),#qPager,#qError:not(:empty){margin-top:12px}
+#taskManager .qTask>div{min-width:0;flex:1}
+#taskManager strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:550;font-size:14px}
+#taskManager .qLive{color:var(--accent)}
+#taskManager .qBad,#qError{color:#ffa295;font-size:12px}
+#taskManager .outline{height:33px;padding:0 11px}
+#taskManager .qNote{margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}
+#qGame{background:#3a301e;border-radius:8px;color:#ffd693;padding:8px 10px;margin-top:14px;font-size:13px}
+@media(max-width:520px){
+  #taskManager .qBody{padding:15px}
+  #taskManager .qMode{justify-content:space-between;width:100%}
+  #taskManager .qTask{gap:4px}
+  #taskManager .outline{padding:0 8px}
+  #preferences .dialog-head .queueEntry,#analysisDialog .queueEntry{font-size:12px}
+}

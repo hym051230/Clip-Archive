@@ -37,6 +37,26 @@ class ApexTests(unittest.TestCase):
         self.assertEqual((event["kind"], event["t"]), ("damage", 3.0))
         self.assertLess(event["score"], 0.92)
 
+    def test_enemy_shield_notice_requires_amber_suffix_dash_and_persistence(self):
+        image = np.full((540, 960, 3), 40, np.uint8)
+        label = image[79:87, 793:874]
+        label[:, :72:2] = 190
+        label[:4, 11:20] = 40
+        label[1:4, 14:17] = 220
+        label[5:7, 15] = 40
+        label[4:6, 74:81] = 185
+        self.feed(image, 3)
+        self.assertFalse(self.detector.events())
+        image[79:87, 875:895] = (42, 106, 218)
+        self.feed(image)
+        self.assertFalse(self.detector.events())
+        self.feed(image, 14)
+        event, = self.detector.events()
+        self.assertEqual((event["kind"], event["t"]), ("armor_break", .75))
+        label[:, 74:81] = 40
+        self.feed(image, 12)
+        self.assertEqual(len(self.detector.events()), 1)
+
     def test_late_panel_and_knockdown_occlusion(self):
         self.feed(panel(1), 8, knockdown=1)
         self.feed(panel(2), 4)

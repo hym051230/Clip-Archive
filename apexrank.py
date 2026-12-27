@@ -95,12 +95,13 @@ def read_badge(frame):
 def rank_label(clip, frames):
     if clip["game"] != "apex" or (clip.get("rank") and "rank" not in clip.get("vision", {})):
         return None
-    visible, votes = [], []
-    for frame in frames:
+    visible, votes, indices = [], [], []
+    for i, frame in enumerate(frames):
         badge = read_badge(frame)
         if badge and not any(np.array_equal(frame, other) for other in visible):
             visible.append(frame)
             votes.append(badge)
+            indices.append(i)
     if not votes:
         return None
     tier, count = Counter(t for t, _ in votes).most_common(1)[0]
@@ -113,5 +114,6 @@ def rank_label(clip, frames):
     certain = count >= 2 and count == len(votes) and len(divisions) <= 1
     if tier not in ("大师", "猎杀者") and not divisions:
         certain = False
-    return {"value": value, "score": .96 if certain else .75, "auto": certain,
+    index = next(i for i, (t, d) in zip(indices, votes) if t == tier and (value == tier or value.endswith(" " + (d or ""))))
+    return {"value": value, "score": .96 if certain else .75, "auto": certain, "sampleIndex": index,
             "reason": f"{count} 帧右上角段位徽章与排位积分栏相符"}
