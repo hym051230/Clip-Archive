@@ -401,7 +401,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.1.1")
+        self.assertEqual(self.api("/api/status")["version"], "1.1.2")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -92,13 +93,46 @@ internal static class Desktop
         core.Navigate(url + "/");
     }
 
+    [DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int processId);
+
+    // A shortcut launch can activate a window, but the existing process
+    // handling the restore event may no longer have foreground permission.
+    static void ShareActivation()
+    {
+        using (var self = Process.GetCurrentProcess())
+        {
+            foreach (var other in Process.GetProcessesByName(self.ProcessName))
+            using (other)
+            {
+                try
+                {
+                    if (other.Id == self.Id || other.SessionId != self.SessionId) continue;
+                    var module = other.MainModule;
+                    if (module != null && String.Equals(module.FileName, Application.ExecutablePath,
+                                      StringComparison.OrdinalIgnoreCase))
+                        AllowSetForegroundWindow(other.Id);
+                }
+                catch (InvalidOperationException) { } // Already exited.
+                catch (System.ComponentModel.Win32Exception) { } // Not accessible.
+            }
+        }
+    }
+
     public static int Run(ProcessStartInfo start, string sdk, string profile)
     {
         bool first;
         using (var instance = new Mutex(true, Instance, out first))
         using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "_Show"))
         {
-            if (!first) { show.Set(); return 0; }
+            if (!first)
+            {
+                try { ShareActivation(); }
+                catch (System.ComponentModel.Win32Exception) { } // Still signal the running copy.
+                catch (InvalidOperationException) { }
+                show.Set();
+                return 0;
+            }
             start.EnvironmentVariables["CLIP_ARCHIVE_UPGRADE"] = "1";
             using (var process = Process.Start(start))
             using (var form = new Form())

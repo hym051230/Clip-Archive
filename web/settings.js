@@ -70,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.1.1</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.1.2</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('智能剪辑 3.0 · 音轨偏好\nMedal、Outplayed 和 NVIDIA 可分别选择智能推荐、音轨 1、仅游戏声音、自定义混音或静音。\n后台自动剪辑、单片导出和集锦主片共用默认音轨。手动改选仅影响当前片段。',
-      'Smart Editing 3.0 · Audio preferences\nChoose Recommended, Track 1, Game only, Custom mix or Mute for Medal, Outplayed and NVIDIA separately.\nAutomatic exports, single clips and montage sources share these defaults. Manual overrides affect one clip.');
+    const installed=p('托盘恢复修复\n最小化或关闭到托盘后，双击桌面快捷方式或托盘图标即可恢复原窗口。\n窗口会保留原来的大小和最大化状态。若原位置在屏幕外，窗口会回到可见区域。',
+      'Tray restore fix\nAfter minimizing or closing to the tray, double-click the desktop shortcut or tray icon to restore the same window.\nThe window keeps its size and maximized state. Off-screen windows return to a visible area.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.1');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.1.2');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

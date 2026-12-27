@@ -1,7 +1,9 @@
 // WinForms reports both the title-bar X and Form.Close() as UserClosing.
 // An intentional quit, updater handoff or startup failure must always exit.
 using System;
+using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Windows.Forms;
@@ -20,7 +22,15 @@ internal sealed class TrayWindow
     readonly NotifyIcon tray;
     readonly string preferences;
     bool exiting;
+    bool restoring;
     FormWindowState previous = FormWindowState.Normal;
+    Rectangle normalBounds;
+
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr handle, int command);
 
     internal bool Upgrading { get; set; }
 
@@ -30,11 +40,48 @@ internal sealed class TrayWindow
         this.tray = tray;
         this.preferences = preferences;
         tray.DoubleClick += (s, e) => Restore();
+        window.Shown += (s, e) => RememberPlacement();
+        window.LocationChanged += (s, e) => RememberPlacement();
         window.Resize += (s, e) => {
-            if (window.WindowState == FormWindowState.Minimized) Hide();
-            else previous = window.WindowState;
+            if (restoring || exiting) return;
+            if (window.WindowState != FormWindowState.Minimized) { RememberPlacement(); return; }
+            // WM_SIZE can arrive before Windows finishes minimizing. Hiding
+            // inside that message can leave the HWND at (-32000, -32000).
+            if (window.IsHandleCreated) window.BeginInvoke((Action)delegate {
+                if (!exiting && !window.IsDisposed && window.WindowState == FormWindowState.Minimized)
+                    Hide();
+            });
         };
         window.FormClosing += Closing;
+    }
+
+    static bool OnScreen(Rectangle bounds)
+    {
+        foreach (var screen in Screen.AllScreens)
+        {
+            var visible = Rectangle.Intersect(bounds, screen.WorkingArea);
+            if (visible.Width >= 80 && visible.Height >= 40) return true;
+        }
+        return false;
+    }
+
+    void RememberPlacement()
+    {
+        if (exiting || restoring || !window.Visible || window.WindowState == FormWindowState.Minimized ||
+            IsIconic(window.Handle) || !OnScreen(window.Bounds)) return;
+        previous = window.WindowState;
+        if (previous == FormWindowState.Normal) normalBounds = window.Bounds;
+    }
+
+    Rectangle RecoveryBounds()
+    {
+        if (OnScreen(normalBounds)) return normalBounds;
+        // A formerly connected monitor may be gone.
+        var area = Screen.FromRectangle(normalBounds).WorkingArea;
+        int width = Math.Min(area.Width, normalBounds.IsEmpty ? 1480 : normalBounds.Width);
+        int height = Math.Min(area.Height, normalBounds.IsEmpty ? 960 : normalBounds.Height);
+        return new Rectangle(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2,
+                             width, height);
     }
 
     // Read only on a close request. Python atomically replaces this file, so
@@ -74,10 +121,25 @@ internal sealed class TrayWindow
 
     internal void Restore()
     {
-        if (exiting || window.IsDisposed) return;
-        if (window.WindowState == FormWindowState.Minimized) window.WindowState = previous;
-        window.Show();
-        tray.Visible = false;
+        if (exiting || restoring || window.IsDisposed) return;
+        restoring = true;
+        try
+        {
+            window.Show();
+            // WinForms and the native window may disagree after Hide().
+            const int SW_RESTORE = 9;
+            if (IsIconic(window.Handle)) ShowWindow(window.Handle, SW_RESTORE);
+            if (window.WindowState == FormWindowState.Minimized || !OnScreen(window.Bounds))
+            {
+                window.WindowState = FormWindowState.Normal;
+                window.Bounds = RecoveryBounds();
+            }
+            if (previous == FormWindowState.Maximized) window.WindowState = previous;
+            tray.Visible = false;
+        }
+        finally { restoring = false; }
+        RememberPlacement();
+        window.BringToFront();
         window.Activate();
     }
 

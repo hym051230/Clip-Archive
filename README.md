@@ -7,7 +7,13 @@
 **[下载 Windows x64 安装包](https://github.com/hym051230/Clip-Archive/releases/latest)**
 　·　[所有版本与更新说明](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.1.1 正式稳定版**　[音轨偏好](#音轨偏好)　·　[安装](#在-windows-上启动)　·　[从旧版升级](#从旧版升级)　·　[联网更新](#联网更新)　·　[NVIDIA 即时重放](#nvidia-即时重放)　·　[资源占用](#资源占用)　·　[反馈与贡献](#反馈与贡献)
+**v1.1.2 正式稳定版**　[托盘恢复修复](#托盘恢复修复)　·　[音轨偏好](#音轨偏好)　·　[安装](#在-windows-上启动)　·　[从旧版升级](#从旧版升级)　·　[联网更新](#联网更新)　·　[NVIDIA 即时重放](#nvidia-即时重放)　·　[资源占用](#资源占用)　·　[反馈与贡献](#反馈与贡献)
+
+### 托盘恢复修复
+
+v1.1.2 修复了最小化到托盘后，双击桌面快捷方式却看不到窗口的问题。现在可以双击桌面快捷方式或托盘图标，恢复正在运行的窗口。程序会保留原来的位置、大小和最大化状态。如果原位置已在屏幕外，窗口会回到可见区域。
+
+**旧版窗口已经找不到了？** 等导出完成后，右键点击系统托盘中的 Clip Archive 图标，选择 **退出**。运行 [v1.1.2 安装包](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.2)，选择 **升级**。无需卸载，录像库、收藏、音轨偏好和「关闭窗口时最小化到托盘」设置都会保留。
 
 ### 音轨偏好
 
@@ -47,17 +53,17 @@
 
 ## 在 Windows 上启动
 
-1. 在 **Windows 10 / 11 x64** 上，从 [v1.1.1 正式版](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.1) 的 **Assets** 下载 `Clip-Archive-v1.1.1-windows-x64.exe`。需要 .NET Framework 4.8，安装包尚未进行代码签名。用 PowerShell 运行 `Get-FileHash .\Clip-Archive-v1.1.1-windows-x64.exe`，与同页的 `.sha256` 比对。
+1. 在 **Windows 10 / 11 x64** 上，从 [v1.1.2 正式版](https://github.com/hym051230/Clip-Archive/releases/tag/v1.1.2) 的 **Assets** 下载 `Clip-Archive-v1.1.2-windows-x64.exe`。需要 .NET Framework 4.8，安装包尚未进行代码签名。用 PowerShell 运行 `Get-FileHash .\Clip-Archive-v1.1.2-windows-x64.exe`，与同页的 `.sha256` 比对。
 2. 双击安装包，选择语言和是否创建桌面快捷方式，点 **安装**。程序仅安装到当前账户，自动添加开始菜单入口。首次安装要联网从 Python 官网和 PyPI 下载约 127 MB 的组件，按清单逐个校验。无需单独安装 Python，也不修改系统 PATH。之后相同组件可复用已校验的缓存。
 3. 从开始菜单打开 **Clip Archive**。打开 **录像目录**，点击 **自动查找**，或手动添加目录后点 **保存并扫描**。右上角 **EN / 中文** 切换语言。完成安装后可离线管理和导出录像。
 
 ### 从旧版升级
 
-**已安装 v1.0.2、v1.0.3 或 v1.1.0**　打开 **设置与更新 → 立即检查 → 下载安装包**。校验通过后保存编辑，点击 **立即升级**。程序会自动退出、覆盖安装并重启。
+**已安装 v1.0.2、v1.0.3、v1.1.0 或 v1.1.1**　打开 **设置与更新 → 立即检查 → 下载安装包**。校验通过后保存编辑，点击 **立即升级**。程序会自动退出、覆盖安装并重启。
 
 **手动升级**
 
-1. **从 v1.0.0 或 v1.0.1 升至 v1.1.1**　打开 **设置与更新 → 立即检查 → 下载安装包**，校验通过后点 **打开文件位置**。这两个旧版还没有「立即升级」，此次仍需手动运行一次安装包。使用 v0.9.0 时，从 **查看版本 ↗** 前往 GitHub 下载。
+1. **从 v1.0.0 或 v1.0.1 升至 v1.1.2**　打开 **设置与更新 → 立即检查 → 下载安装包**，校验通过后点 **打开文件位置**。这两个旧版还没有「立即升级」，此次仍需手动运行一次安装包。使用 v0.9.0 时，从 **查看版本 ↗** 前往 GitHub 下载。
 2. 等待手动导出结束，在 **任务管理** 中完成或暂停两条队列。如需留副本，可先用 [备份与迁移](#备份与迁移) 导出资料。退出旧版并检查托盘，最小化仍会继续运行。浏览器模式需等待本机服务退出。
 3. 双击新安装包，点击 **升级**。**无需卸载或删除旧版**。安装器更新同一个开始菜单入口，保留桌面快捷方式选择。升级沿用原目录、收藏、标签、HUD 配置、任务队列和导出。先核对几条熟悉的录像，再按需恢复任务。原先保存过录像目录的用户可用 **自动查找** 补充新目录。以后从开始菜单启动，避免再次运行旧版文件。
 4. 如需卸载，退出程序，在 Windows 的 **已安装的应用** 或 **应用和功能** 中卸载 Clip Archive。卸载仅移除本版程序、对应的安装缓存和快捷方式，保留用户资料、导出及旧版本目录。不要把整个 `%LOCALAPPDATA%\ClipArchive` 当成程序缓存删除。
@@ -345,7 +351,7 @@ py -3 -m venv .venv
 
 在安装了 .NET Framework 4.8 的 Windows x64 上运行 `py -3 tools/build_windows.py`，生成的安装包和 SHA-256 校验文件位于 `dist`。构建脚本从 NuGet 下载并校验锁定的 WebView2 SDK，也可以用环境变量 `CLIP_ARCHIVE_WEBVIEW_SDK` 指向同版本的本地 `.nupkg`。构建只嵌入清单内的应用文件、[运行环境清单](tools/windows.lock)、两个 WebView2 .NET 绑定、x64 加载器及其许可证。首次使用下载的 Python、NumPy、OpenCV、PyAV 和 imageio-ffmpeg 各自保留其许可。使用 `--prepare` 在临时目录自检，或 `--prepare <全新目录>` 保留隔离的测试运行环境。这两种方式都不注册程序、不扫描个人录像。
 
-发布新版本时，使用 `v主版本.次版本.修订号` 的标签，例如 `v1.1.1`。将构建生成的 `Clip-Archive-v1.1.1-windows-x64.exe` 和同名 `.sha256` 附在同一正式版上，核对 [GitHub 发布资产](https://docs.github.com/en/rest/releases/assets) 返回的 `digest`，再设为 Latest。草稿和预发布版不会触发更新。派生仓库需自行调整 `updater.py`、网页及桌面端的发布地址和测试。
+发布新版本时，使用 `v主版本.次版本.修订号` 的标签，例如 `v1.1.2`。将构建生成的 `Clip-Archive-v1.1.2-windows-x64.exe` 和同名 `.sha256` 附在同一正式版上，核对 [GitHub 发布资产](https://docs.github.com/en/rest/releases/assets) 返回的 `digest`，再设为 Latest。草稿和预发布版不会触发更新。派生仓库需自行调整 `updater.py`、网页及桌面端的发布地址和测试。
 
 如有 Windows 代码签名证书，请将 Windows SDK 的 [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) 放在 PATH，设置 `CLIP_ARCHIVE_SIGN_CERT` 为当前用户个人证书库中的证书指纹，可选设置 `CLIP_ARCHIVE_TIMESTAMP_URL` 为 HTTPS 时间戳服务。配置后构建会先签名并验证，再计算校验值。未配置证书时生成未签名安装包。
 

@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "audio_profiles.py", "web/audio-profiles.js", "web/audio-profiles.css",
