@@ -82,7 +82,7 @@
     title.textContent=title.title=item.title;
     const detail=document.createElement('small');
     const kind={
-      quick:t('关键帧匹配','HUD match'),full:t('战斗分析','Combat analysis'),
+      quick:t('关键帧匹配','HUD match'),full:t('战斗分析','Combat analysis'),damage:t('补算片段伤害','Clip damage'),
       analyze:t('自动识别','Analyze'),export:t('自动剪辑','Export'),
       both:t('识别并剪辑','Analyze and export')
     }[item.kind];

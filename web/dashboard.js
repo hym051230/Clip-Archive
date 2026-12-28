@@ -133,9 +133,9 @@
     const d=data.totals;
     const stats=[
       [t('单片最高击杀','Most kills in a clip'),d.maxKills,data.bestKill],
-      [t('最高高光评分','Best highlight score'),data.top[0]?.rating,data.top[0]]
+      [t('最高高光评分','Best highlight score'),data.bestScore?.rating,data.bestScore]
     ];
-    if(d.apex)stats.push([t('Apex 最高可见伤害','Apex peak damage reading'),d.maxDamage,data.bestDamage]);
+    if(d.apex)stats.push([t('Apex 片段最高伤害','Most damage in an Apex clip'),d.maxDamage,data.bestDamage]);
     const best=stats.map(([title,value,clip])=>`<button class="hub-record" ${value==null?'disabled':`data-play="${esc(clip.id)}"`}>
       <span>${title}</span><strong>${value==null?'—':num(value)}</strong>${icon('play')}</button>`).join('');
     const tags=(k,choices)=>{
@@ -156,13 +156,13 @@
   function watch(){
     return `<div class="hub-panel hub-watch">
       <div class="hub-plot-top"><h3>${t('高光回放')}</h3>
-        <button id="hubMix" class="subtle">${icon('film')}${t('用这些片段制作合集','Make a montage')}</button></div>
-      <p>${t('优先按评分选取，未评分的片段按击杀数和时间补足。','Ranked by score, then by known kills and recording time.')}</p>
+        <button id="hubMix" class="subtle" ${data.top.length?'':'disabled'}>${icon('film')}${t('用这些片段制作合集','Make a montage')}</button></div>
+      <p>${data.top.length?t('优先展示片段内多杀。击杀相同时，Apex 再比较新增伤害。','Most in-clip kills first. Apex ties use damage gained during the clip.'):t('没有可确认的击杀，请分析画面或在时间轴上标记击杀。','No confirmed kills. Analyze footage or mark a kill on the timeline.')}</p>
       <div class="hub-reels">${data.top.map(c=>`<button data-play="${esc(c.id)}">
         <div><img alt="" src="${imageUrl(c,'thumb')}" loading="lazy">${badge(c)}
         <small>${time(c.duration)}</small>${icon('play')}</div>
         <b title="${esc(c.title)}">${esc(c.title)}</b>
-        <span>${esc([date(c),c.rating!=null?scoreLabel(c.rating):''].filter(Boolean).join(' · '))}</span>
+        <span>${esc(clipStats(c))}</span>
       </button>`).join('')}</div></div>`;
   }
   function heatmap(){
@@ -211,7 +211,7 @@
     return `<div class="hub-note">
       <div>${icon('layers')}${t(`${num(d.analyzed)} 条已分析 · ${num(d.scored)} 条有评分`,`${num(d.analyzed)} analyzed · ${num(d.scored)} scored`)}
       <button class="subtle" id="hubAnalysis">${t('画面分析')}${icon('right')}</button></div>
-      <p>${esc(duplicate)}${t('按本地录制日期统计。击杀只计有数值的片段，重叠录像可能重复记录同一次击杀。Apex 伤害取画面内最高累计值，可能包含开录前的伤害。','Uses local recording dates. Unknown kills are excluded. Overlapping clips may count the same kill twice. Apex damage is the highest visible cumulative reading, including earlier damage.')}</p>
+      <p>${esc(duplicate)}${t('按本地录制日期统计。总击杀只计已知数值，重叠录像可能重复计数。高光回放只计有时间标记的击杀。Apex 伤害取片段内稳定读数的差值，无法确认时留空。','Totals use known kills and local dates. Overlapping clips may count the same kill twice. Featured clips require timed kills. Apex damage uses the change between reliable HUD readings. Uncertain values stay blank.')}</p>
     </div>`;
   }
 

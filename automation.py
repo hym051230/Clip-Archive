@@ -15,8 +15,9 @@ import tempfile
 import threading
 import time
 
-from autoclip import selected_kills, suggestions
+from autoclip import suggestions
 from audio_profiles import AudioProfiles
+from credits import blocked
 from queue_store import Estimate, LowSpace, PROFILES, Store, check_space
 
 
@@ -477,7 +478,6 @@ class Automation:
         try:
             if self._cancel(job):
                 raise InterruptedError
-            check_space(self.path.parent, job.export)
             clip = self.archive.get(job.key)
             if not clip:
                 raise FileNotFoundError
@@ -494,8 +494,14 @@ class Automation:
                         self.pending[job.key] = replace(job, signature=_signature(clip),
                                                         stable=False, observed=time.time())
                 return
+            # No decoding or export-space reservation for a deliberate zero.
+            # An independently enabled analysis job may still update the HUD.
+            if not job.analyze and blocked(clip):
+                receipt = (job.key, *job.version)
+                return
             result = self.archive.analysis(job.key)
             if not clip.get("indexedCombat") and (job.analyze or not self._cuts(clip, result)):
+                check_space(self.path.parent)
                 result = self.analysis.automatic(clip, progress, save=job.analyze)
             if self._cancel(job):
                 raise InterruptedError
@@ -534,18 +540,19 @@ class Automation:
 
     def _cuts(self, clip, result):
         profile = self.get_profile(clip["game"]) if self.get_profile else None
-        return [c for c in suggestions(clip, result, profile=profile)["cuts"] if not c.get("preserved")]
+        return [c for c in suggestions(clip, result, profile=profile)["cuts"]
+                if c["kills"] > 0 and not c.get("preserved")]
 
     def _export(self, job, result):
         clip = self.archive.get(job.key)
         if not clip or (clip["mtime"], clip["size"]) != job.version:
             raise ValueError("录像已更改，请重新扫描。")
-        check_space(self.path.parent, True)
         cuts = self._cuts(clip, result)
         if not cuts:
             return
-        best = max(cuts, key=lambda c: (c["rating"], c["kills"]))
-        kills = selected_kills(clip, result, best["start"], best["end"], best["ranges"])
+        check_space(self.path.parent, True)
+        best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
+        kills = best["kills"]  # confirmed in the retained ranges, never the source total
         options = self.media.audio_options(clip)
         selection = self.audio_profiles.resolve(clip.get("source"), options)
         if self._cancel(job):

@@ -65,12 +65,12 @@
         </button>
         <h4>${p('新录像','New recordings')}</h4>
         ${switchRow('autoAnalyze',p('自动识别','Analyze automatically'),p('识别新录像的战斗事件并补全标签，保留手动修改。','Detect events and fill missing labels. Manual edits take priority.'))}
-        ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('按需分析并导出评分最高的一段。默认上限 25 MB，可在录像目录中按来源调整。','Analyze on demand and save the best play. The default 25 MB limit can be changed for each recorder in Folders.'))}
+        ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('只导出有可靠击杀的选段，优先多杀。默认上限 25 MB，可在录像目录中按来源调整。','Only export confirmed kills. Multi-kills come first. The default 25 MB limit can be changed for each recorder in Folders.'))}
         <p class="pref-note">${p('仅处理开启后发现的新录像。检测到 Apex 或 R6 时暂停，退出游戏后继续。','Only new recordings are processed. Tasks pause during Apex or R6 and resume when the game closes.')}</p>
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.4.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.5.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('集锦工作室 2.0\n直接在时间轴上实时预览画面和声音，支持慢放、转场、配乐和画中画。需要核对完整混音时使用合成预览。\n打开「特效」添加缩放与平移关键帧、中英文字幕和 4 种音效。可拖动定位、撤销、重做并恢复草稿。',
-      'Montage Studio 2.0\nPreview the timeline live with slow motion, transitions, music and picture-in-picture. Render a preview to check the final mix.\nOpen FX for zoom and pan keyframes, Chinese and English captions and four sound effects. Drag to reposition, undo, redo and restore drafts.');
+    const installed=p('片段高光筛选\n首页、每周榜、数据中心和自动合集优先片段内多杀。Apex 同击杀再比较片段新增伤害。旧录像可在「画面分析」仅补算有击杀的 Apex 片段。\n没有可靠击杀时间时跳过自动剪辑，仍可手动标记、选片和导出。',
+      'Kill-based Highlights\nFeatured clips, weekly picks and automatic montages favor in-clip kills. Apex ties use damage gained during the recording. Refresh older Apex damage under Local video analysis.\nAutomatic cuts skip clips without confirmed kill times. You can still mark events, pick clips and export manually.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.4.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.5.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

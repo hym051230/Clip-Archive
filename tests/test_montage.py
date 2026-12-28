@@ -3,10 +3,11 @@ from datetime import date, datetime
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 import numpy as np
-from montage import plan_montage, produce
+from montage import _align, plan_montage, produce
 from music import RATE, Soundtracks, pulse
 
 
@@ -65,8 +66,83 @@ class Plans(unittest.TestCase):
             self.assertGreater(p["duration"], 28)
         for c in self.lib.entries:
             c["events"] = []
-        self.assertFalse(self.plan(preset="week")["parts"])
-        self.assertIn("居中", self.plan(preset="today")["warning"])
+        ids = [c["id"] for c in self.lib.entries]
+        for body in (dict(preset="week"), dict(preset="today"), dict(preset="custom"),
+                     dict(preset="character", character="Ash"),
+                     dict(preset="selection", ids=ids, filtered=True)):
+            with self.subTest(body=body):
+                result = self.plan(**body)
+                self.assertEqual(result["parts"], [])
+                self.assertIn("击杀", result["warning"])
+        self.assertIn("居中", self.plan(preset="selection", ids=ids)["warning"])
+
+    def test_priority_uses_timed_kills_then_apex_delta_never_initial_total(self):
+        clips = self.lib.entries[:3]
+        for c, count, damage, delta in zip(clips, (3, 2, 2), (180, 210, 3100), (18, 200, 30)):
+            c.update(game="apex", clipKills=count, kills=count, damage=damage, damageDelta=delta,
+                     events=[dict(t=8, kind="kill", score=1)] * count)
+        clips[2].update(rating=100, favorite=True)
+        ids = [c["id"] for c in clips]
+        filtered = dict(preset="selection", ids=ids[::-1], filtered=True)
+        for body in (dict(preset="today"), filtered):
+            parts = self.plan(**body)["parts"]
+            self.assertEqual([p["id"] for p in parts], ids)
+            self.assertEqual([p["kills"] for p in parts], [3, 2, 2])
+        # A reviewed sequence still works if one selected source is a duplicate.
+        clips[0]["duplicate"] = clips[1]["duplicate"] = "same"
+        parts = self.plan(**filtered)["parts"]
+        self.assertEqual(parts[0]["id"], ids[0])
+        self.assertEqual(self.plan(**filtered, parts=parts)["parts"][0]["id"], ids[0])
+        for c in clips:
+            c.update(game="r6", duplicate="")
+        self.assertEqual([p["id"] for p in self.plan(**filtered)["parts"]], [ids[0], ids[2], ids[1]])
+        self.assertEqual([p["id"] for p in self.plan(preset="selection", ids=ids)["parts"]], ids)
+
+    def test_no_timeless_guesses_and_no_autocuts_after_manual_zero(self):
+        first, second, third = self.lib.entries[:3]
+        first.update(game="apex", rating=100, kills=9, clipKills=9, damage=3200,
+                     events=[dict(t=2, kind=k, score=1.) for k in ("damage", "assist", "knockdown")])
+        second.update(kills=0, killsEdited=True, clipKills=0)
+        third.update(kills=42, clipKills=1, events=[])
+        self.lib.analysis = lambda key: dict(events=[dict(t=5, kind="kill", score=.7)])
+        self.assertEqual(self.plan(preset="today")["parts"], [])
+        manual = dict(id=second["id"], start=1, end=4)
+        self.assertEqual(self.plan(preset="week", parts=[manual])["parts"][0]["end"], 4)
+        self.assertEqual(self.plan(preset="selection", ids=[second["id"]])["parts"][0]["kills"], 0)
+
+    def test_truncated_ace_keeps_dense_kills_instead_of_an_empty_tail(self):
+        c = self.lib.entries[0]
+        c.update(kills=5, clipKills=5, duration=54,
+                 events=[dict(t=t, kind="kill", score=1) for t in (4, 5, 6, 31, 48)])
+        part = self.plan(preset="today")["parts"][0]
+        self.assertEqual(part["id"], c["id"])
+        self.assertEqual(part["kills"], 3)
+        self.assertEqual(part["reason"], "3 击杀")
+        self.assertLessEqual(part["start"], 4)
+        self.assertGreater(part["end"], 6)
+        self.assertAlmostEqual(part["end"]-part["start"], 16)
+
+    def test_sizing_before_ranking_preserves_a_kill_near_start_and_never_counts_end(self):
+        c = self.lib.entries[0]
+        c.update(game="apex", duration=70, kills=2, clipKills=2,
+                 events=[dict(t=t, kind="kill", score=1) for t in (10, 10.001)])
+        choices = [dict(start=0, end=10, reason="old", rating=100),
+                   dict(start=10, end=70, reason="actual", rating=2)]
+        with patch("montage.suggestions", return_value=dict(cuts=choices)):
+            part = self.plan(preset="today", game="apex")["parts"][0]
+        self.assertEqual((part["start"], part["end"], part["kills"]), (10, 28, 2))
+
+    def test_beat_alignment_cannot_lose_a_kill_if_old_labels_are_unknown(self):
+        first, second = self.lib.entries[:2]
+        first["events"] = [dict(t=2.94, kind="kill", score=1)]
+        parts = [dict(id=c["id"], start=0, end=3) for c in (first, second)]
+        opts = dict(transition="cut", sync=True, musicAt=0, musicStart=0)
+        track = dict(beats=[2.8], duration=10)
+        with patch("montage.selected_kills", return_value=None):
+            count = _align(parts, opts, track, {c["id"]: c for c in (first, second)},
+                           {first["id"]: None, second["id"]: None})
+        self.assertEqual(count, 0)
+        self.assertEqual(parts[0]["end"], 3)
 
     def test_checked_paths_and_reviewed_times(self):
         entry = self.lib.entries[0]

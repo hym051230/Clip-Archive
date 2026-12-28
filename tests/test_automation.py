@@ -14,7 +14,7 @@ from automation import Automation, _game_name
 
 
 def result():
-    return {"complete": True, "editVersion": 6, "labels": {}, "events": [
+    return {"complete": True, "editVersion": 7, "labels": {}, "events": [
         {"kind": "kill", "t": 7., "score": .98}]}
 
 
@@ -174,6 +174,58 @@ class AutomationTests(unittest.TestCase):
             self.run_next()
         self.assertIsNone(self.archive.analysis(clip["id"]))
         self.media.export.assert_called_once()
+
+    def test_auto_export_skips_explicit_zero_without_decoding(self):
+        self.bot.configure({"autoClip": True})
+        clip = self.add(markers=True)
+        self.archive.update(clip["id"], {"kills": 0})
+        with patch("autoclip.analyze") as analyze:
+            self.run_next()
+            analyze.assert_not_called()
+        self.media.export.assert_not_called()
+        self.media.audio_options.assert_not_called()
+        self.assertFalse(self.bot.pending)
+        self.assertFalse(self.bot.failed)
+        self.assertEqual(self.bot.done, 1)
+
+    def test_auto_export_skips_pending_or_uncredited_fights(self):
+        self.bot.configure({"autoClip": True, "autoAnalyze": True})
+        clip = self.add()
+        evidence = result()
+        evidence["events"] = [dict(kind="damage", t=5, score=.82),
+                              dict(kind="knockdown", t=7, score=.94),
+                              dict(kind="kill", t=8, score=.79)]
+        with patch("autoclip.analyze", return_value=evidence):
+            self.run_next()
+        self.assertTrue(self.archive.get(clip["id"])["indexedCombat"])
+        self.assertFalse(self.bot.pending)
+        self.assertFalse(self.bot.failed)
+        self.media.export.assert_not_called()
+
+    def test_auto_export_rereads_manual_override_after_analysis(self):
+        self.bot.configure({"autoClip": True, "autoAnalyze": True})
+        clip = self.add(markers=True)
+
+        def clear_during_analysis(*args, **kwargs):
+            self.archive.correct_events(clip, [])
+            return result()
+
+        with patch("autoclip.analyze", side_effect=clear_during_analysis):
+            self.run_next()
+        self.assertEqual(self.archive.get(clip["id"])["eventEdits"], [])
+        self.media.export.assert_not_called()
+        self.assertFalse(self.bot.failed)
+
+    def test_auto_export_prefers_more_retained_kills_over_score(self):
+        self.bot.configure({"autoClip": True})
+        self.add(markers=True)
+        candidates = [dict(kills=kills, rating=score, start=a, end=b,
+                           ranges=[dict(start=a, end=b)])
+                      for kills, score, a, b in [(1, 100, 1, 9), (2, 42, 10, 19)]]
+        with patch("automation.suggestions", return_value=dict(cuts=candidates)):
+            self.run_next()
+        call = self.media.export.call_args
+        self.assertEqual((call.args[0]["export_kills"], call.args[1], call.args[2]), (2, 10, 19))
 
     def test_analysis_failure_does_not_kill_the_worker_or_retry_forever(self):
         self.bot.configure({"autoAnalyze": True})

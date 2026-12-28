@@ -468,6 +468,7 @@ class HTTPTests(unittest.TestCase):
         cuts = self.api("/api/cuts", {"id":key})
         self.assertTrue(cuts["cuts"])
         self.assertEqual([e["origin"] for e in cuts["events"]], ["manual","manual"])
+        self.assertTrue(all(e["confirmed"] for e in cuts["events"] if e["kind"]=="kill"))
         self.assertEqual(cuts["evidence"][-1]["t"],1.3)
         self.assertTrue(cuts["events"][-1]["headshot"])
         self.assertIsNone(self.api("/api/events", {"id":key,"events":None})["eventEdits"])
@@ -515,7 +516,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.4.0")
+        self.assertEqual(self.api("/api/status")["version"], "1.5.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

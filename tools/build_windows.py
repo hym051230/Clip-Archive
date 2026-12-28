@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "discovery.py", "recorders.py", "audition.py", "web/sources.js", "web/sources.css",
@@ -32,7 +32,7 @@ PAYLOAD = (
     "automation.py", "acceleration.py", "preferences.py", "updater.py",
     "web/settings.js", "web/settings.css", "web/i18n.js",
     "hudlayout.py", "music.py", "montage.py", "montage_render.py", "web/montage.js", "README.en.md",
-    "highlights.py", "apexrank.py", "weaponvision.py", "apexstats.py", "siegeintel.py",
+    "highlights.py", "credits.py", "apexrank.py", "weaponvision.py", "apexstats.py", "siegeintel.py",
     "apex_counter.py", "apexvision.py", "app.py", "archive.py", "autoclip.py",
     "cuts.py", "fightvision.py", "frames.py", "media.py", "metadata.py", "r6vision.py", "recognition.py",
     "web/app.js", "web/index.html", "web/mark.svg", "web/style.css",

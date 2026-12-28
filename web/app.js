@@ -86,7 +86,7 @@ let active, selectedEnd, currentJob = {}, dismissed = false, scanning = false;
 const matchesSection = (c,key) => key === 'all' || (key === 'favorite' && c.favorite) ||
   (key === 'vision' && Object.keys(c.vision||{}).length>0) ||
   (key === 'pending' && c.pending) ||
-  (key === 'weekly' && c.rating>0 && recorded(c)>0) ||
+  (key === 'weekly' && window.ClipInsights.eligible(c) && recorded(c)>0) ||
   (key === 'duplicate' && c.duplicate) || c.game === key || c.source === key;
 const heart = c => `<button class="heart-btn ${c.favorite?'saved':''}" data-fav="${c.id}" aria-label="${c.favorite?t('取消收藏'):t('收藏')}" title="${c.favorite?t('取消收藏'):t('收藏')}">${icon('heart')}</button>`;
 const badge = c => `<span class="game ${c.game}">${c.game === 'apex'?icon('apex'):'6'}</span>`;
@@ -95,6 +95,8 @@ const killLabel=n=>t(n+' 击杀',n+(n===1?' kill':' kills'));
 const scoreLabel=n=>t(n+' 分',n+' pts');
 const segmentLabel=n=>t(n+' 段',n+(n===1?' segment':' segments'));
 const kills = c => c.kills == null ? '' : `<span class="stat">${icon('target')}${killLabel(c.kills)}</span>`;
+const clipStats = c => [t('片段内 ','In clip · ')+killLabel(c.clipKills),
+  c.game==='apex' && c.damageDelta!=null ? '+'+num(c.damageDelta)+t(' 伤害',' damage'):''].filter(Boolean).join(' · ');
 const imageUrl = (c,kind) => `/${kind}/${c.id}?v=${c.mtime}`;
 function updateSidebar() {
   all('[data-nav]').forEach(b => {
@@ -132,9 +134,8 @@ function renderHero(results) {
   hero.hidden = !!insightIds || !results.length || page>1 || !!$('query').value.trim() || section==='duplicate' || section==='weekly' ||
     !!selectedTags.size || fields.some(k=>!$(k).disabled && $(k).value);
   if (hero.hidden) return;
-  // Interleave both games for the carousel, keeping the newest recording first.
-  const picks = [results[0], results.find(c=>c.game!==results[0].game), results.find(c=>c.favorite), ...results.slice(0,5)];
-  const group = [...new Set(picks.filter(Boolean))].slice(0,5);
+  const group = window.ClipInsights.featured(results);
+  if(!group.length){hero.hidden=true;hero.replaceChildren();featured=0;return;}
   featured %= group.length;
   const c = group[featured];
   const meta = [date(c,true), c.map, c.character, t(rankText(c))].filter(Boolean).map(esc).join(' <em>·</em> ');
@@ -143,7 +144,7 @@ function renderHero(results) {
     <div class="hero-body">
       <div class="eyebrow">${icon('bolt')}${t('高光回放')}<span></span>${sourceIcon(c)}${esc(t(c.source))}</div>
       <div class="hero-title ${c.game}">${gameName(c)}</div>
-      <div class="hero-meta">${meta}${c.kills == null?'':` <em>·</em> ${kills(c)}`}<em>·</em>${icon('clock')}${time(c.duration)}</div>
+      <div class="hero-meta">${meta}<em>·</em><span class="stat">${icon('target')}${clipStats(c)}</span><em>·</em>${icon('clock')}${time(c.duration)}</div>
       <div class="row">
         <button class="solid" data-play="${c.id}">${icon('play')}${t('播放片段')}</button>
         <button class="glass" data-trim="${c.id}">${icon('cut')}${t('裁剪导出')}</button>${heart(c)}
@@ -169,7 +170,7 @@ function card(c,place=0) {
       </span>
       <span class="caption">
         <b title="${esc(c.title)}">${badge(c)}<span>${esc(c.title)}</span></b>
-        <span class="subline">${group}${labels.length?`<span title="${labels.join(' · ')}">${labels.join(' · ')}</span>`:''}${kills(c)}<span>${size(c.size)}</span></span>
+        <span class="subline">${place?`<span class="stat">${icon('target')}${clipStats(c)}</span>`:group+(labels.length?`<span title="${labels.join(' · ')}">${labels.join(' · ')}</span>`:'')+kills(c)}<span>${size(c.size)}</span></span>
         ${tags.length?`<span class="tagline" title="${esc(tags.join(' · '))}">${tags.slice(0,3).map(t=>`<span>${esc(t)}</span>`).join('')}</span>`:''}
       </span>
     </button>
@@ -186,7 +187,7 @@ function monday(date) {
 }
 function weeklyPicks(rows) {
   const groups=new Map();
-  const sorted=[...rows].sort((a,b)=>b.rating-a.rating || (b.kills??-1)-(a.kills??-1) || recorded(b)-recorded(a));
+  const sorted=rows.filter(window.ClipInsights.eligible).sort(window.ClipInsights.byHighlight);
   for (const c of sorted) {
     const key=monday(recorded(c)*1000);
     const group=groups.get(key)||[];
@@ -308,7 +309,7 @@ function draw() {
     const message = empty ? (scanning?t('正在扫描录像…'):t('还没有找到录像')) : filtered ? t('没有匹配的片段') :
       weekly?t('还没有可上榜的高光'):section==='favorite'?t('还没有收藏的片段'):section==='duplicate'?t('没有发现完全相同的录像'):t('暂无片段');
     const hint=!empty && (terms.length || selected.length || weekly)?
-      `<p>${weekly?t('每周榜仅收录有评分的录像。')+' ':''}${t('可在播放器中分析画面，或手动补充战斗标签。')}</p>`:'';
+      `<p>${weekly?t('每周榜只收录能定位到击杀的片段。请分析画面或在时间轴上标记击杀。','Weekly picks require timed kills. Analyze the footage or mark a kill on the timeline.'):t('可在播放器中分析画面，或手动补充战斗标签。')}</p>`:'';
     const action = empty || (section==='NVIDIA' && !filtered)?`<button class="outline" data-open-folders>${t('选择录像目录')}</button>`:
       filtered?`<button class="outline" data-clear>${t('清空筛选与搜索')}</button>`:`<button class="outline" data-back>${t('浏览全部高光')}</button>`;
     $('empty').innerHTML = icon('library')+`<h2>${message}</h2>${hint}${action}`;
@@ -436,7 +437,13 @@ function updateTagMode() {
 }
 function combatInfo(c,reset=false) {
   const stats=[];
-  if (c.game==='apex' && c.damage!=null) stats.push(t('累计伤害 ','Damage ')+num(c.damage));
+  if(c.clipKills>0) stats.push(clipStats(c));
+  if(c.game==='apex'){
+    if(c.damageDelta!=null){
+      if(!c.clipKills)stats.push(t('片段伤害 ','Clip damage ')+'+'+num(c.damageDelta));
+      stats.push(t('右上角 ','HUD ')+num(c.damageStart)+' → '+num(c.damageEnd));
+    }else stats.push(c.damageChecked?t('片段伤害未能确认','Clip damage uncertain'):t('片段伤害待分析','Clip damage pending'));
+  }
   if (c.health!=null) stats.push(t('最低血量约 ','Lowest HP ≈ ')+c.health+'%');
   if (c.weapons?.length) stats.push(t('识别武器 ','Weapons ')+ c.weapons.join(' / '));
   $('combatStats').hidden=!stats.length;
@@ -1018,7 +1025,7 @@ async function loadCuts(pick=false, compare=null) {
   }
   if(pick && ranges.length){
     const best=compare && ranges.find(c=>c.scene===compare.scene && c.start<compare.end && c.end>compare.start)
-      || ranges.reduce((a,b)=>b.rating>a.rating?b:a);
+      || ranges.reduce((a,b)=>b.kills>a.kills || (b.kills===a.kills && b.rating>a.rating)?b:a);
     applyCut(best,$('cuts').children[ranges.indexOf(best)]);
   } else if (selectedCut) {
     const i=ranges.findIndex(c=>JSON.stringify(c.ranges)===JSON.stringify(selectedCut.ranges));
@@ -1045,6 +1052,7 @@ async function loadCuts(pick=false, compare=null) {
   const basic=ranges.some(c=>c.preserved)?t('证据不足，保留原片。后台不会自动导出这条录像。','Not enough evidence. Keeping the original and skipping automatic export.'):
     active.game==='r6'?r6Hint:basics[mode];
   const hint=ranges.length?basic+(selectedCut?'':' '+t('点击选段可调整。')):
+    !active.clipKills?t('未确认片段内击杀，已跳过自动剪辑。可分析画面、在时间轴标记击杀或手动选区导出。','No confirmed kills. Automatic cuts skipped. Analyze the footage, mark kills on the timeline or export a manual range.'):
     active.analyzed?t('没有合适的战斗选段，可切换模式或手动标记起止点。'):t('没有可用的录制标记，点击「分析画面」查找战斗。');
   $('cutHint').textContent=[hint,...(ranges.length?data.warnings:data.warnings.filter(w=>w.includes('排除'))).map(w=>t(w))].join(' ');
 }
@@ -1102,9 +1110,16 @@ function displayAnalysis(s) {
   const pending=clips.filter(c=>c.pending).length;
   $('seePending').hidden=!pending;
   $('seePending').textContent=t(`查看 ${num(pending)} 条待确认片段`,`Review pending clips · ${num(pending)}`);
-  $('combatOption').hidden=$('retryOption').hidden=busy;
+  const missing=clips.reduce((n,c)=>n+Number(c.game==='apex' && c.clipKills>0 && c.duration>0 && !c.damageChecked),0);
+  $('damageOption').hidden=busy || s.state==='paused' || !missing;
+  if(!missing)$('damageOnly').checked=false;
+  $('damageCount').textContent=t('仅补算 Apex 击杀片段伤害','Only analyze damage in Apex clips with kills')+' · '+num(missing);
+  $('combatOption').hidden=$('retryOption').hidden=busy || s.state==='paused' || $('damageOnly').checked;
   $('runBatch').textContent=busy?t('暂停分析'):s.state==='paused'?t('继续补全'):t('补全缺失标签');
+  if(!busy && !$('damageOption').hidden && $('damageOnly').checked)
+    $('runBatch').textContent=t('补算片段伤害','Analyze clip damage');
 }
+$('damageOnly').onchange=()=>displayAnalysis(analysisState);
 $('aiOpen').onclick=()=>{
   $('analysisDialog').showModal();
   displayAnalysis(analysisState);
@@ -1116,7 +1131,9 @@ $('runBatch').onclick=async()=>{
   $('runBatch').disabled=true;
   try {
     const busy=analysisState.state==='running';
-    displayAnalysis(await api(busy?'pause':'analyze',{batch:true,rematch:$('rematch').checked,indexAll:$('indexAll').checked}));
+    const damageOnly=!$('damageOption').hidden && $('damageOnly').checked;
+    displayAnalysis(await api(busy?'pause':'analyze',{batch:true,damageOnly,rematch:$('rematch').checked,indexAll:$('indexAll').checked}));
+    $('damageOnly').checked=false;
     $('rematch').checked=false;
     schedule(220);
   } catch(error){handle(error);}

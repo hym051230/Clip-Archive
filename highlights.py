@@ -1,6 +1,7 @@
 """Search facets derived from timed game events, independently of the filename."""
 
 import re
+from credits import kill_times
 from cuts import plan
 
 
@@ -29,6 +30,13 @@ _ALIASES = {
 
 def enrich(clip, analysis):
     """Attach labels without converting predictions into permanent manual edits."""
+    # Never substitute a filename, a match total or an old peak HUD reading.
+    # An edited timeline is evaluated each time so a deleted kill cannot linger.
+    clip["clipKills"] = len(kill_times(clip, analysis))
+    apex = clip["game"] == "apex"
+    clip["damageChecked"] = apex and "damageDelta" in analysis
+    for key in ("damageStart", "damageEnd", "damageDelta"):
+        clip[key] = analysis.get(key) if apex else None
     recorded = clip["events"]
     visual = analysis.get("events", [])
     evidence = analysis.get("intel", [])
@@ -137,8 +145,8 @@ def enrich(clip, analysis):
             extra.append(_NUMBERS[count] + "杀")
         if count == 2:
             extra.append("双杀")
-    if clip["damage"] is not None:
-        extra.append(f"{clip['damage']}伤害")
+    if clip["damageDelta"] is not None:
+        extra.append(f"{clip['damageDelta']}伤害")
     if clip["health"] is not None:
         extra.append(f"{clip['health']}%血量")
     clip["keywords"] = " ".join(dict.fromkeys(s for s in extra if s))

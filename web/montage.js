@@ -157,7 +157,7 @@
       ...readLayers(sheet),
       overlays:overlays.map(({id,start,end,at,width,corner})=>({id,start,end,at,width,corner})),
       transitionMs:+value('mixTransitionMs'),musicAt:+value('mixMusicAt'),musicStart:+value('mixMusicStart'),
-      preset:selection?'selection':mode, game:value('mixGame'),
+      preset:selection?'selection':mode, game:value('mixGame'), filtered:mode==='filtered',
       character:mode==='character'?value('mixCharacter'):'',
       from:mode==='custom'?value('mixFrom'):'', to:mode==='custom'?value('mixTo'):'',
       favorite:$('mixFavorite').checked,
@@ -828,7 +828,7 @@
     $('mixBack').disabled=browsePage<=1;
     $('mixNext').disabled=browsePage>=pages;
     $('mixChoices').innerHTML=entries.slice((browsePage-1)*perPage,browsePage*perPage).map(c=>{
-      const info=[date(c,true),c.character,c.map,c.kills==null?'':killLabel(c.kills),time(c.duration)].filter(Boolean).join(' · ');
+      const info=[date(c,true),c.character,c.map,c.clipKills?clipStats(c):t('无确认击杀','No confirmed kills'),time(c.duration)].filter(Boolean).join(' · ');
       return `<label class="mix-option">
         <input type="checkbox" value="${esc(c.id)}" ${checked.has(c.id)?'checked':''}>
         <img src="${imageUrl(c,'thumb')}" alt="" loading="lazy">

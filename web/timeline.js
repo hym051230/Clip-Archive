@@ -20,7 +20,9 @@
     health:['血量','Health'], weapons:['武器','Weapons'], tags:['战斗标签','Combat tags']
   };
   const kindName=key=>Object.hasOwn(cues,key)?t(...cues[key]):t(labelNames[key]||key||'');
-  const eventName=e=>[kindName(e.kind),e.headshot&&kindName('headshot'),e.penetration&&t('穿墙'),e.longshot&&t('远距')].filter(Boolean).join(' · ');
+  const pendingKill=e=>e?.kind==='kill' && e.origin==='vision' && e.confirmed!==true;
+  const eventName=e=>[kindName(e.kind),pendingKill(e)&&t('待确认','Unconfirmed'),
+    e.headshot&&kindName('headshot'),e.penetration&&t('穿墙'),e.longshot&&t('远距')].filter(Boolean).join(' · ');
   const timed=e=>Number.isFinite(e?.t) && e.t>=0;
   const position=()=>player.currentTime||0;
   const duration=()=>active?.duration||0;
@@ -248,7 +250,10 @@
       if(!available.has(key)) available.set(key,[]);
       available.get(key).push(index);
     });
-    evidence=(data.evidence||[]).map(row=>({...row,marker:available.get(markerKey(row))?.shift()}));
+    evidence=(data.evidence||[]).map(row=>{
+      const marker=available.get(markerKey(row))?.shift();
+      return {...row,marker,confirmed:markers[marker]?.confirmed};
+    });
     for(const [key,entry] of Object.entries(data.labels||{})){
       if(!Object.hasOwn(inputs,key) || (key==='rank' && active.game!=='apex')) continue;
       if(!evidence.some(e=>e.kind===key)) evidence.push({...entry,field:key,kind:key});
@@ -353,7 +358,13 @@
       markerTime.value=item.t;
       for(const [flag,id] of Object.entries(traitFields)) $(id).checked=item[flag]===true;
       updateTraitVisibility();
-      $('inspectNote').textContent=t('保存后用手动事件重新选段，可恢复自动。','Manual events update suggested cuts. You can restore automatic events.');
+      $('inspectNote').textContent=pendingKill(item)?
+        t('选择「击杀」并保存可确认这一项。其他待确认击杀不会写入手动事件。',
+          'Save as a kill to confirm this marker. Other unconfirmed kills stay out of manual events.'):
+        markers.some(pendingKill)?
+        t('手动事件不包含待确认的击杀。恢复自动事件后可重新核对。',
+          'Manual events skip unconfirmed kills. Restore automatic events to review them again.'):
+        t('保存后用手动事件重新选段，可恢复自动。','Manual events update suggested cuts. You can restore automatic events.');
     } else {
       const tags=key==='tagEdits';
       $('fieldName').textContent=tags?t('战斗标签'):t(labelNames[key]);
@@ -437,12 +448,15 @@
           const at=markerTime.valueAsNumber;
           if(!Number.isFinite(at) || at<0 || at>=duration()) throw Error(t('请检查事件类型和时间。'));
           const original=markers[editing];
-          const item={...(original?.kind===markerKind.value?original:{}),kind:markerKind.value,t:at};
+          const item={...(original?.kind===markerKind.value?original:{}),kind:markerKind.value,t:at,origin:'manual'};
+          delete item.confirmed;
           if(item.kind==='kill') for(const [flag,id] of Object.entries(traitFields)) item[flag]=$(id).checked;
           if(editing==null) events.push(item);
           else events[editing]=item;
         }
-        const updated=await api('events',{id:target.id,events:action==='reset'?null:events});
+        // The server treats every submitted marker as manually verified. Apply
+        // the edit by index first so stacked and same-tick kills stay distinct.
+        const updated=await api('events',{id:target.id,events:action==='reset'?null:events.filter(e=>!pendingKill(e))});
         const row=clips.find(c=>c.id===target.id);
         if(row) {
           const kills=$('editKills');

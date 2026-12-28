@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import autoclip
 from archive import Archive
+from credits import kill_times
 
 
 def event(kind, t, score=1):
@@ -60,6 +61,83 @@ class TestSelectedKills(unittest.TestCase):
         clip["kills"] = 1
         self.assertEqual(autoclip.selected_kills(clip, analysis, 0, 20), 1)
         self.assertIsNone(autoclip.selected_kills(clip, analysis, 2, 8))
+
+
+class TestClipCredits(unittest.TestCase):
+    def test_half_open_same_tick_distinct_outplayed_credits(self):
+        clip = dict(game="apex", source="Outplayed", duration=20, kills=9,
+                    events=[event("kill", t) for t in (-1, 0, 8, 8, 20, 21)])
+        analysis = dict(events=[event("kill", 8.2, .96)])
+        self.assertEqual(kill_times(clip, analysis), [0, 8, 8])
+        self.assertEqual(kill_times(dict(clip, events=[])), [])
+        self.assertEqual(kill_times(dict(clip, events=[]), analysis), [8.2])
+
+    def test_opening_popup_and_weak_counter_are_not_confirmed_kills(self):
+        clip = dict(game="apex", source="NVIDIA", duration=30)
+        visual = [event("kill", 0, .96), event("damage", 6), event("kill", 7, .79)]
+        analysis = dict(events=visual, complete=True)
+        self.assertEqual(kill_times(clip, analysis), [])
+        self.assertEqual(autoclip.suggestions(clip, analysis)["cuts"], [])
+        visual.append(event("kill", 9, .96))
+        self.assertEqual(kill_times(clip, analysis), [9])
+        proposal = autoclip.suggestions(clip, analysis)
+        self.assertEqual(proposal["cuts"][0]["kills"], 1)
+        self.assertEqual(len(proposal["events"]), len(visual))  # still available for review
+        self.assertEqual([m["confirmed"] for m in proposal["events"] if m["kind"] == "kill"],
+                         [False,False,True])
+        self.assertTrue(all("confirmed" not in m for m in visual))
+
+    def test_recorder_assist_conflict_and_weak_prompt(self):
+        clip = dict(game="r6", duration=35, source="Medal", events=[event("kill", 7)])
+        evidence = dict(events=[event("assist", 7.05), event("kill", 7.2, .89),
+                                event("kill", 18, .86), event("kill", 24, .95)])
+        self.assertEqual(kill_times(clip, evidence), [24])
+        evidence["events"].append(event("kill", 7.25, .98))
+        self.assertEqual(kill_times(clip, evidence), [7, 24])
+
+    def test_siege_streak_pairs_each_hud_flash_once_even_if_the_next_is_closer(self):
+        clip = dict(game="r6", duration=20, source="Medal",
+                    events=[event("kill", 10), event("kill", 8)])
+        visual = dict(events=[event("kill", 8.3, .98), event("kill", 6.5, .98)])
+        self.assertEqual(kill_times(clip, visual), [8, 10])
+        self.assertEqual(autoclip.suggestions(clip, visual)["cuts"][0]["kills"], 2)
+
+    def test_conflicts_zero_clear_and_manual_timeline_override(self):
+        for game in ("apex", "r6"):
+            clip = dict(game=game, duration=28, source="Outplayed",
+                        events=[event("kill", 4), event("kill", 13)])
+            visual = dict(events=[event("kill", 4.1, .98)])
+            for changes in (dict(kills=0), dict(kills=None, killsEdited=True),
+                            dict(kills=1, killsEdited=True), dict(eventEdits=[]),
+                            dict(eventEdits=[event("assist", 12)])):
+                changed = dict(clip, **changes)
+                self.assertEqual(kill_times(changed, visual), [])
+                self.assertEqual(autoclip.suggestions(changed, visual)["cuts"], [])
+            manual = dict(clip, kills=0, eventEdits=[event("kill", 14.5)])
+            self.assertEqual(kill_times(manual, visual), [14.5])
+            self.assertEqual(kill_times(dict(manual, killsEdited=True), visual), [])
+
+    def test_hitless_fights_do_not_produce_cuts_or_safe_mode_fallback(self):
+        clip = dict(game="apex", duration=90, source="NVIDIA", events=[])
+        evidence = dict(events=[event("damage", 6), event("damage", 7), event("knockdown", 8),
+                                event("armor_break", 9), event("assist", 10),
+                                event("squad_wipe", 11), event("victory", 12)])
+        for mode in ("full", "highlights", "clutch"):
+            profile = dict(mode=mode, before=5, after=3, merge=True, safe=True)
+            proposal = autoclip.suggestions(clip, evidence, profile=profile)
+            self.assertFalse(proposal["cuts"])
+            self.assertTrue(any("跳过自动剪辑" in w for w in proposal["warnings"]))
+        evidence["events"].extend([event("damage", 51), event("kill", 56)])
+        cut, = autoclip.suggestions(clip, evidence)["cuts"]
+        self.assertGreater(cut["start"], 12)
+        self.assertEqual(cut["kills"], 1)
+
+    def test_kill_inside_gap_does_not_qualify_output(self):
+        clip = dict(game="apex", source="Outplayed", duration=25,
+                    events=[event("kill", 10), event("kill", 21)])
+        cut = dict(start=4, end=21, kills=2, ranges=[dict(start=4, end=10), dict(start=14, end=21)])
+        with patch("autoclip.plan", return_value=[cut]):
+            self.assertEqual(autoclip.suggestions(clip, None)["cuts"], [])
 
 
 class TestSuggestions(unittest.TestCase):
@@ -258,6 +336,60 @@ class TestAnalysisStore(unittest.TestCase):
     def run_worker(self):
         work = self.thread.call_args.kwargs
         work["target"](*work["args"])
+
+    def test_damage_refresh_preserves_raw_legacy_analysis_and_skips_zero_kills(self):
+        from backup import _check_analysis
+        self.add("empty", kills=0)
+        self.add("title_only", kills=5)
+        clip = self.add("action", events=[dict(kind="kill", t=5)])
+        key = clip["id"]
+        previous = dict(complete=True, labels={"character":label("Loba")}, events=[], editVersion=6,
+                        damage=3021, health=51, rating=80)
+        self.archive.save_analysis(clip, previous)
+        self.archive.update(key, {"character":"Wraith"})
+        before = self.archive.get(key)
+        self.assertEqual(before["clipKills"], 1)
+        self.assertFalse(before["damageChecked"])
+        self.assertIsNone(before["damageDelta"])
+        self.assertNotIn("3021伤害", before["keywords"])
+        queue = self.queue()
+        with patch("autoclip.samples", side_effect=lambda *a, **k: ((i, None) for i in range(1))) as reader, patch(
+            "autoclip.ApexStats") as stats:
+            stats.return_value.summary.return_value = dict(health=None,damage=3021,damageStart=2910,
+                                                          damageEnd=3021,damageDelta=111)
+            queue.start(damage_only=True)
+            self.run_worker()
+            self.assertEqual(queue.status()["total"], 1)
+            self.assertEqual(queue.status()["filled"], 1)
+            queue.start(damage_only=True)
+            self.run_worker()
+            self.assertEqual(queue.status()["total"], 0)
+            reader.assert_called_once()
+        after = self.archive.get(key)
+        self.assertEqual(after["character"], "Wraith")
+        self.assertIn("111伤害",after["keywords"])
+        self.assertEqual(after["health"],51)
+        self.assertTrue(after["damageChecked"])
+        self.assertFalse(after["indexedCombat"])
+        raw = self.archive.analysis(key,raw=True)
+        self.assertEqual(raw["labels"],previous["labels"])
+        _check_analysis(raw,"apex",45)
+        for other in (dict(damageDelta=3021), dict(damageStart=None), dict(damageEnd=-1)):
+            with self.assertRaises(ValueError):
+                _check_analysis(dict(raw,**other),"apex",45)
+
+    def test_partial_damage_pass_does_not_forge_a_complete_or_sampled_analysis(self):
+        from backup import _check_analysis
+        clip = self.add("uncertain",events=[dict(kind="kill", t=8)])
+        queue = self.queue()
+        with patch("autoclip.samples",side_effect=lambda *a,**k: (x for x in [])):
+            queue.start(damage_only=True)
+            self.run_worker()
+        item = self.archive.get(clip["id"])
+        self.assertFalse(item["analyzed"] or item["sampled"] or item["hudChecked"])
+        self.assertTrue(item["damageChecked"])
+        self.assertIsNone(item["damageDelta"])
+        _check_analysis(self.archive.analysis(item["id"]),"apex",45)
 
     def test_batch_priority_runs_once_then_skips_cached_work(self):
         pending = self.add("pending")

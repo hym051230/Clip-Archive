@@ -67,8 +67,17 @@ def _check_analysis(data, game, duration):
         return
     _require(isinstance(data, dict) and set(data) <= {
         "complete", "editVersion", "hudVersion", "rating", "labels", "events",
-        "intel", "health", "damage", "rankLabel"
+        "intel", "health", "damage", "damageStart", "damageEnd", "damageDelta", "damageOnly", "rankLabel"
     })
+    if "damageOnly" in data:
+        _require(game == "apex" and type(data["damageOnly"]) is bool and not data.get("complete"))
+    counters = ("damageStart", "damageEnd", "damageDelta")
+    if any(k in data for k in counters):
+        _require(game == "apex" and all(k in data for k in counters))
+        start, end, delta = (data[k] for k in counters)
+        _require(all(data[k] is None for k in counters) or
+                 (all(type(data[k]) is int and 0 <= data[k] <= 1_000_000 for k in counters)
+                  and end - start == delta))
     _require(type(data.get("complete", False)) is bool)
     for key in ("editVersion", "hudVersion"):
         _require(type(data.get(key, 0)) is int and 0 <= data.get(key, 0) <= 1000)

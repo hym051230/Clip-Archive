@@ -12,6 +12,7 @@ from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
 from combatintel import Approach, AudioBursts, Crossfire, swaps
+from credits import credited, kill_times, reconcile
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
@@ -53,8 +54,7 @@ def selected_kills(clip, analysis, start, end, ranges=None):
     if len(recorded) == total and all(kept(t) for t in recorded):
         # A final Medal credit may be obscured by the round victory banner.
         return total
-    events, _ = reconcile(clip, (analysis or {}).get("events", []))
-    kills = [e["t"] for e in events if e["kind"] == "kill"]
+    kills = kill_times(clip, analysis)
     if not kills:
         # The editor rounds the full duration to hundredths of a second.
         return total if not recorded and covered > 0 and 0 < duration <= covered + .005 else None
@@ -62,54 +62,6 @@ def selected_kills(clip, analysis, start, end, ranges=None):
     if total is not None and count > total:
         return None
     return count if count or total == len(kills) else None
-
-
-def reconcile(clip, visual):
-    """Do not double count an event just because both sources observed it."""
-    if isinstance(clip.get("eventEdits"), list):
-        return [dict(e, origin="manual") for e in clip["eventEdits"]], []
-    recorded = [dict(e, origin="recorder") for e in clip.get("events", [])]
-    seen = [dict(e, origin="vision") for e in visual if 0 <= e["t"] < clip["duration"]]
-    warnings = []
-    if clip["game"] == "apex":
-        if recorded:
-            # Outplayed supplies clip-level, simultaneous credits. Use the
-            # picture for the approach and first damage that are not logged.
-            kinds = {e["kind"] for e in recorded}
-            seen = [e for e in seen if e["kind"] not in kinds
-                    and (e["kind"] in ("damage", "push", "low_health", "menu", "armor_break",
-                                       "reload", "reposition", "squad_wipe") or e["score"] >= .92
-                         or (e["kind"] == "knockdown" and e["score"] >= .82))]
-        merged = recorded + seen
-        if any(e["kind"] == "kill" and e["score"] < .92 for e in seen):
-            warnings.append("计数栏变化可能是击杀，请预览确认。")
-    else:
-        merged = []
-        hits = [e for e in seen if e["kind"] == "kill"]
-        other = [e for e in seen if e["kind"] in ("assist", "victory") and e["score"] >= .92]
-        for mark in recorded:
-            if mark["kind"] != "kill":
-                merged.append(mark)
-                continue
-            near = min(hits, key=lambda e: abs(e["t"]-mark["t"]), default=None)
-            if near and abs(near["t"]-mark["t"]) <= 2:
-                hits.remove(near)
-                mark.update(origin="both", reason="录制标记与击杀画面相符")
-                for tag in ("headshot", "penetration"):
-                    if near.get(tag):
-                        mark[tag] = True
-            elif any(abs(e["t"]-mark["t"]) <= 1.8 for e in other):
-                warnings.append("录制标记附近出现助攻或回合胜利提示，已排除此处疑似击杀。")
-                continue
-            elif clip["source"] == "Medal":
-                mark.update(score=.75, reason="仅有 Medal 击杀标记，请确认")
-            merged.append(mark)
-        merged.extend(e for e in hits if e["score"] >= .82)
-        merged.extend(e for e in seen if e["kind"] in ("menu", "push", "low_health", "round_end", "death")
-                      or (e["kind"] == "victory" and e["score"] >= .92))
-        if any(e.get("score", 1) < .92 and e["kind"] == "kill" for e in merged):
-            warnings.append("部分击杀仅有录制标记或短暂得分提示，请预览确认。")
-    return sorted(merged, key=lambda e: e["t"]), list(dict.fromkeys(warnings))
 
 
 def hud_labels(clip, recognizer, frames, frame_times=()):
@@ -180,27 +132,35 @@ def analyze(clip, recognizer, progress):
     evidence.extend(crossfire.evidence(matched, clip["duration"]))
     evidence.sort(key=lambda e: e["t"])
     labels = hud_labels(clip, recognizer, frames, frame_times)
-    observed = [e for e in events if e["kind"] == "kill" and not (
-        clip["game"] == "apex" and clip.get("events") and e["score"] < .92)]
+    observed = [e for e in events if e["kind"] == "kill" and 0 <= e["t"] < clip["duration"] and not (
+        apex and (e["t"] == 0 or (clip.get("events") and e["score"] < .92)))]
     if observed and (clip["kills"] is None or "kills" in clip.get("vision", {})):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 6, "labels": labels, "events": events,
+    return {"complete": True, "editVersion": 7, "labels": labels, "events": events,
             "intel": evidence, **(stats.summary() if stats else {})}
 
 
 def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=None):
     analysis = analysis or {}
     events, warnings = reconcile(clip, analysis.get("events", []))
+    hits = credited(clip, events)
+    credits = [e["t"] for e in hits]
     if not analysis.get("complete") and events and not isinstance(clip.get("eventEdits"), list):
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
-    if analysis.get("complete") and analysis.get("editVersion", 0) < 6:
-        warnings.append("旧版结果已保留，重新分析可使用智能剪辑 4.0 的新线索。")
-    if not profile and clip["game"] == "apex" and mode == "full" and not any(
+    version = 7 if clip["game"] == "apex" else 6
+    if analysis.get("complete") and analysis.get("editVersion", 0) < version:
+        warnings.append("旧版分析已保留。重新分析可更新片段击杀和 Apex 伤害增量。")
+    if not credits:
+        warnings.append("未找到可确认的片段内击杀，已跳过自动剪辑。你仍可手动标记击杀或选区导出。")
+    elif not profile and clip["game"] == "apex" and mode == "full" and not any(
             e["kind"] in ("damage", "armor_break") for e in events):
         warnings.append("未识别到起手伤害，按战斗事件向前保留 9 秒。")
-    cuts = plan(clip["game"], clip["duration"], events, before, after, mode,
+    # Keep weak hints visible for review but never use one to start, extend or
+    # merge fights. A hit-free clip must not trigger the full-source fallback.
+    anchors = [e for e in events if e["kind"] != "kill"] + hits if hits else []
+    cuts = plan(clip["game"], clip["duration"], anchors, before, after, mode,
                 intel=analysis.get("intel", []), profile=profile)
     if cuts and cuts[0].get("preserved"):
         warnings.append("战斗边界不确定，已保留原片。可手动调整或关闭「不确定时保留原片」。")
@@ -216,13 +176,29 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
             value = round(value + (.01 if value < stamp else -.01), 2)
         return min(clip["duration"], value)
 
+    confirmed = []
     for cut in cuts:
+        if not cut["kills"]:
+            continue
         for part in [cut, *cut["ranges"]]:
             for key in ("start", "end"):
                 part[key] = snap(part[key])
+        # Count the final, disjoint, half-open intervals, not the bounding
+        # box. A kill trimmed out by compact mode must not qualify the cut.
+        cut["kills"] = sum(bisect_left(credits, p["end"]) - bisect_left(credits, p["start"])
+                           for p in cut["ranges"])
+        if not cut["kills"]:
+            continue
         cut["kept"] = round(sum(part["end"] - part["start"] for part in cut["ranges"]), 2)
+        confirmed.append(cut)
+    # Reconciliation creates per-request copies. Keep review-only markers
+    # identifiable when the player edits an unrelated timeline event.
+    accepted = {id(e) for e in hits}
+    for event in events:
+        if event["kind"] == "kill":
+            event["confirmed"] = id(event) in accepted
     return {"clip": clip, "labels": analysis.get("labels", {}), "warnings": warnings,
-            "events": events, "cuts": cuts}
+            "events": events, "cuts": confirmed}
 
 
 class Paused(Exception):
@@ -336,6 +312,7 @@ class AnalysisQueue:
                 if not clip:
                     raise ValueError("找不到原文件，请重新扫描。")
                 item = self._item(clip, old["kind"] == "quick")
+                item["kind"] = old["kind"]
                 del self.failures[ticket]
                 item["force"] = True
                 self.jobs[ticket] = item
@@ -363,7 +340,7 @@ class AnalysisQueue:
         return dict(rematch=rematch, indexAll=index_all, held=False, planned=False,
                     done=0, total=0, failed=0, filled=0)
 
-    def start(self, clip_id=None, rematch=False, index_all=False):
+    def start(self, clip_id=None, rematch=False, index_all=False, damage_only=False):
         with self.lock:
             if self.closing:
                 raise ValueError("任务管理器已关闭。")
@@ -383,7 +360,9 @@ class AnalysisQueue:
                                   progress=0, done=0, total=1, failed=0, filled=0,
                                   error="", last=None, priority=None)
             else:
-                self.batch = self.batch or self._new_batch(rematch, index_all)
+                if not self.batch:
+                    self.batch = self._new_batch(rematch, index_all)
+                    self.batch["damageOnly"] = damage_only
                 self.batch["held"] = False
                 rematch, index_all = self.batch["rematch"], self.batch["indexAll"]
                 self.store.save(self.batch)
@@ -427,15 +406,29 @@ class AnalysisQueue:
                 self.state.update(saved)
             self._progress(value)
 
-    def _one(self, key, quick, urgent=False, rematch=False):
+    def _one(self, key, quick, urgent=False, rematch=False, damage_only=False):
         self._progress(0)
         clip = self.archive.get(key)
         if not clip or (quick and not _needs_hud(clip, rematch)):
             return
         with self.lock:
             self.state.update(id=key, title=clip["title"], phase="匹配角色和地图" if quick else "分析战斗画面")
+            if damage_only:
+                self.state["phase"] = "补算片段伤害"
         try:
-            if quick:
+            if damage_only:
+                if clip["game"] != "apex" or not clip["clipKills"] or clip["damageChecked"]:
+                    return
+                counter = ApexStats()
+                with closing(samples(clip, observe=counter.observe, background=True)) as stream:
+                    for stamp, _ in stream:
+                        self._checkpoint(min(1., stamp / clip["duration"]))
+                # Preserve all labels behind the user's overrides, including
+                # the raw events needed by "Restore original events".
+                result = self.archive.analysis(key, raw=True) or {
+                    "complete": False, "labels": {}, "events": [], "damageOnly": True}
+                result.update({k: v for k, v in counter.summary().items() if k.startswith("damage")})
+            elif quick:
                 views, stamps = [], []
                 try:
                     frames = keyframes(clip, timestamps=stamps)
@@ -459,14 +452,18 @@ class AnalysisQueue:
             else:
                 result = self._full(clip, self._progress if urgent else self._checkpoint,
                                     background=not urgent)
-            if clip["game"] == "apex":
+            if not damage_only and clip["game"] == "apex":
                 result["hudVersion"] = 1
+            if not damage_only:
+                result.pop("damageOnly", None)
             self._progress(1)
             self.archive.save_analysis(clip, result)
             saved = self.archive.get(key)
             with self.lock:
                 if saved:
                     self.state["filled"] += len(set(saved["vision"]) - set(clip["vision"]))
+                    if damage_only and saved.get("damageDelta") is not None:
+                        self.state["filled"] += 1
                 if urgent and "full-" + key in self.failures:
                     del self.failures["full-" + key]
                     self.store.save(self.batch, remove=["full-" + key])
@@ -512,8 +509,7 @@ class AnalysisQueue:
                 result["labels"][field] = label
             elif new and new["value"] != label["value"]:
                 new["auto"] = False
-        matched, _ = reconcile(clip, result["events"])
-        planned = plan(clip["game"], clip["duration"], matched, intel=result.get("intel", []))
+        planned = suggestions(clip, result)["cuts"]
         result["rating"] = max((c["rating"] for c in planned), default=None)
         if clip["game"] == "apex":
             result["hudVersion"] = 1
@@ -553,6 +549,13 @@ class AnalysisQueue:
         rest = [t for t in full if not index_all or not t[0]["favorite"]]
         jobs = {("quick-" if q else "full-") + c["id"]: self._item(c, q)
                 for c, q in first + quick + rest}
+        if self.batch.get("damageOnly"):
+            # Prioritize the actual carousel contenders so a partial pass helps.
+            eligible = (c for c in library if c["game"] == "apex" and c["duration"] > 0
+                        and c["clipKills"] and not c["damageChecked"])
+            ordered = sorted(eligible, key=lambda c: (c["clipKills"], c["favorite"],
+                             c.get("rating") or 0, c["recordedAt"]), reverse=True)
+            jobs = {"damage-" + c["id"]: dict(self._item(c, False), kind="damage") for c in ordered}
         with self.lock:
             self.jobs = jobs
             for ticket in jobs:
@@ -586,6 +589,8 @@ class AnalysisQueue:
                 self.state["failedId"] = target
                 self.state["error"] = "录像已更改或不可用，请重新扫描。"
             return "version"
+        if item["kind"] == "damage":
+            return self._one(target, False, damage_only=True)
         if not quick and not item.get("force") and (
                 current["indexedCombat"] if self.batch["indexAll"] else
                 current["analyzed"] or current["kills"] is not None):
@@ -599,8 +604,10 @@ class AnalysisQueue:
             library = self.archive.clips()
             if not key and not self.batch["planned"]:
                 self._plan(library, rematch, index_all)
-            self.recognizer.train(library, self._progress)
-            self._trained = time.monotonic()
+            # A damage-only pass needs no map or character reference videos.
+            if key or not self.batch.get("damageOnly") or any(j["kind"]!="damage" for j in self.jobs.values()):
+                self.recognizer.train(library, self._progress)
+                self._trained = time.monotonic()
             if key:
                 error = self._one(key, False, urgent=True)
                 with self.lock:
@@ -653,4 +660,7 @@ class AnalysisQueue:
             target, self.priority = self.priority, None
             self.state["priority"] = None
         if target:
+            if self._trained is None and self.batch.get("damageOnly"):
+                self.recognizer.train(self.archive.clips(), self._progress)
+                self._trained = time.monotonic()
             self._one(target, False, urgent=True)

@@ -43,7 +43,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 PORT = 17877
 
 
@@ -762,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("batch") is True:
                 if server.scanning:
                     raise ValueError("请等待目录扫描结束。")
+                if body.get("damageOnly") is True:
+                    return server.analysis.start(damage_only=True)
                 return server.analysis.start(rematch=body.get("rematch") is True,
                                              index_all=body.get("indexAll") is True)
             return server.analysis.start(self.clip(body.get("id"))["id"])

@@ -1,11 +1,13 @@
 """Select local highlights and turn a reviewed timeline into render inputs."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import date, datetime, timedelta
 import re
 
 import studio
 from autoclip import selected_kills, suggestions
+from credits import kill_times
 from montage_render import SPEEDS, TRANSITIONS, _timeline, montage_duration, overlay_span, render_montage
 
 
@@ -46,13 +48,24 @@ def _validate(body):
         opts[key] = text.strip()
     for key, default in (("gameVolume", 75), ("musicVolume", 40)):
         opts[key] = _volume(body.get(key, default))
-    for key in ("favorite", "sync"):
+    for key in ("favorite", "sync", "filtered"):
         opts[key] = body.get(key, False)
         if type(opts[key]) is not bool:
             raise ValueError("无效的开关。")
     if opts["preset"] == "character" and not opts["character"]:
         raise ValueError("请选择角色或干员。")
+    # Explicit IDs are also used by the dashboard and the filtered library.
+    # Only a hand-picked list may use excerpts without a timed elimination.
+    opts["manual"] = opts["preset"] == "selection" and not opts["filtered"]
     return opts
+
+
+def _priority(clip):
+    count = clip.get("clipKills")
+    if count is None:
+        count = len(kill_times(clip))
+    delta = clip.get("damageDelta") if clip["game"] == "apex" else 0
+    return count, delta or 0, clip.get("rating") or 0, bool(clip.get("favorite")), clip["recordedAt"]
 
 
 def _candidates(clips, body, opts, today):
@@ -78,9 +91,13 @@ def _candidates(clips, body, opts, today):
             raise ValueError("请从本地录像库选片。")
         index = {c["id"]: c for c in clips}
         clips = [index[k] for k in dict.fromkeys(ids) if k in index]
-    else:
-        clips = sorted(clips, key=lambda c: (c.get("rating") or 0, c.get("kills") or 0,
-                                            c.get("favorite"), c["recordedAt"]), reverse=True)
+    if not opts["manual"]:
+        # Skip empty detections before loading per-file analyses, particularly
+        # for large collections. Reviewed ranges keep the same duplicate order
+        # but never require kills, so players can still move either endpoint.
+        if "parts" not in body:
+            clips = [c for c in clips if c.get("clipKills") != 0]
+        clips = sorted(clips, key=_priority, reverse=True)
     found, seen = {}, set()
     for c in clips:
         if opts["game"] not in ("all", c["game"]) or (opts["favorite"] and not c["favorite"]):
@@ -88,8 +105,6 @@ def _candidates(clips, body, opts, today):
         if opts["character"] and (c.get("character") or "").casefold() != opts["character"].casefold():
             continue
         if not first <= datetime.fromtimestamp(c["recordedAt"]).date() <= last:
-            continue
-        if preset == "week" and not c.get("kills"):
             continue
         identity = c.get("duplicate") or c["id"]
         if identity not in seen and .1 <= (c.get("duration") or 0) <= 86401:
@@ -131,35 +146,59 @@ def _overlays(posted, clips, total, export):
     return items
 
 
+def _window(times, lo, hi, span, tail):
+    """Keep the most kills possible, preferring a tighter streak on ties."""
+    if hi - lo <= span:
+        return lo, hi
+    start, left, best = lo, 0, (0, 0)
+    for right, stamp in enumerate(times):
+        while stamp - times[left] >= span:  # [start, end)
+            left += 1
+        spread = stamp - times[left]
+        score = (right - left + 1, -spread)
+        if score > best:
+            best = score
+            # Keep room for the approach as well as the kill confirmation.
+            after = min(tail, .3 * (span - spread))
+            start = max(lo, min(hi - span, stamp + after - span))
+    return start, min(hi, start + span)
+
+
 def _pick(clip, analysis, opts, remaining, profile=None):
-    choices = suggestions(clip, analysis, profile=profile)["cuts"]
-    # A safety fallback must never become a truncated highlight.
+    times = sorted(kill_times(clip, analysis))
+    if not times and not opts["manual"]:
+        return None
+    choices = suggestions(clip, analysis, profile=profile)["cuts"] if times else []
     if choices and all(c.get("preserved") for c in choices):
+        # A safety fallback must never become a truncated highlight.
+        if opts["manual"] and round(clip["duration"] * 60) <= remaining:
+            return dict(id=clip["id"], start=0, end=clip["duration"], reason="保留原片", rating=clip.get("rating"))
         return None
-    if opts["preset"] == "week":
-        choices = [c for c in choices if c.get("kills")]
-    if choices:
-        best = max(choices, key=lambda c: (c["rating"], c.get("kills") or 0))
-        lo, hi, reason = best["start"], best["end"], best["reason"]
-        rating = best["rating"]
-    else:
-        # Do not invent event times for a whole-file kill count.
-        if opts["preset"] == "week":
-            return None
-        lo, hi, rating, reason = 0, clip["duration"], clip.get("rating"), "无时间标记 · 居中取段"
-    limit = min(remaining, 18*60 if clip["game"] == "apex" else 16*60)
     if not choices:
-        limit = min(limit, 8*60)
-    length = min(round((hi-lo)*60), limit)
-    if length < 6 or (length < 120 and hi-lo > 2):
-        return None
-    if length/60 < hi-lo:
-        if choices:
-            lo = hi-length/60
-        else:
-            lo = max(0, (hi+lo-length/60)/2)
-            hi = lo+length/60
-    return dict(id=clip["id"], start=lo, end=hi, reason=reason, rating=rating)
+        if not opts["manual"]:
+            return None
+        length = min(remaining / 60, 8, clip["duration"])
+        start = (clip["duration"] - length) / 2
+        return dict(id=clip["id"], start=start, end=start + length, reason="无时间标记 · 居中取段",
+                    rating=clip.get("rating"))
+    apex = clip["game"] == "apex"
+    span = min(remaining / 60, 18 if apex else 16)
+    best, part = None, None
+    for cut in choices:
+        lo, hi = cut["start"], cut["end"]
+        marks = times[bisect_left(times, lo):bisect_left(times, hi)]
+        if not marks or cut.get("preserved") or hi - lo < .1 - 1e-8:
+            continue
+        start, end = _window(marks, lo, hi, span, 3 if apex else 1.5)
+        kept = marks[bisect_left(marks, start):bisect_left(marks, end)]
+        if not kept:
+            continue
+        score = (len(kept), kept[0] - kept[-1], cut["rating"])
+        if best is None or score > best:
+            best = score
+            reason = cut["reason"] if (start, end) == (lo, hi) else f"{len(kept)} 击杀"
+            part = dict(id=clip["id"], start=start, end=end, reason=reason, rating=cut["rating"])
+    return part
 
 
 def _align(parts, opts, track, library, analyses):
@@ -190,6 +229,7 @@ def _align(parts, opts, track, library, analyses):
             start = min(max(a if part is left else a-delta, 0), clip["duration"]-length)
             end = min(clip["duration"], start + length)
             if (start < 0 or length < .8 or
+                    any((a <= t < b) != (start <= t < end) for t in kill_times(clip, analysis)) or
                     selected_kills(clip, analysis, a, b) != selected_kills(clip, analysis, start, end)):
                 break
             adjusted.append(dict(part, start=start, end=end))
@@ -253,9 +293,13 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
                 tail["start"] -= extra
                 tail["end"] = min(library[tail["id"]]["duration"], tail["end"]+gap-extra)
     if not parts:
+        warning = ("没有合适的选段，请调整日期、先分析录像或手选片段。" if opts["manual"] else
+                   "未找到可安全选取的击杀，请调整范围、分析录像或手选片段。")
+        if not opts["manual"] and any(c.get("clipKills") for c in library.values()):
+            warning = "已确认击杀，但交战边界不确定或选段超出时长。请分析画面、延长目标时长或手选原片。"
         return dict(parts=[], overlays=[], keyframes=[], captions=[], effects=[],
                     matched=len(library), duration=0, synced=0,
-                    warning="没有合适的选段，请调整日期、先分析录像或手选片段。")
+                    warning=warning)
     synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
     frames, overlaps, total = _timeline(parts, opts)
     duration = total/60
@@ -275,9 +319,12 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
     for p, length, overlap in zip(parts, frames, [0] + overlaps):
         cursor -= overlap
         clip = library[p["id"]]
+        analysis = analyses[p["id"]]
+        count = (selected_kills(clip, analysis, p["start"], p["end"]) if reviewed or opts["manual"] else
+                 sum(p["start"] <= t < p["end"] for t in kill_times(clip, analysis)))
         p.update(title=clip["title"], game=clip["game"], frames=length, overlap=overlap,
                  offset=cursor/60, speed=p.get("speed", 1), volume=p.get("volume", 100),
-                 kills=selected_kills(clip, analyses[p["id"]], p["start"], p["end"]))
+                 kills=count)
         cursor += length
     warnings = []
     if any("居中" in p["reason"] for p in parts):

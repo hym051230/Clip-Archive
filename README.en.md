@@ -8,7 +8,17 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.4.0 stable** · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v1.5.0 stable** · [Kill-based highlights](#kill-based-highlights) · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+
+### Kill-based highlights
+
+**Featured**, weekly picks, dashboard replays and automatic montages prioritize kills that occurred during the recording. A recent date, favorite or high score cannot promote a clip with no confirmed kills. The home carousel hides when no clip qualifies. The recordings stay in the library.
+
+- **Apex**　Rank by in-clip kills, then by the change in the upper-right damage counter. With two kills each, a clip going from 300 to 780 (+480) beats one going from 2,000 to 2,090 (+90). At about four samples per second, three matching readings within a short window confirm a value. A hidden HUD never resets the counter. Sustained drops and unreadable counters leave the value blank. Occlusion, spectating or delayed updates can still cause missed damage.
+- **Siege**　More kills in the recording rank higher. Recorder markers and visual confirmations are paired by time to avoid double counting. Your corrected timeline takes priority.
+- **Automatic cuts**　A confirmed kill must fall inside the retained ranges. Damage, knockdowns, assists, filenames and total counts alone cannot qualify a cut. Add or remove kill markers on the timeline to correct mistakes. An explicitly cleared or zero kill count blocks automatic cuts. Manual trims, manual Studio picks and existing drafts remain available. Learning from trims affects timing only.
+
+**Updating an existing library**　An old peak cannot reconstruct the damage gain. Open **Analyze → Only analyze damage in Apex clips with kills → Analyze clip damage**. This local pass prioritizes multi-kills and skips clips already checked. The option hides when there is no eligible backlog. Reanalyze individual recordings or use the normal batch analysis to find missing kill times.
 
 ### Montage Studio 2.0
 
@@ -34,7 +44,7 @@ Times follow the finished montage, including the intro and transition overlaps, 
 
 v1.1.2 fixes a Windows issue that could leave Clip Archive off-screen after minimizing to the system tray. Double-click the desktop shortcut or tray icon to bring back the running window. It keeps its previous size, position and maximized state. If the previous position is off-screen, Clip Archive brings the window back into view.
 
-**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.4.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.4.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
+**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.5.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.5.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
 
 ### Audio preferences
 
@@ -81,17 +91,17 @@ Open **Settings & updates → Cut preferences**, or use **Cut preferences** in t
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.4.0-windows-x64.exe` under **Assets** on the [v1.4.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.4.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.4.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.5.0-windows-x64.exe` under **Assets** on the [v1.5.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.5.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.5.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Review detected folders and click **Import selected**. To add other paths later, open **Folders** and choose **Save and scan** after adding them. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0 or v1.3.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0, v1.3.0 or v1.4.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v1.4.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v1.5.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -164,8 +174,8 @@ Open **Insights → Statistics** to explore the clips in your local library. You
 1. **Choose a scope.** Select both games or just Apex or R6. Choose all time, the last 7, 30 or 90 days, a calendar year or **Custom dates → Apply**. Filter by recorder or select **Favorites only**. These controls work independently of library search.
 2. **Read the trend.** Switch **Recording trend** between **Clips** and **Kills**. Hover over a bar or focus it with the keyboard for its date range and count. The chart groups longer intervals into larger time periods. **By game** shows the share of recordings for each game.
 3. **Find the footage.** Click a total, a bar, a game or a **Most recorded** row to open the matching clips. Use **View clips** for the whole selection. Search or filter within those results, then choose **Back to insights** to return to the chart. The × button clears the selection.
-4. **Replay a record.** Under **Highlights**, play the clip with the most kills, the best highlight score or the highest visible Apex damage reading. Click a combat tag such as **Headshot** to browse clips with that tag.
-5. **Make a reel.** **Featured** lists up to five clips from the selected scope, ordered by score, then known kills and recording time. Unscored clips can fill remaining spots. Choose **Make a montage** to send those clips to [Montage Studio](#montage-studio). Check the sequence and time limit before exporting.
+4. **Replay a record.** Under **Highlights**, play the clip with the most kills, the best highlight score or the highest in-clip Apex damage gain. Click a combat tag such as **Headshot** to browse clips with that tag.
+5. **Make a reel.** **Featured** lists up to five clips from the selected scope, ranked by confirmed in-clip kills, with Apex damage gains breaking ties. Clips without confirmed kill times stay out. Choose **Make a montage** to send those clips to [Montage Studio](#montage-studio). Check the sequence and time limit before exporting.
 
 ### How the counts work
 
@@ -175,7 +185,7 @@ Open **Insights → Statistics** to explore the clips in your local library. You
 | Clips and time | Each clip contributes its recorded duration and file size. After filtering, the app counts each known byte-identical set once. It prefers a favorite, then a more completely labeled copy, then a more recent one. All files stay intact. Re-encoded or overlapping recordings can still count separately. |
 | Recorded kills | The total sums clips with a numeric kill count, including known zeroes. A dash means no counts are available. The card shows how many clips contributed. Two clips of the same fight can include the same kill, so use these figures as a summary of your footage. |
 | Rankings | **Most recorded** shows up to six entries by clip count. Switch between characters, maps, weapons, combat tags, Apex ranks and recorders. Each weapon counts once per clip where it appeared, regardless of who scored a kill. Editing combat tags replaces automatic tags. A detected weapon removed from the list also leaves that clip's weapon ranking. |
-| Analysis coverage | The bottom of the page shows how many clips have been analyzed and scored. Automatic detections can miss or misread a cue. [Review the evidence](#review-the-timeline) to correct it. Apex damage is a cumulative HUD reading and may include damage dealt before the clip began. |
+| Analysis coverage | The bottom of the page shows how many clips have been analyzed and scored. Automatic detections can miss or misread a cue. [Review the evidence](#review-the-timeline) to correct it. Apex damage measures the change between stable HUD readings during the clip. |
 
 ## Year in review
 
@@ -198,7 +208,7 @@ Click the sliders button **Settings & updates** in the top bar. Under **New reco
 | Switch | What happens |
 | --- | --- |
 | **Analyze automatically** | Checks new clips for combat events and fills missing tags. Manual edits take priority. |
-| **Export automatically** | Saves the highest-rated suggested play from each new clip at its original aspect ratio using the recorder’s size limit (25 MB by default). Clips with no suitable cut are skipped. The export uses the recorder’s audio preference with volume leveling. |
+| **Export automatically** | Saves the suggestion that retains the most confirmed kills, using score to break ties, at its original aspect ratio using the recorder’s size limit (25 MB by default). Clips with no suitable cut are skipped. The export uses the recorder’s audio preference with volume leveling. |
 | **Export automatically** alone | Uses existing events when possible. If needed, it analyzes footage to choose a cut without saving that analysis to the library. |
 
 Settings persist across launches. The app uses file modification times to consider only new recordings made while it is running and the relevant switch is on. Adding a folder establishes a new starting point. To process older recordings, use [batch analysis](#analyze-and-correct-tags) or open a clip manually.
@@ -254,7 +264,7 @@ When available, the app reads recording metadata from Outplayed backups and the 
 | Fix a label | Edit the title, map, legend or operator, kills, Apex rank or combat tags in the player. Click **Save changes**. |
 | Find the source file | Select **Original** to locate it in File Explorer. |
 | Compare copies | **Duplicates** compares file sizes and complete SHA-256 hashes. It leaves every copy intact. A re-encode will generally have a different hash. |
-| Review the week | **Weekly picks** shows up to three scored clips per Monday–Sunday week by local recording date. Current filters apply. Exact duplicates within a week count once. |
+| Review the week | **Weekly picks** shows up to three clips with confirmed kill times per Monday–Sunday week, ranked by kills and Apex damage gained, by local recording date. Current filters apply. Exact duplicates within a week count once. |
 
 Try `R6 Azami 1v3`, `Apex R99` or `R6 headshot 4K`. Here `4K` means four kills. `R99` and `R-99` match the same weapon. A weapon tag means the HUD showed that weapon during the clip. A `1v3` tag describes a situation the player faced. Review the footage to see who secured the kill or won the round.
 
@@ -264,7 +274,7 @@ Open **Montage Studio** from the sidebar, or filter **Favorites** by game or wea
 
 Start with today's best, this week's kills, a legend or operator, a custom date range, the current results or a manual selection. You can limit the selection to favorites. Weeks start on Monday in local time. The weekly preset requires timed kill events.
 
-Choose a target of **30 seconds, 60 seconds or 3 minutes**. Automatic selection ranks clips by score, kills and favorites, taking one highlight per recording. Manual picks and filtered results follow list order. A long fight can be shortened to fit. Without event times the editor may choose the middle of a clip. If the footage runs short, the reel ends after the last selection. Changing the scope or target regenerates the timeline. Manual edits can exceed the target up to **180 seconds including the title**.
+Choose a target of **30 seconds, 60 seconds or 3 minutes**. Automatic selection, including filtered results, requires confirmed kills and takes one play per recording. Shortened windows favor closely spaced kills. Manual picks follow list order and can use a centered interval without event times. If the footage runs short, the reel ends after the last selection. Changing the scope or target regenerates the timeline. Manual edits can exceed the target up to **180 seconds including the title**.
 
 ### Multitrack editing and slow motion
 
@@ -322,7 +332,7 @@ Profiles adjust the regions sampled during analysis. They leave playback and exp
 
 ## Read the results
 
-- **Apex** uses the lower-left player portrait, the upper-right ranked badge and RP panel, and the active weapon icon and ammo indicator. When the division is unclear the app may show only the tier. Damage is the highest stable cumulative reading visible in the clip and may include damage dealt before recording began. Estimated health excludes shields.
+- **Apex** uses the lower-left player portrait, the upper-right ranked badge and RP panel, and the active weapon icon and ammo indicator. When the division is unclear the app may show only the tier. Damage is the increase from the first to the last reliable counter reading in the clip. Estimated health excludes shields.
 - **Apex combat** can use a shield break as the first contact. The on-screen armor-break prompt has been verified only with the Traditional Chinese HUD. A reload cue requires an empty magazine followed by a refill on the same weapon. A reposition cue looks for retreat after a push. A knockdown followed by near-simultaneous kills can suggest a **Possible squad wipe**. Check the footage for confirmation.
 - **Siege** uses operator icons, room captions, score notices and the round HUD. It looks for the player's headshot bonus and English WON or LOST banners. Remaining health is approximate. The default blue-versus-red HUD works best.
 - **Siege kill details** depend on recorder metadata and visible rewards. The visual wallbang cue has been verified only on the English +10 penetration reward line. Automatic long-shot tagging requires an explicit long-shot flag or a distance of at least 30 metres in `distanceMeters` or `killDistanceMeters` (accepted range 30–1,000 m). The app cannot estimate that distance from the weapon or image alone.
@@ -331,7 +341,7 @@ Profiles adjust the regions sampled during analysis. They leave playback and exp
 
 ## Trim one recording
 
-Existing recorder events can suggest ranges immediately. Run analysis to add visual evidence, then select a suggestion or drag the timeline handles. **Set in** and **Set out** set the start and end at the playhead. You can also type times in seconds.
+Confirmed recorder kills can suggest ranges immediately. Run analysis to add visual evidence, then select a suggestion or drag the timeline handles. **Set in** and **Set out** set the start and end at the playhead. You can also type times in seconds.
 
 | Mode | What it keeps |
 | --- | --- |
@@ -372,7 +382,7 @@ py -3 -m venv .venv
 
 With the flags above, open [the library](http://127.0.0.1:17877/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
-Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js tests/audition.test.js tests/virtual.test.js tests/live.test.js tests/layers.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
+Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js tests/audition.test.js tests/virtual.test.js tests/live.test.js tests/layers.test.js tests/timeline.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -402,7 +412,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v1.4.0`. Attach the matching `Clip-Archive-v1.4.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v1.5.0`. Attach the matching `Clip-Archive-v1.5.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 

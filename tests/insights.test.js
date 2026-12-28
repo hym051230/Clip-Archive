@@ -39,8 +39,8 @@ test('empty library and unknown stats do not invent values', () => {
 });
 
 test('summary separates zero from unknown, ignores damage on Siege, and preserves the inputs', () => {
-  const a = clip('a', '2024-08-01', {rating: 80, damage: 0, kills: 0, analyzed: true});
-  const b = clip('b', '2024-08-02', {game: 'r6', rating: 100, kills: 5, favorite: true, damage: 900});
+  const a = clip('a', '2024-08-01', {rating: 80, damage: 400, damageDelta: 0, kills: 0, clipKills:0, analyzed: true});
+  const b = clip('b', '2024-08-02', {game: 'r6', rating: 100, kills: 5, clipKills:5, favorite: true, damageDelta: 900});
   const c = clip('c', '2024-08-02', {game: 'r6', kills: null});
   const items = Object.freeze([a, b, c]);
   const data = build(items);
@@ -51,7 +51,7 @@ test('summary separates zero from unknown, ignores damage on Siege, and preserve
   assert.equal(data.bestKill, b);
   assert.equal(data.bestDamage, a);
   assert.equal(data.peakDay, '2024-08-02');
-  assert.deepEqual(ids(data.top), ['b', 'a', 'c']);
+  assert.deepEqual(ids(data.top), ['b']);
   assert.deepEqual(ids(items), ['a', 'b', 'c']);
   assert.deepEqual(ids(data.days['2024-08-02']), ['b', 'c']);
 });
@@ -199,14 +199,41 @@ test('untrusted names remain inert values, including object property names', () 
   assert.equal({}.count, undefined);
 });
 
-test('top five use rating, kill total and recency without changing the timeline', () => {
+test('top five use timed kills, then rating and recency without changing the timeline', () => {
   const items = Array.from({length: 8}, (_, i) => clip(i, '2024-03-0' + (i + 1),
-    {rating: i < 6 ? 70 : null, kills: i === 1 ? 5 : 1}));
+    {rating: i < 6 ? 70 : null, clipKills: i === 1 ? 5 : 1}));
   const data = build(items);
   assert.deepEqual(ids(data.top), [1, 5, 4, 3, 2]);
   assert.equal(data.totals.scored, 6);
   assert.equal(data.peakDay, '2024-03-08');
   assert.deepEqual(ids(data.trend.flatMap(t => t.rows)), ids(items));
+});
+
+test('replay ignores cumulative damage, unverified totals and an impressive zero-kill score',()=>{
+  const make=(id,extra)=>clip(id,'2024-05-01',extra);
+  const first=make('before',{clipKills:2,damage:2200,damageDelta:25,rating:94});
+  const second=make('during',{clipKills:2,damage:400,damageDelta:315,rating:10});
+  const top=make('multi',{clipKills:3,damage:5500,rating:2});
+  const old=make('legacy',{clipKills:2,damage:7000,rating:99});
+  const zero=make('zero',{clipKills:0,damageDelta:400,kills:9,rating:100,favorite:true});
+  const data=build([first,second,old,zero,top,make('title',{kills:99})]);
+  assert.deepEqual(ids(data.top),['multi','during','before','legacy']);
+  assert.equal(data.bestKill,top);
+  assert.equal(data.totals.maxKills,3);
+  assert.equal(data.bestScore,zero);
+  assert.equal(data.bestDamage,zero);
+  assert.equal(build([old]).totals.maxDamage,null);
+  assert.equal(build([old,first,second]).totals.maxDamage,315);
+});
+
+test('R6 timed kills outrank favorites and score, duplicates do not fill missing slots',()=>{
+  const make=(id,n,rating,extra={})=>clip(id,'2024-01-01',{game:'r6',clipKills:n,rating,...extra});
+  const {featured}=require('../web/insights.js');
+  const clips=[make('one',1,100,{favorite:true}),make('two',2,20,{duplicate:'abc'}),
+    make('three',3,2),make('two-copy',2,21,{duplicate:'abc'}),make('none',0,99)];
+  assert.deepEqual(ids(featured(clips)),['three','two-copy','one']);
+  assert.deepEqual(ids(build(clips).top),ids(featured(clips)));
+  assert.deepEqual(featured([clips[4]]),[]);
 });
 
 test('bounded buckets partition short and long date ranges including empty bins', () => {

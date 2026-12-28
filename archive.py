@@ -318,8 +318,10 @@ def _clip(row, *, automatic=False):
     analysis = {}
     if row["analysis"]:
         analysis = _read_analysis(row)
+        result["sampled"] = not analysis.get("damageOnly", False)
         result["hudChecked"] = bool(analysis.get("hudVersion"))
-        result["indexedCombat"] = analysis.get("editVersion", 0) >= 6 and analysis.get("complete", False)
+        minimum = 7 if result["game"] == "apex" else 6
+        result["indexedCombat"] = analysis.get("editVersion", 0) >= minimum and analysis.get("complete", False)
         result["analyzed"] = analysis.get("complete", False)
         result["rating"] = analysis.get("rating")
         if not automatic and row["corrected_events"] is not None:
@@ -575,12 +577,14 @@ class Archive:
                            (clip["id"], row[0], row[1], json.dumps(values, allow_nan=False)))
         return self.get(clip["id"])
 
-    def analysis(self, clip_id: str):
+    def analysis(self, clip_id: str, *, raw=False):
         with closing(self._connect()) as db:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
             if not row or not row["analysis"]:
                 return None
             analysis = _read_analysis(row)
+            if raw:
+                return analysis
             manual = json.loads(row["edits"])
             if row["corrected_events"] is not None:
                 analysis["labels"].pop("kills", None)

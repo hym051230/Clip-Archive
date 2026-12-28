@@ -25,10 +25,28 @@
   const number = v => Number.isFinite(v) && v >= 0;
   const hasKills = c => Number.isSafeInteger(c.kills) && c.kills >= 0;
   const scored = c => number(c.rating) && c.rating <= 100;
-  const damage = c => c.game === 'apex' && number(c.damage);
+  const damage = c => c.game === 'apex' && number(c.damageDelta);
   const newest = (a, b) => stamp(b) - stamp(a) || text(a.id).localeCompare(text(b.id));
   const byScore = (a, b) => (scored(b) ? b.rating : -1) - (scored(a) ? a.rating : -1)
     || (hasKills(b) ? b.kills : -1) - (hasKills(a) ? a.kills : -1) || newest(a, b);
+  // A clip can have a title, match total or bonus score without a single
+  // confirmed kill. Only the backend's reconciled timestamps qualify.
+  const eligible = c => Number.isSafeInteger(c.clipKills) && c.clipKills > 0;
+  const byHighlight = (a, b) => b.clipKills - a.clipKills
+    || (damage(b) ? b.damageDelta : 0) - (damage(a) ? a.damageDelta : 0)
+    || (scored(b) ? b.rating : 0) - (scored(a) ? a.rating : 0)
+    || Number(!!b.favorite) - Number(!!a.favorite) || newest(a, b);
+  function featured(rows, limit=5) {
+    const picked=[], seen=new Set();
+    for(const c of rows.filter(eligible).sort(byHighlight)){
+      const key=text(c.duplicate).toLowerCase() || c.id;
+      if(seen.has(key)) continue;
+      seen.add(key);
+      picked.push(c);
+      if(picked.length===limit) break;
+    }
+    return picked;
+  }
 
   // Choose one actual recording per known byte-identical group, after all
   // filters. Combining fields from several copies would invent a new clip.
@@ -70,28 +88,30 @@
     const totals = {...empty(), favorites: 0, seconds: 0, bytes: 0, analyzed: 0, scored: 0,
       avgRating: null, maxKills: null, maxDamage: null};
     const days = {};
-    let ratings = 0, bestKill = null, bestDamage = null;
+    let ratings = 0, bestKill = null, bestDamage = null, bestScore = null;
     for (const c of rows) {
       addClip(totals, c);
       if (c.favorite) totals.favorites++;
       if (c.analyzed) totals.analyzed++;
       if (number(c.duration)) totals.seconds += c.duration;
       if (number(c.size)) totals.bytes += c.size;
-      if (scored(c)) { ratings += c.rating; totals.scored++; }
-      if (hasKills(c) && (!bestKill || c.kills > bestKill.kills ||
-          (c.kills === bestKill.kills && byScore(c, bestKill) < 0))) bestKill = c;
-      if (damage(c) && (!bestDamage || c.damage > bestDamage.damage ||
-          (c.damage === bestDamage.damage && byScore(c, bestDamage) < 0))) bestDamage = c;
+      if (scored(c)) {
+        ratings += c.rating; totals.scored++;
+        if (!bestScore || byScore(c, bestScore)<0) bestScore=c;
+      }
+      if (eligible(c) && (!bestKill || byHighlight(c, bestKill) < 0)) bestKill = c;
+      if (damage(c) && (!bestDamage || c.damageDelta > bestDamage.damageDelta ||
+          (c.damageDelta === bestDamage.damageDelta && byScore(c, bestDamage) < 0))) bestDamage = c;
       const day = dates.get(c);
       if (day != null) (days[iso(day)] ??= []).push(c);
     }
-    totals.maxKills = bestKill?.kills ?? null;
-    totals.maxDamage = bestDamage?.damage ?? null;
+    totals.maxKills = bestKill?.clipKills ?? null;
+    totals.maxDamage = bestDamage?.damageDelta ?? null;
     if (totals.scored) totals.avgRating = ratings / totals.scored;
     const keys = Object.keys(days); // already newest first, also the tiebreaker
     totals.activeDays = keys.length;
     const peakDay = keys.reduce((best, key) => !best || days[key].length > days[best].length ? key : best, '');
-    return {totals, days, peakDay, bestKill, bestDamage};
+    return {totals, days, peakDay, bestKill, bestDamage, bestScore};
   }
 
   function range(options) {
@@ -241,9 +261,9 @@
       from: start == null ? '' : iso(start), to: end == null ? '' : iso(end), ...summary,
       previous: earlier.length ? summarize(earlier, dates).totals : null,
       trend: timeline(start, end, summary.days),
-      boards: boards(rows), top: [...rows].sort(byScore).slice(0, 5)};
+      boards: boards(rows), top: featured(matched)};
   }
-  const insights = Object.freeze({build});
+  const insights = Object.freeze({build,eligible,byHighlight,featured});
   if (typeof module !== 'undefined' && module.exports) module.exports = insights;
   else window.ClipInsights = insights;
 })();

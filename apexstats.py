@@ -1,6 +1,6 @@
-"""Small local readers for the player's health bar and cumulative damage."""
+"""Local HUD readers for health and damage dealt during the recording."""
 
-from collections import Counter
+from collections import deque
 
 import cv2
 import numpy as np
@@ -37,13 +37,23 @@ def _template(text):
 _DIGITS = np.stack([_template(text) for text in _GLYPHS])
 
 
-def _digit(patch):
+def _digit(patch, adaptive=False):
     h, w = patch.shape
-    if not 4 <= w <= 11 or h != 10:
+    if h != 10 or not 3 <= w <= 11 or (w == 3 and not adaptive):
         return None
     if w <= 6:
-        return "1" if patch[:, -3:].mean() > .58 and patch[3:, :2].mean() < .38 else None
+        if patch[:, -3:].mean() > .58 and patch[3:, :2].mean() < .38:
+            return "1"
+        if not adaptive:
+            return None
     scores = _DIGITS @ _normalize(patch)
+    if w <= 6:
+        # Resizing a narrow HUD can leave just the bright stem of a 1.
+        # A compressed 4 or 7 can also be six pixels wide.
+        if w <= 5 and patch[:, -3:].mean() > .58 and scores[1] > .48:
+            return "1"
+        if w < 6 or max(scores[4], scores[7]) < .68:
+            return None
     scores[1] = -1
     runner_up, best = scores.argsort()[-2:]
     if scores[best] < .46:
@@ -54,7 +64,7 @@ def _digit(patch):
         if patch[3, -3:].mean() < .56:
             return "6"
         return "8"
-    if scores[best] - scores[runner_up] < .025:
+    if scores[best] - scores[runner_up] < (.055 if adaptive else .025):
         return None
     return str(best)
 
@@ -62,11 +72,31 @@ def _digit(patch):
 def _damage(strip):
     if strip.shape != (29, 96):
         return None
-    base = np.median(strip[5:8, 32:72])
-    if base > 191 or strip[9:19, 63:74].max() < max(170, base + 35):
+    peak = strip[9:19, 63:74].max()
+    if peak < 170:
         return None
-    ink = np.clip((strip[9:19].astype(np.float32) - base) / (227 - base), 0, 1)
-    active = (ink > .55).sum(axis=0) >= 2
+    # Keep the fixed baseline first. Broadening the strokes in the
+    # adaptive pass can join adjacent digits in tightly spaced counters.
+    base = np.median(strip[5:8, 32:72])
+    if base <= 191 and peak >= base + 35:
+        ink = np.clip((strip[9:19].astype(np.float32) - base) / (227 - base), 0, 1)
+        value = _number(strip, ink, (ink > .55).sum(axis=0) >= 2)
+        if value is not None:
+            return value
+    base = np.median(strip[4:7, 32:72])
+    if base > 191 or peak < base + 35:
+        return None
+    # Anchor the ten glyph rows to the rightmost digit. Resampling and
+    # manually calibrated 4:3 layouts can shift the baseline by a pixel or two.
+    rows = np.clip((strip[7:21].astype(np.float32) - base) / (227 - base), 0, 1)
+    sums = np.r_[0, rows[:, 64:75].sum(axis=1).cumsum()]
+    top = (sums[10:] - sums[:-10]).argmax()
+    ink = rows[top:top+10]
+    active = ((ink > .46).sum(axis=0) >= 2) | (ink.max(axis=0) > .61)
+    return _number(strip, ink, active, adaptive=True)
+
+
+def _number(strip, ink, active, adaptive=False):
     runs = np.flatnonzero(np.diff(np.r_[False, active, False])).reshape(-1, 2)
     ends = [(a, b) for a, b in runs if 70 <= b <= 75]
     if len(ends) != 1:
@@ -76,16 +106,16 @@ def _damage(strip):
     for a, b in reversed(runs):
         if b > cursor:
             continue
-        if cursor - b >= 4:
+        if cursor - b >= (5 if adaptive else 4):
             break
         if len(digits) >= 4:
             return None
-        digit = _digit(ink[:, a:b])
+        digit = _digit(ink[:, a:b], adaptive)
         if digit is None:
             return None
         digits = digit + digits
         cursor = a
-    if not digits or digits.startswith("0"):
+    if not digits or (len(digits) > 1 and digits.startswith("0")):
         return None
     # The damage icon extends to the left of the number. Reject unrelated
     # HUD captions and partially covered digits.
@@ -135,16 +165,45 @@ def damage_strip(frame, layout=None):
 
 class ApexStats:
     def __init__(self):
-        self.hits = Counter()
+        self._recent = deque(maxlen=5)
+        self._start = self._end = self._peak = None
+        self._prior = None
+        self._support = 0
+        self._reset = False
         self.minimum = None
         self.previous = None
 
     def observe(self, frame, layout=None):
         field = damage_strip(frame, layout)
-        if field is not None:
-            value = _damage(field)
-            if value:
-                self.hits[value] += 1
+        value = _damage(field) if field is not None else None
+        # At 4 samples/s, demand three matching readings in a one-second
+        # window. Missing samples age out votes but never mean zero damage.
+        if value is not None and value == self._end:
+            self._support += 1
+        self._recent.append(value)
+        if value is None or self._recent.count(value) < 3:
+            return
+        # Evidence from a previous plateau must not be reused to confirm
+        # a different value, e.g. one stray low digit on either side.
+        self._recent.clear()
+        if value == self._end:
+            return
+        if self._start is None:
+            self._start = value
+        if self._end is not None and value < self._end:
+            if value > 0 and value == self._prior and self._support < 6:
+                # Compression can close the loop on a 6 and briefly turn
+                # 66 into 68 or 88. Discard the spike on an exact return.
+                self._prior = None
+            else:
+                # A new match, spectator switch or repeated OCR error makes
+                # subtraction unsafe. Never count a rebound as fresh damage.
+                self._reset = True
+        else:
+            self._prior = self._end
+        self._support = 3
+        self._end = value
+        self._peak = max(self._peak or 0, value)
 
     def feed(self, frame):
         hp = health_percent(frame)
@@ -154,5 +213,9 @@ class ApexStats:
         self.previous = hp
 
     def summary(self):
-        stable = [v for v, n in self.hits.items() if n >= 3]
-        return {"health": self.minimum, "damage": max(stable, default=None)}
+        start = None if self._reset else self._start
+        end = None if self._reset else self._end
+        # Keep the cumulative peak for legacy readers only.
+        return {"health": self.minimum, "damage": self._peak,
+                "damageStart": start, "damageEnd": end,
+                "damageDelta": end - start if start is not None else None}
