@@ -70,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.3.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v1.4.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('智能剪辑 4.0\n结合准星附近的交火迹象和战斗事件，优化 Apex 多阶段交战和 R6 连杀的选段。点击战斗依据可定位对应画面。\n在剪辑偏好中开启「学习我的微调」，不同交战类型分别学习前后留时。可对比基础选段，单独清除学习记录。\n已有分析结果保留。重新分析后可使用新的画面线索。',
-      'Smart Editing 4.0\nReticle cues and combat events refine Apex encounters and R6 streaks. Select evidence to review a frame.\nEnable Learn from my trims to learn timing for different fights. Compare with the base style or reset an individual category.\nPrevious results stay available. Reanalyze to use the new visual cues.');
+    const installed=p('集锦工作室 2.0\n直接在时间轴上实时预览画面和声音，支持慢放、转场、配乐和画中画。需要核对完整混音时使用合成预览。\n打开「特效」添加缩放与平移关键帧、中英文字幕和 4 种音效。可拖动定位、撤销、重做并恢复草稿。',
+      'Montage Studio 2.0\nPreview the timeline live with slow motion, transitions, music and picture-in-picture. Render a preview to check the final mix.\nOpen FX for zoom and pan keyframes, Chinese and English captions and four sound effects. Drag to reposition, undo, redo and restore drafts.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.3.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.4.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

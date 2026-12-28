@@ -7,6 +7,45 @@
   const preset=()=>value('mixPreset');
   const clipById=id=>library.get(id);
   const {studio,studioDraft}=window.clipDrafts;
+  const layers=window.StudioLayers;
+  const readLayers=s=>layers?.read(s)||{keyframes:[],captions:[],effects:[]};
+  let sheet=readLayers(), live=null, useLive=false, testing=false, liveTimer;
+  const canvas=$('mixCanvas');
+  const isLayer=lane=>layers?.lanes.includes(lane);
+  const controls=layers?.mount($('mixLayers'),{
+    get:()=>({data:sheet,head,duration}),
+    preview(extra,at){
+      if(!ready || !dialog.open || planning)return;
+      if(!live) enableLive();
+      live?.pause();
+      testing=true;
+      live?.load({...liveModel(),...extra,head:at});
+      $('mixNow').textContent=t('试看片段 · 点击添加或应用以保存','Preview only · Add or apply to save');
+    },
+    cancel:cancelTest,
+    select:selectLayer,
+    commit:commitLayer
+  });
+  function commitLayer(lane,next,at) {
+    if(!ready || planning)return;
+    sheet=next.layers;
+    selection={lane,index:next.index};
+    head=at;
+    useLive=true;
+    plan(true);
+  }
+  function selectLayer(lane,index,at){
+    selection={lane,index};
+    showPane('mixLayers');
+    drawTracks();
+    seekHead(at);
+  }
+  function refreshLayers(){
+    if(controls && !$('mixLayers').hidden) {
+      if(isLayer(selection.lane)) controls.show(selection.lane,selection.index);
+      else controls.show();
+    }
+  }
 
   const transitions=()=>[
     ['cut',t('直接切换')],['fade',t('淡入淡出')],['crossfade',t('交叉溶解')],
@@ -52,6 +91,7 @@
   const tracks=window.StudioTracks.mount($('mixTracks'),{
     wave,seek:seekHead,reorder:changeOrder,
     select(lane,index) {
+      if(isLayer(lane))return selectLayer(lane,index,sheet[lane][index].at??sheet[lane][index].start);
       selection={lane,index};
       showPane(lane==='music'?'mixSound':'mixInspector');
       drawTracks(); inspect();
@@ -61,6 +101,10 @@
       else openBrowser(lane);
     },
     move(lane,index,at) {
+      if(isLayer(lane)){
+        showPane('mixLayers');
+        return commitLayer(lane,layers.move(sheet,lane,index,at),at);
+      }
       selection={lane,index};
       if(lane==='music') $('mixMusicAt').value=at.toFixed(4);
       else overlays[index].at=at;
@@ -70,12 +114,19 @@
     }
   });
   function showPane(id) {
+    controls?.stop();
+    cancelTest();
     for(const button of all('#mixSettings [data-pane]')) {
       const visible=button.dataset.pane===id;
       button.setAttribute('aria-pressed',String(visible));
       $(button.dataset.pane).hidden=!visible;
     }
     $('mixSettings').scrollTop=0;
+    if(id==='mixInspector')inspect();
+    if(id==='mixLayers'){
+      if(ready && !live)enableLive();
+      refreshLayers();
+    }
   }
   for(const button of all('#mixSettings [data-pane]')) button.onclick=()=>showPane(button.dataset.pane);
   for(const opt of $('mixTransitionMs').options) {
@@ -103,6 +154,7 @@
     const mode=preset();
     const manualMode=mode==='manual', selection=manualMode || mode==='filtered';
     return {
+      ...readLayers(sheet),
       overlays:overlays.map(({id,start,end,at,width,corner})=>({id,start,end,at,width,corner})),
       transitionMs:+value('mixTransitionMs'),musicAt:+value('mixMusicAt'),musicStart:+value('mixMusicStart'),
       preset:selection?'selection':mode, game:value('mixGame'),
@@ -120,14 +172,14 @@
   function updateActions() {
     const enabled=ready && parts.length>0 && !planning && !importing && !exporting;
     $('mixExport').dataset.ready=String(enabled);
-    $('mixTracks').inert=inspector.inert=planning;
+    $('mixTracks').inert=inspector.inert=$('mixLayers').inert=planning;
     $('mixAdd').disabled=!enabled || overlays.length>=6;
     $('mixAppend').disabled=planning || parts.length>=24;
     $('mixRedo').disabled=planning || !redo.length;
     $('mixRender').disabled=$('mixExport').disabled=!enabled || currentJob.state==='running';
     $('mixRefresh').disabled=planning;
     $('mixUndo').disabled=planning || !history.length;
-    $('mixPlay').disabled=planning || !parts.length;
+    $('mixLive').disabled=$('mixPlay').disabled=planning || !parts.length;
     $('mixMusic').disabled=$('mixMusicClear').disabled=importing;
   }
   function inScope(c) {
@@ -167,7 +219,7 @@
       dialog.showModal();
       restore(saved);showJob();return;
     }
-    saved=null;history=[];redo=[];
+    saved=null;history=[];redo=[];sheet=readLayers();
     filtered=rows.map(c=>c.id);
     manual=manual.filter(id=>library.has(id));
     if (!$('mixFrom').value) {
@@ -193,6 +245,8 @@
   $('montageFiltered').onclick=()=>launch(true);
   window.mixHighlights=rows=>launch(true,rows);
   dialog.onclose=()=>{
+    controls?.stop();
+    useLive=false;
     if(!planning && studio.saved && saved?.persisted) persist();
     studio.close();
     request++;planning=false;
@@ -228,11 +282,12 @@
       const {size,mtime}=clipById(id);
       return {id,size,mtime};
     });
-    return {parts:copyItems(parts),overlays:copyItems(overlays),duration,selection:{...selection},head,
+    return {parts:copyItems(parts),overlays:copyItems(overlays),...readLayers(sheet),duration,selection:{...selection},head,
       fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),music,pendingMusic,manual,secondsLimit,sources,
       sync:$('mixSync').checked,favorite:$('mixFavorite').checked,matched};
   }
   function restore(s) {
+    sheet=readLayers(s);
     parts=copyItems(s.parts);overlays=copyItems(s.overlays);duration=s.duration;
     selection={...s.selection};head=s.head;music=s.music;manual=s.manual;secondsLimit=s.secondsLimit;
     pendingMusic=s.pendingMusic;
@@ -270,7 +325,7 @@
       const {body,head:cursor,music:relink}=window.clipDrafts.reviewStudio(edit);
       const result=await api('montage-plan',body);
       if(!dialog.open || seq!==request || !result.parts.length) throw Error();
-      parts=result.parts;overlays=result.overlays;
+      parts=result.parts;overlays=result.overlays;sheet=readLayers(result);
       duration=result.duration;matched=result.matched;head=Math.min(cursor,duration);
       music=null;pendingMusic=relink;manual=body.ids;secondsLimit=body.duration;
       selection={lane:'main',index:0};
@@ -301,12 +356,13 @@
   }
   function plan(keep=false,delay=0,focus=null,remember=true) {
     const seq=++request;
+    controls?.stop();
     clearTimeout(timer);
     stopPreview(true);
     planning=true;
     ready=false;
     if(!keep) {
-      parts=[];overlays=[];duration=0;head=0;
+      parts=[];overlays=[];duration=0;head=0;sheet=readLayers();
       selection={lane:'main',index:0};
       $('mixScope').textContent='';
     }
@@ -322,7 +378,7 @@
         if(problem) throw Error(problem);
         const result=await api('montage-plan',body);
         if(seq!==request || !dialog.open) return;
-        parts=result.parts;overlays=result.overlays;
+        parts=result.parts;overlays=result.overlays;sheet=readLayers(result);
         duration=result.duration;
         ready=parts.length>0;
         if(!keep) head=parts[0]?.offset||0;
@@ -357,14 +413,15 @@
   }
   function drawTracks() {
     const {gameVolume,musicVolume,musicAt,musicStart,transition,intro}=options();
-    tracks.render({parts,overlays,duration,intro:!!intro,gameVolume,musicVolume,musicAt,musicStart,
+    tracks.render({parts,overlays,...sheet,duration,intro:!!intro,gameVolume,musicVolume,musicAt,musicStart,
       music,selection,time:head,transition});
   }
   function refreshEditor() {
     sourceRatio=ratios.get(parts[0]?.id)||0;
     stopPreview(true);
     $('mixPlaceholder').querySelector('strong').textContent=t('暂时没有选段');
-    inspect();drawTracks();updateActions();
+    inspect();drawTracks();updateActions();refreshLayers();
+    if(parts.length && useLive)return enableLive();
     if(parts.length) seekHead(head);
   }
   function changeOrder(from,to) {
@@ -480,9 +537,12 @@
   }
   pip.onloadedmetadata=updatePip;
   function seekHead(at) {
+    cancelTest();
     head=Math.max(0,Math.min(duration,at));
     if(saved && !planning) {saved.head=head;saved.selection={...selection};}
     tracks.seek(head);
+    controls?.timeChanged(head);
+    if(live){live.pause();live.seek(head);return;}
     if(!parts.length) return;
     let i=parts.length-1;
     while(i>0 && parts[i].offset>head) i--;
@@ -497,8 +557,69 @@
     const part=parts[current];
     if(!part || switching || video.paused || video.seeking) return;
     head=Math.max(part.offset,Math.min(duration,part.offset+(video.currentTime-part.start)/part.speed));
+    controls?.timeChanged(head);
     tracks.seek(head);updatePip();
   }
+
+  const liveModel=()=>({...options(),parts,overlays,music,duration,head});
+  function cancelTest(){
+    if(!testing)return;
+    testing=false;
+    if(live){live.load(liveModel());liveStatus(live.state);}
+  }
+  function liveStatus(state){
+    const playing=state==='playing'||state==='buffering';
+    $('mixLive').textContent=playing?t('暂停预览','Pause'):state==='ended'?t('重新播放','Replay'):t('实时预览','Live preview');
+    $('mixLive').setAttribute('aria-pressed',String(playing));
+    if(testing)return;
+    const titles={playing:t('实时播放','Live'),buffering:t('正在缓冲…','Buffering…'),
+      paused:t('实时预览','Live preview'),ended:t('播放结束','End of preview'),error:t('请改用合成预览','Try a rendered preview')};
+    $('mixNow').textContent=titles[state]||titles.paused;
+  }
+  function releaseLive(){
+    clearTimeout(liveTimer);
+    live?.close();
+    live=null;
+    testing=false;
+    canvas.hidden=true;
+    $('mixLive').textContent=t('实时预览','Live preview');
+    $('mixLive').setAttribute('aria-pressed','false');
+    $('mixHint').textContent=t('原片使用默认音轨。合成预览包含片头、转场、画中画与混音。');
+  }
+  function enableLive(){
+    if(!window.StudioLive || !ready || !parts.length || live)return;
+    stopPreview(true);
+    useLive=true;
+    $('mixPlaceholder').hidden=true;
+    canvas.hidden=false;
+    $('mixHint').textContent=t('实时预览近似成片。完整混音和画面请用合成预览。','Live playback is approximate. Render a preview for the final mix and picture.');
+    live=window.StudioLive.create({
+      canvas,onState:liveStatus,
+      onError(message){$('mixHint').textContent=message;},
+      onTime(time){
+        head=time;
+        tracks.seek(time);
+        controls?.timeChanged(time);
+        if(saved && !planning && !testing)saved.head=time;
+      }
+    });
+    liveStatus('paused');
+    live.load(liveModel());
+  }
+  function toggleLive(){
+    if(!ready || planning || !parts.length)return;
+    if(!live)enableLive();
+    if(live?.playing)live.pause();
+    else live?.play();
+  }
+  $('mixLive').onclick=toggleLive;
+  canvas.onclick=toggleLive;
+  dialog.addEventListener('keydown',event=>{
+    if(event.code==='Space' && !event.repeat && !event.ctrlKey && !event.metaKey &&
+       !event.target.closest('input,textarea,button,select,[contenteditable]')){
+      event.preventDefault();toggleLive();
+    }
+  });
 
   const monitor=$('mixMonitor'), backdrop=$('mixBackdrop'), frame=$('mixFrame');
   const ratios=new Map();
@@ -529,6 +650,8 @@
     }
   }
   function stopPreview(release=false) {
+    live?.pause();
+    if(release)releaseLive();
     continuous=false;
     video.pause();pip.pause();
     $('mixPlay').innerHTML=icon('play')+t('原片连播');
@@ -635,6 +758,7 @@
     checkEnd();
   };
   $('mixPlay').onclick=()=>{
+    if(live){useLive=false;releaseLive();}
     if(continuous) stopPreview();
     else preview(0,true,true);
   };
@@ -672,6 +796,10 @@
     $(id).addEventListener($(id).tagName==='SELECT' || id==='mixSync'?'change':'input',()=>{
       if(!ready || planning || !saved) return;
       if(id!=='mixSync') saved.fields[id]=value(id);
+      if(live && id!=='mixSync') {
+        clearTimeout(liveTimer);
+        liveTimer=setTimeout(()=>{if(live&&!testing)live.load(liveModel());},80);
+      }
       persist();
     });
   }
@@ -822,6 +950,10 @@
 
   async function render(proxy) {
     if(!ready || !parts.length || planning || importing || exporting || currentJob.state==='running') return;
+    if(controls?.dirty){
+      $('fxApply').focus();
+      return toast(t('请先添加、应用或取消特效修改。','Add, apply or cancel the FX edit first.'));
+    }
     notice('');
     stopPreview();
     exporting=true;

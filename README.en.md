@@ -8,7 +8,19 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v1.3.0 stable** · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v1.4.0 stable** · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+
+### Montage Studio 2.0
+
+Pick clips in [Montage Studio](#montage-studio), start **Live preview** and scrub to check transitions, overlays and text. Open **FX** to try a camera move, type captions or place sound effects. Choose **Add** or **Apply edit** before switching panels. Choose **New** to add another item.
+
+- **Keyframes K1**　To highlight a knockdown, add the original view at 2 seconds. At 3 seconds, choose **Use playhead**, zoom to 160% and adjust the center. At 4 seconds, reset the view and add another keyframe. The main picture interpolates linearly between keys and holds the nearest view at either end. Use up to 32 keys and 100%–300% zoom. Overlays, captions and the watermark keep their size.
+- **Captions T1**　Set the start and end times and type up to three lines, 120 characters total. Pick a top, center or bottom position and an outlined, mint or boxed style. Use up to 48 captions lasting at least 0.1 seconds each. Captions in the same position cannot overlap. Text is burned into the video. Chinese text requires an installed Chinese font.
+- **Sounds A3**　Place an impact, click, whoosh or chime at the playhead. Listen to each cue and set its level from 0% to 150%. Solo playback caps at 100%. Add up to 48 cues. You can still select a soundtrack from your own local files.
+
+Times follow the finished montage, including the intro and transition overlaps, on a 60 fps grid. Lanes appear when populated. Drag an item or select it and press **Alt + ← / →** to move it half a second per press. Applied edits support undo, redo and local draft recovery. Generating a new selection resets the timeline and FX. Use **Undo** to go back.
+
+**Check the mix**　Live preview helps with timing. Fonts, framing and audio levels can differ from the export. When the browser cannot match a recording’s audio selection, it mutes that clip’s source audio. Use **Render preview** to check the final mix, especially microphone and team chat, before sharing.
 
 ### Smart import and audio preview
 
@@ -22,7 +34,7 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 v1.1.2 fixes a Windows issue that could leave Clip Archive off-screen after minimizing to the system tray. Double-click the desktop shortcut or tray icon to bring back the running window. It keeps its previous size, position and maximized state. If the previous position is off-screen, Clip Archive brings the window back into view.
 
-**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.3.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.3.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
+**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v1.4.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v1.4.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
 
 ### Audio preferences
 
@@ -69,17 +81,17 @@ Open **Settings & updates → Cut preferences**, or use **Cut preferences** in t
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.3.0-windows-x64.exe` under **Assets** on the [v1.3.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.3.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.3.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v1.4.0-windows-x64.exe` under **Assets** on the [v1.4.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v1.4.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v1.4.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Review detected folders and click **Import selected**. To add other paths later, open **Folders** and choose **Save and scan** after adding them. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2 or v1.2.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0 or v1.3.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v1.3.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v1.4.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -248,7 +260,7 @@ Try `R6 Azami 1v3`, `Apex R99` or `R6 headshot 4K`. Here `4K` means four kills. 
 
 ## Montage Studio
 
-Open **Montage Studio** from the sidebar, or filter **Favorites** by game or weapon and open the studio beside the results. The studio has four tabs for **Sources**, **Edit**, **Visuals** and **Audio**. Open **Drafts** to resume the latest valid timeline edit.
+Open **Montage Studio** from the sidebar, or filter **Favorites** by game or weapon and open the studio beside the results. The studio has five tabs for **Sources**, **Edit**, **Visuals**, **Audio** and **FX**. Open **Drafts** to resume the latest valid timeline edit.
 
 Start with today's best, this week's kills, a legend or operator, a custom date range, the current results or a manual selection. You can limit the selection to favorites. Weeks start on Monday in local time. The weekly preset requires timed kill events.
 
@@ -276,7 +288,7 @@ Select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file you have permission to
 ### Preview and export
 
 1. Choose **Play sources** to check the cuts quickly. This uses each recording's default audio track.
-2. Choose **Render preview** to check speed, overlays, transitions, text and the audio mix together. The studio creates a low-resolution MP4 in a local temporary directory outside the exports folder. Render again after making changes.
+2. Choose **Render preview** to check speed, overlays, transitions, zoom, captions and the audio mix together. The studio creates a low-resolution MP4 in a local temporary directory outside the exports folder. Render again after making changes.
 3. **Export montage** renders from the original files at 720p or 1080p, using 60 fps H.264 video and AAC audio. Keep the recordings and soundtrack in place until it finishes. Montages have no Discord size cap. Check the file size and listen for voices in the game audio before sharing.
 
 You can use a 16:9, 9:16 or 4:3 canvas, or match the first segment. A blurred background or black bars preserve the whole image. A center crop fills the canvas and can cut off HUD elements.
@@ -360,7 +372,7 @@ py -3 -m venv .venv
 
 With the flags above, open [the library](http://127.0.0.1:17877/) yourself and press **Ctrl+C** in PowerShell to stop the service. Use `--port` for a different port and `--data` for an isolated data directory. The browser interface uses plain HTML, CSS and JavaScript without a separate frontend build.
 
-Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js tests/audition.test.js tests/virtual.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
+Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.test.js tests/drafts.test.js tests/playback.test.js tests/audio-profiles.test.js tests/audition.test.js tests/virtual.test.js tests/live.test.js tests/layers.test.js` to check statistics, timeline, updates, drafts, playback and audio preferences. The Windows app does not require Node.js.
 
 | Files | Responsibility |
 | --- | --- |
@@ -376,6 +388,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 | `audio_profiles.py` | Stores recorder preferences and selects tracks or a mix for each clip |
 | `media.py`, `montage.py`, `montage_render.py`, `music.py` | FFmpeg exports, montage planning, speed changes, multitrack rendering, local waveforms and beat detection |
 | `web/montage.js`, `web/tracks.js`, `web/tracks.css` | Montage Studio, timeline controls and waveform drawing |
+| `web/live.js`, `web/layers.js`, `studio.py`, `soundfx.py` | Live preview, FX lanes, rendering and sound generation |
 | `calibration.py`, `timeline.py` | HUD profiles, source frames, waveforms, evidence and timeline edits |
 | `automation.py`, `queue_store.py` | Game detection, background work, queue checkpoints and export history |
 | `preferences.py`, `updater.py`, `acceleration.py` | Release checks and encoder tests |
@@ -389,7 +402,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v1.3.0`. Attach the matching `Clip-Archive-v1.3.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v1.4.0`. Attach the matching `Clip-Archive-v1.4.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 

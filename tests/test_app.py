@@ -10,10 +10,13 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import wave
 
 import imageio_ffmpeg
 
 from app import Server, choose_folder, existing_library
+from music import Soundtracks
+import soundfx
 
 
 class FolderPickerTests(unittest.TestCase):
@@ -83,14 +86,14 @@ class HTTPTests(unittest.TestCase):
         self.addCleanup(thread.join, 3)
         self.addCleanup(server.shutdown)
 
-    def request(self, path, payload=None, headers=None, expected=200):
+    def request(self, path, payload=None, headers=None, expected=200, *, head=False):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=15)
         post = payload is not None
         defaults = {"Host": f"127.0.0.1:{self.port}"}
         if post:
             defaults.update({"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"})
         try:
-            connection.request("POST" if post else "GET", path,
+            connection.request("POST" if post else "HEAD" if head else "GET", path,
                                payload if isinstance(payload, bytes) else json.dumps(payload) if post else None,
                                {**defaults, **(headers or {})})
             response = connection.getresponse()
@@ -286,8 +289,79 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(job["state"], "done", job)
         self.assertTrue(Path(job["path"]).is_file())
 
+    def test_studio_sounds_are_only_builtin_wavs(self):
+        for name in ("hit", "click", "whoosh", "chime"):
+            with self.subTest(name=name):
+                url = "/studio-sound/" + name
+                headers, data = self.request(url)
+                self.assertEqual(headers.get_content_type(), "audio/wav")
+                self.assertEqual(data, soundfx.wav_bytes(name))
+                self.assertEqual(data[:4], b"RIFF")
+                head, empty = self.request(url, head=True)
+                self.assertEqual(empty, b"")
+                self.assertEqual(head["Content-Type"], headers["Content-Type"])
+                self.assertEqual(int(head["Content-Length"]), len(data))
+        for name in ("", "unknown", "click.wav", "../hit", "CLICK", "%2Fclick"):
+            self.request("/studio-sound/" + name, expected=404)
+        self.request("/studio-sound/hit", headers={"Sec-Fetch-Site": "cross-site"}, expected=403)
+
+    def test_studio_music_range_requires_a_current_local_selection(self):
+        track = self.base / "测试音频.WAV"
+        with wave.open(str(track), "wb") as out:
+            out.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            out.writeframes(bytes(range(256)) * 250)
+        original = track.read_bytes()
+        with patch("app.choose_folder", return_value=str(track)) as picker:
+            selected = self.api("/api/music", {})
+            picker.assert_called_once_with(music=True)
+        self.assertNotIn(str(self.base), str(selected))
+        self.assertRegex(selected["token"], r"^[a-f0-9]{32}$")
+        url = "/studio-music/" + selected["token"]
+        headers, empty = self.request(url, head=True)
+        self.assertEqual(empty, b"")
+        self.assertEqual(headers.get_content_type(), "audio/wav")
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(int(headers["Content-Length"]), len(original))
+        self.assertEqual(self.request(url)[1], original)
+        headers, chunk = self.request(url, headers={"Range": "bytes=61-190"}, expected=206)
+        self.assertEqual(headers["Content-Range"], f"bytes 61-190/{len(original)}")
+        self.assertEqual(chunk, original[61:191])
+        self.request(url, headers={"Range": f"bytes={len(original)}-"}, expected=416)
+        self.request(url, headers={"Sec-Fetch-Site": "cross-site"}, expected=403)
+        for token in ("0"*32, "abc", "track.wav", "../local.wav", selected["token"]+".wav"):
+            self.request("/studio-music/" + token, expected=404)
+        with patch.object(self.server, "tracks", Soundtracks()):
+            self.request(url, expected=404)
+        track.write_bytes(b"replaced")
+        self.request(url, headers={"Range": "bytes=0-3"}, expected=404)
+        self.request(url, head=True, expected=404)
+
+    def test_studio_plan_validates_all_tracks_on_the_edited_clock(self):
+        url = "/api/montage-plan"
+        body = dict(preset="selection", ids=[self.clip_id], intro="Title",
+                    parts=[dict(id=self.clip_id, start=0, end=.5, speed=.5)])
+        legacy = self.api(url, body)
+        self.assertAlmostEqual(legacy["duration"], 3)
+        for field in ("keyframes", "captions", "effects"):
+            self.assertEqual(legacy[field], [])
+        body.update(keyframes=[dict(at=3, zoom=2, x=90), dict(at=0, zoom=1)],
+                    captions=[dict(start=2, end=3, text="测试\r\nTest", style="accent")],
+                    effects=[dict(at=2.5, sound="hit")])
+        draft = self.api(url, body)
+        self.assertEqual(draft["keyframes"], [dict(at=0, zoom=1, x=50, y=50), dict(at=3, zoom=2, x=90, y=50)])
+        self.assertEqual(draft["captions"], [dict(start=2, end=3, text="测试\nTest", style="accent",
+                                                  position="bottom")])
+        self.assertEqual(draft["effects"], [dict(at=2.5, sound="hit", volume=100)])
+        self.assertNotIn(str(self.base), str(draft))
+        for invalid in (dict(keyframes=[dict(at=0, zoom=4)]),
+                        dict(captions=[dict(start=2, end=3.1, text="Late")]),
+                        dict(effects=[dict(at=3, sound="hit")]),
+                        dict(effects=[dict(at=1, sound="hit", path=str(self.video))])):
+            self.request(url, dict(body, **invalid), expected=400)
+
     def test_studio_preview_is_temporary_range_playable_and_separate_from_exports(self):
-        for route in ("/tracks.js", "/tracks.css", "/studio.css"):
+        for route in ("/tracks.js", "/tracks.css", "/studio.css", "/live.js", "/layers.js", "/layers.css"):
             self.request(route)
         source = self.video.read_bytes()
         body = dict(preset="selection", ids=[self.clip_id], quality="720", aspect="4:3",
@@ -441,7 +515,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.3.0")
+        self.assertEqual(self.api("/api/status")["version"], "1.4.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

@@ -13,6 +13,7 @@ from uuid import uuid4
 import av
 
 import acceleration
+import studio
 from media import Media, _command, _fit, _mix_audio, _publish_export, layout_filter, output_size, probe_video
 
 
@@ -138,15 +139,22 @@ def _prepare_text(work, settings, size):
         font_size = min(min(w, h) * (.079 if title else .031), w * (.85 if title else .42) / units)
         sizes[field] = max(6, int(font_size))
         (work / f"{field}.txt").write_text(text, encoding="utf-8")
-    if sizes:
+    if sizes or settings.get("captions"):
         fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
         choices = [fonts / name for name in ("msyhbd.ttc", "msyh.ttc", "simhei.ttf", "simsun.ttc")]
+        # English Windows installations may lack all CJK fonts. Avoid silently
+        # replacing CJK glyphs with empty boxes when falling back to Latin fonts.
+        labels = [settings[field] for field in sizes] + [c["text"] for c in settings.get("captions", [])]
+        latin = all(ord(c) < 0x250 or 0x1e00 <= ord(c) <= 0x1eff or 0x2000 <= ord(c) <= 0x20cf
+                    for label in labels for c in label)
+        if latin:
+            choices.extend(fonts / name for name in ("segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"))
         if os.name != "nt":
             choices.extend([Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
                             Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")])
         font = next((p for p in choices if p.is_file()), None)
         if not font:
-            raise ValueError("未找到可用的系统字体，请安装微软雅黑或移除片头和水印。")
+            raise ValueError("未找到可用的系统字体，请安装微软雅黑或移除文字。")
         shutil.copyfile(font, work / "font.ttc")
     return sizes
 
@@ -230,16 +238,20 @@ def _finish(graph, video, audio, sizes, size):
                      f"loop=loop={_INTRO-1}:size=1:start=0,settb=1/60,setpts=N,"
                      "fade=in:n=13,fade=out:s=102:n=18[title]")
         graph.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={_INTRO*_SAMPLES}[silence]")
-        video = "gameplay"
-    if "watermark" in sizes:
-        margin = min(w, h) // 28
-        graph.append(f"[{video}]{_text('watermark', sizes['watermark'])}:"
-                     f"x=w-text_w-{margin}:y=h-text_h-{margin}:borderw=1:bordercolor=black@0.45[marked]")
-        video = "marked"
-    if "intro" in sizes:
-        graph.append(f"[title][silence][{video}][{audio}]concat=n=2:v=1:a=1[opening][sound]")
+        graph.append(f"[title][silence][gameplay][{audio}]concat=n=2:v=1:a=1[opening][sound]")
         video, audio = "opening", "sound"
     return video, audio
+
+
+def _watermark(graph, video, sizes, size):
+    if "watermark" not in sizes:
+        return video
+    margin = min(size) // 28
+    start = _INTRO if "intro" in sizes else 0
+    graph.append(f"[{video}]{_text('watermark', sizes['watermark'])}:"
+                 f"x=w-text_w-{margin}:y=h-text_h-{margin}:borderw=1:bordercolor=black@0.45:"
+                 f"enable='gte(n,{start})'[marked]")
+    return "marked"
 
 
 def _volume(settings, key, default):
@@ -345,14 +357,27 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         video, audio = _finish(graph, video, audio, sizes, size)
         if "intro" in sizes:
             length += _INTRO
+        video = studio.camera(graph, video, settings["keyframes"])
         layers = settings.get("overlays", [])
         video = _overlays(command, graph, video, len(parts), layers, size, length, cancel)
-        audio = _music(command, graph, audio, len(parts) + len(layers), settings, length)
+        video = _watermark(graph, video, sizes, size)
+        video = studio.subtitles(work, graph, video, settings["captions"], size)
+        index = len(parts) + len(layers)
+        has_effects = studio.effects_input(work, command, settings["effects"], length, cancel)
+        audio = _music(command, graph, audio, index + int(has_effects), settings, length)
+        if has_effects:
+            audio = studio.mix_effects(graph, audio, index)
     graph.append(f"[{video}]format=yuv420p,settb=1/60,setpts=N,trim=end_frame={length}[out]")
     # Crossfades and limiter latency compensation can leave packet PTS gaps
     # despite the exact sample count. Rebuild a continuous output sample clock.
     graph.append(f"[{audio}]asettb=1/48000,asetpts=N[soundout]")
-    command += ["-filter_complex", ";".join(graph), "-map", "[out]", "-map", "[soundout]",
+    # Large keyframe expressions can exceed the Windows command-line limit.
+    if final and (settings["keyframes"] or settings["captions"]):
+        (work / "filters.txt").write_text(";".join(graph), encoding="ascii")
+        command += ["-filter_complex_script", "filters.txt"]
+    else:
+        command += ["-filter_complex", ";".join(graph)]
+    command += ["-map", "[out]", "-map", "[soundout]",
                 "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
                 "-r", "60", "-ac", "2", "-ar", "48000"]
     if final:
@@ -381,6 +406,7 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     frames, overlaps, total = _timeline(parts, settings)
     if total > 180 * _FPS:
         raise ValueError("请将合集缩短至三分钟以内。")
+    settings = dict(settings, **studio.validate(settings, total))
     fit = settings.get("fit", "blur")
     if fit not in ("contain", "blur", "cover"):
         raise ValueError("画面适配方式无效。")

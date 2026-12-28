@@ -86,6 +86,7 @@
     function moveAt(lane, index, at) {
       const frame = Math.round(at * 60);
       const last = Math.round(duration * 60);
+      if(window.StudioLayers?.lanes.includes(lane))return window.StudioLayers.moveAt(model,lane,index,at);
       if (lane === 'music') return clamp(frame, last - 1) / 60;
       // Snap to the nearest free slot using the same exclusive end frames
       // as the renderer, so a drag cannot put two overlays on top of each other.
@@ -178,7 +179,7 @@
         }
         if (dragging && draggable && lane === 'main' && to !== index) handlers.reorder(index, to);
         else if (dragging && draggable && lane !== 'main') handlers.move(lane, index, at);
-        else selectAndSeek(lane, index, down);
+        else selectAndSeek(lane, index, window.StudioLayers?.lanes.includes(lane)?from:down);
       }
       interaction = end;
       event.preventDefault();
@@ -304,6 +305,21 @@
         const m = model.music, at = model.musicAt || 0;
         const el = clip(music, 'music', 0, at, duration - at, m.name);
         audio(el, m, model.musicStart || 0, duration - at, (model.musicVolume ?? 100) / 100, m.duration);
+      }
+      const tools=window.StudioLayers;
+      if(tools)for(const [key,code,title] of [
+        ['keyframes','K1',t('镜头','Camera')],['captions','T1',t('字幕','Text')],['effects','A3',t('音效','SFX')]
+      ]){
+        if(!model[key]?.length)continue;
+        const row=lane(code,title,key,false);
+        model[key].forEach((item,i)=>{
+          const at=item.start??item.at;
+          const name=key==='captions'?item.text:key==='effects'?tools.soundName(item.sound):Math.round(item.zoom*100)+'%';
+          const span=key==='captions'?item.end-at:key==='effects'?tools.sounds[item.sound]:0;
+          const el=clip(row,key,i,at,span,name);
+          if(key==='keyframes')el.style.left='clamp(0px,calc('+pct(at)+' - 7px),calc(100% - 14px))';
+          else node(el,'span','trk-fx-name',name);
+        });
       }
       cursor = label(node(sheet, 'div', 'trk-cursor'), t('播放头', 'Playhead'));
       cursor.tabIndex = 0;

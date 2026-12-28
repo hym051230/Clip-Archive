@@ -48,6 +48,29 @@
       transitionMs:+f.mixTransitionMs,intro:text(f.mixIntro,48),watermark:text(f.mixWatermark,32),
       gameVolume:+f.mixGameVolume,musicVolume:+f.mixMusicVolume
     };
+    // Drafts can be edited outside this app. Copy only the compositor's
+    // numeric fields and user-facing text, never runtime handles or paths.
+    for(const [lane,max,fields] of [
+      ['keyframes',32,['at','zoom','x','y']],
+      ['captions',48,['start','end','text','style','position']],
+      ['effects',48,['at','sound','volume']]
+    ]) {
+      const rows=s[lane]??[];
+      if(!Array.isArray(rows)||rows.length>max)return null;
+      body[lane]=[];
+      for(const row of rows){
+        if(!row||typeof row!=='object')return null;
+        const item={};
+        for(const key of fields){
+          const v=row[key];
+          if(['text','style','position','sound'].includes(key)){
+            if(!text(v,key==='text'?120:12))return null;
+          }else if(!Number.isFinite(v))return null;
+          item[key]=v;
+        }
+        body[lane].push(item);
+      }
+    }
     // Audio tokens are process-local. Keep offsets but never persist a token,
     // file path, track name, waveform or beat data.
     const pending=s.music?{start:+f.mixMusicStart,at:+f.mixMusicAt,sync:s.sync}:s.pendingMusic;
@@ -57,7 +80,8 @@
   }
   function reviewStudio({body:b,head,music}) {
     // Rebuild the same allowlist, ignoring extra options in a modified draft.
-    return studioDraft({parts:b.parts,overlays:b.overlays,head,secondsLimit:b.duration,pendingMusic:music,
+    return studioDraft({parts:b.parts,overlays:b.overlays,keyframes:b.keyframes,captions:b.captions,effects:b.effects,
+      head,secondsLimit:b.duration,pendingMusic:music,
       fields:{mixAspect:b.aspect,mixFit:b.fit,mixQuality:b.quality,mixTransition:b.transition,
         mixTransitionMs:b.transitionMs,mixIntro:b.intro,mixWatermark:b.watermark,
         mixGameVolume:b.gameVolume,mixMusicVolume:b.musicVolume}});

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v1.3.0</title>
+<title>Clip Archive · 高光库 v1.4.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/queue.css">
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/layers.css">
 <link rel="stylesheet" href="/tracks.css">
 <link rel="stylesheet" href="/manage.css">
 <link rel="stylesheet" href="/themes.css">
@@ -31,6 +32,8 @@
 <script defer src="/sources.js"></script>
 <script defer src="/drafts.js"></script>
 <script defer src="/tracks.js"></script>
+<script defer src="/live.js"></script>
+<script defer src="/layers.js"></script>
 <script defer src="/montage.js"></script>
 <script defer src="/settings.js"></script>
 <script defer src="/timeline.js"></script>
@@ -68,7 +71,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.3.0　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.4.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -134,7 +137,7 @@
 <dialog id="manager" aria-label="智能管理"></dialog>
 <dialog id="montage" aria-labelledby="mixTitle">
   <div class="dialog-head">
-    <i data-icon="film"></i><b id="mixTitle">集锦工作室</b>
+    <i data-icon="film"></i><b id="mixTitle">集锦工作室 2.0</b>
     <span id="mixSummary"></span>
     <button id="mixUndo" class="subtle" disabled>撤销</button>
     <button id="mixRedo" class="subtle" disabled>重做</button>
@@ -145,6 +148,7 @@
   <div class="mix-layout">
     <section class="mix-stage">
       <div id="mixMonitor">
+        <canvas id="mixCanvas" width="640" height="360" aria-label="实时预览" hidden></canvas>
         <div id="mixPlaceholder"><i data-icon="film"></i><strong>从高光库中挑选片段</strong></div>
         <div id="mixFrame" hidden>
           <canvas id="mixBackdrop" aria-hidden="true" width="240" height="135"></canvas>
@@ -154,6 +158,7 @@
         </div>
       </div>
       <div class="mix-transport row">
+        <button id="mixLive" class="solid" disabled><i data-icon="play"></i>实时预览</button>
         <button id="mixPlay" class="outline" disabled><i data-icon="play"></i>原片连播</button>
         <div><strong id="mixNow">选段预览</strong><p id="mixHint">原片使用默认音轨。合成预览包含片头、转场、画中画与混音。</p></div>
       </div>
@@ -164,8 +169,10 @@
         <button data-pane="mixInspector" aria-pressed="false">剪辑</button>
         <button data-pane="mixVisuals" aria-pressed="false">画面</button>
         <button data-pane="mixSound" aria-pressed="false">声音</button>
+        <button data-pane="mixLayers" aria-pressed="false">特效</button>
       </div>
       <fieldset id="mixInspector" hidden></fieldset>
+      <fieldset id="mixLayers" hidden></fieldset>
       <fieldset id="mixSources">
         <legend>选片范围</legend>
         <div class="mix-two">

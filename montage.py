@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import re
 
+import studio
 from autoclip import selected_kills, suggestions
 from montage_render import SPEEDS, TRANSITIONS, _timeline, montage_duration, overlay_span, render_montage
 
@@ -252,7 +253,8 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
                 tail["start"] -= extra
                 tail["end"] = min(library[tail["id"]]["duration"], tail["end"]+gap-extra)
     if not parts:
-        return dict(parts=[], overlays=[], matched=len(library), duration=0, synced=0,
+        return dict(parts=[], overlays=[], keyframes=[], captions=[], effects=[],
+                    matched=len(library), duration=0, synced=0,
                     warning="没有合适的选段，请调整日期、先分析录像或手选片段。")
     synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
     frames, overlaps, total = _timeline(parts, opts)
@@ -263,6 +265,8 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
             (track and (opts["musicStart"] >= track["duration"] or opts["musicAt"] >= duration))):
         raise ValueError("请检查配乐起点和插入位置。")
     opts["overlays"] = _overlays(body.get("overlays", []), clips, total, export)
+    edits = studio.validate(body, total)
+    opts.update(edits)
     if export:
         # Render exactly the reviewed timestamps. Never accept paths from a draft.
         opts["name"] = "Clip Archive-" + today.isoformat()
@@ -283,7 +287,7 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
     if duration > opts["duration"]:
         warnings.append("手动剪辑超出目标时长，将按实际时长导出。")
     return dict(parts=parts, overlays=opts["overlays"], duration=duration, synced=synced, matched=len(library),
-                warning=" ".join(warnings))
+                warning=" ".join(warnings), **edits)
 
 
 def produce(media, archive, parts, settings, progress):

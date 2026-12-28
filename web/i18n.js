@@ -4,6 +4,14 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["集锦工作室 2.0","Montage Studio 2.0"],["实时预览","Live preview"],["特效","FX"],
+    ["关键帧最多 32 个，请检查时间、缩放比例和中心位置。","Use up to 32 keyframes. Check the time, zoom and center position."],
+    ["同一帧只能设置一个关键帧。","Use only one keyframe per frame."],
+    ["字幕最多 48 条，每条至少 0.1 秒，请检查时间、位置和样式。","Use up to 48 captions of at least 0.1 seconds each. Check the times, position and style."],
+    ["字幕不能为空，最多 3 行、120 个字符。","Enter a caption of up to 3 lines and 120 characters."],
+    ["同一位置的字幕不能重叠。","Captions in the same position cannot overlap."],
+    ["音效最多 48 个，请检查时间、类型和音量。","Use up to 48 effects. Check the time, sound and volume."],
+    ["未找到可用的系统字体，请安装微软雅黑或移除文字。","No supported system font found. Install Microsoft YaHei or remove the text."],
     ["游戏运行中，音轨试听已暂停。","Audio preview paused while gaming."],
     ["音轨试听参数无效。","Invalid audio preview request."],
     ["音轨试听繁忙，请稍后重试。","Audio preview is busy. Try again shortly."],

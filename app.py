@@ -29,6 +29,7 @@ from autoclip import AnalysisQueue, selected_kills, suggestions
 from media import Media
 from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
+import soundfx
 from automation import Automation
 from preferences import Preferences
 from cut_profiles import CutProfiles, padding
@@ -42,7 +43,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 PORT = 17877
 
 
@@ -497,7 +498,8 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, path: Path, mime: str):
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            request = self.headers.get("Range") if mime == "video/mp4" else None
+            seekable = mime.startswith(("video/", "audio/"))
+            request = self.headers.get("Range") if seekable else None
             start, end = 0, size - 1
             if request:
                 try:
@@ -511,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(206 if request else 200)
             if request:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            if mime == "video/mp4":
+            if seekable:
                 self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", mime)
             cache = "private, max-age=86400" if mime == "image/jpeg" else "no-store"
@@ -557,6 +559,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
                   "/manage.css": ("manage.css", "text/css; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
+                  "/live.js": ("live.js", "application/javascript; charset=utf-8"),
+                  "/layers.js": ("layers.js", "application/javascript; charset=utf-8"),
+                  "/layers.css": ("layers.css", "text/css; charset=utf-8"),
                   "/tracks.js": ("tracks.js", "application/javascript; charset=utf-8"),
                   "/tracks.css": ("tracks.css", "text/css; charset=utf-8"),
                   "/studio.css": ("studio.css", "text/css; charset=utf-8"),
@@ -579,6 +584,29 @@ class Handler(BaseHTTPRequestHandler):
         if path in static:
             file, mime = static[path]
             return self.send_file(STATIC / file, mime)
+        music = re.fullmatch(r"/studio-music/([0-9a-f]{32})", path)
+        if music:
+            try:
+                selected, _ = server.tracks.get(music.group(1))
+            except ValueError:
+                raise FileNotFoundError from None
+            audio = Path(selected)
+            types = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+                     ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac"}
+            if audio.suffix.lower() not in types:
+                raise FileNotFoundError
+            return self.send_file(audio, types[audio.suffix.lower()])
+        effect = re.fullmatch(r"/studio-sound/([a-z]+)", path)
+        if effect and effect.group(1) in soundfx.DURATIONS:
+            data = soundfx.wav_bytes(effect.group(1))
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+            return
         if path.startswith("/preview/"):
             with server.lock:
                 if path != server.job.get("url") or not server.preview_file:
