@@ -15,6 +15,7 @@
     ...kinds, clutch:['残局','Clutch'], penetration:['穿墙候选','Possible wallbang'],
     burst:['声音峰值','Audio peak'], preaim:['预瞄候选','Possible pre-aim'], approach:['移动接敌','Moving into contact'],
     swap:['换枪','Weapon swap'], heal:['恢复生命','Healing'],
+    crossfire:['交火迹象','Fire cue'], map:['打开地图','Map opened'],
     longshot:['远距候选','Possible long shot'], weapon:['武器','Weapon'],
     health:['血量','Health'], weapons:['武器','Weapons'], tags:['战斗标签','Combat tags']
   };
@@ -497,5 +498,5 @@
     renderMarkers();
     audio();
   }
-  window.clipTimeline={open,close,redraw,update,audio};
+  window.clipTimeline={open,close,redraw,update,audio,seek,kindName};
 })();

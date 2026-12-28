@@ -14,7 +14,7 @@ from automation import Automation, _game_name
 
 
 def result():
-    return {"complete": True, "editVersion": 5, "labels": {}, "events": [
+    return {"complete": True, "editVersion": 6, "labels": {}, "events": [
         {"kind": "kill", "t": 7., "score": .98}]}
 
 

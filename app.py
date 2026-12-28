@@ -31,7 +31,7 @@ from montage import plan_montage, produce
 from music import AUDIO, Soundtracks
 from automation import Automation
 from preferences import Preferences
-from cut_profiles import CutProfiles
+from cut_profiles import CutProfiles, padding
 from diagnostics import save_diagnostics
 from updater import version_key
 import timeline
@@ -42,7 +42,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PORT = 17877
 
 
@@ -127,7 +127,7 @@ class Server(ThreadingHTTPServer):
         self.cut_profiles = CutProfiles(data_dir)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan,
-                                     get_profile=self.cut_profiles.effective, audio_profiles=self.audio_profiles,
+                                     get_profile=self.cut_profiles.planner, audio_profiles=self.audio_profiles,
                                      recorders=self.recorders)
         self.media.images_paused = lambda: self.safe_mode or bool(self.automation.game)
         self.archive.scan_paused = lambda: bool(self.automation.game) or self.closing.is_set()
@@ -392,9 +392,38 @@ class Server(ThreadingHTTPServer):
                              daemon=False).start()
             return self.job.copy()
 
+    def _learn_trim(self, clip, analysis, options):
+        basis = options.get("adjustedFrom")
+        if not isinstance(basis, dict):
+            return
+        play = None
+        if "scene" in basis:
+            # Never learn from a stale draft, a fallback or a temporary style.
+            plan = self.cut_profiles.planner(clip["game"])
+            if "scenes" not in plan or basis.get("scene") not in plan["scenes"]:
+                return
+            proposal = suggestions(clip, analysis, profile=plan)
+            for i, cut in enumerate(proposal["cuts"]):
+                if (not cut.get("preserved") and len(cut["ranges"]) == 1
+                        and all(cut.get(k) == basis.get(k) for k in ("start", "end", "scene"))):
+                    # A changed set of takedowns is an edit to the play itself,
+                    # not a vote for more or less breathing room.
+                    for event in proposal["events"]:
+                        if event["kind"] not in ("kill", "knockdown", "assist"):
+                            continue
+                        was_in = cut["start"] <= event["t"] < cut["end"]
+                        if was_in != (options["start"] <= event["t"] < options["end"]):
+                            return
+                    play = (clip["id"], clip["mtime"], i)
+                    break
+            if play is None:
+                return
+        self.cut_profiles.observe(clip["game"], clip["duration"], options, play=play)
+
     def _export(self, clip, options, progress):
         options = self._export_audio(clip, options)
-        kills = selected_kills(clip, self.archive.analysis(clip["id"]), options["start"],
+        analysis = self.archive.analysis(clip["id"])
+        kills = selected_kills(clip, analysis, options["start"],
                                options["end"], options.get("ranges"))
         path = self.media.export(dict(clip, export_kills=kills), options["start"], options["end"], options["limit"],
                                 progress, options["audio"], normalize=options.get("normalize", False),
@@ -403,8 +432,8 @@ class Server(ThreadingHTTPServer):
                                 mix=options.get("mix"), source_fps=options.get("sourceFps", False),
                                 denoise_track=options.get("denoiseTrack"))
         try:
-            self.cut_profiles.observe(clip["game"], clip["duration"], options)
-        except OSError:
+            self._learn_trim(clip, analysis, options)
+        except (OSError, ValueError, TypeError):
             logging.warning("Unable to save cut preferences")
         return path
 
@@ -696,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请在本地文件选择器中选择音乐。")
             return server.tracks.select(lambda: choose_folder(music=True))
         if path == "/api/montage-plan":
-            return plan_montage(server.archive, server.tracks, body, get_profile=server.cut_profiles.effective)
+            return plan_montage(server.archive, server.tracks, body, get_profile=server.cut_profiles.planner)
         if path == "/api/montage":
             return server.montage(body)
         if path == "/api/montage-preview":
@@ -745,9 +774,17 @@ class Handler(BaseHTTPRequestHandler):
             return result
         if path == "/api/cuts":
             analysis = server.archive.analysis(clip["id"])
-            profile = server.cut_profiles.effective(clip["game"], body)
+            if type(body.get("personalize", True)) is not bool:
+                raise ValueError("无效的剪辑偏好。")
+            profile = server.cut_profiles.planner(clip["game"], body)
             result = suggestions(clip, analysis, profile=profile)
-            result["profile"] = profile
+            result["profile"] = {k: v for k, v in profile.items() if k != "scenes"}
+            for cut in result["cuts"]:
+                scene = cut.get("scene")
+                if scene and not cut.get("preserved"):
+                    cut["padding"] = padding(profile, scene)
+                    cut["learned"] = list(profile.get("scenes", {}).get(scene, {}))
+                    cut["learnable"] = "scenes" in profile and len(cut["ranges"]) == 1
             result["evidence"] = timeline.evidence(clip, result, analysis)
             return result
         if path == "/api/edit":

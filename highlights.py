@@ -9,7 +9,7 @@ _TAG_SEPARATOR = re.compile(r"[，,、;；\s]+")
 _PHRASE = re.compile(
     r"(?<![^，,、;；\s])(?:1v[1-5] (?:翻盘|clutch)|ACE 候选|Close range|Low-health clutch|"
     r"Possible (?:wallbang|long shot|squad wipe|ace)|Squad wipe|Armor break|Low health|"
-    r"Suggested favorite|Kill streak|Rapid streak|Repeated hits|First hit|Single kill)"
+    r"Suggested favorite|Kill streak|Rapid streak|Repeated hits|First hit|Single kill|Sustained fire|Multi-stage fight)"
     r"(?=$|[，,、;；\s])", re.IGNORECASE)
 _ALIASES = {
     "爆头": "headshot hs", "胜利": "获胜 win", "失败": "战败 lost loss", "低血量": "残血 低血",
@@ -22,6 +22,8 @@ _ALIASES = {
     "换枪": "切枪 weapon swap", "恢复生命": "打药 治疗 heal",
     "预瞄候选": "预瞄 预架 preaim pre-aim", "移动接敌": "接敌 approach",
     "音画吻合": "交火 声音 burst",
+    "持续交火": "准星 持续开火 crossfire sustained fire",
+    "多阶段交战": "战术衔接 多段交战 multi-stage fight",
 }
 
 
@@ -35,7 +37,7 @@ def enrich(clip, analysis):
         # the library is reopened or a new analysis finishes.
         recorded, visual = clip["eventEdits"], []
         evidence = [e for e in evidence if e.get("kind") not in (
-            "headshot", "penetration", "longshot", "preaim", "approach", "burst", "swap", "heal")]
+            "headshot", "penetration", "longshot", "preaim", "approach", "burst", "swap", "heal", "crossfire")]
     # Recognizer events are separate from the cut planner. Suppress duplicate
     # game credits if the recorder also has timestamps for the same event.
     def times(kind):
@@ -104,14 +106,14 @@ def enrich(clip, analysis):
     # uses the same round and timing constraints as the cut planner.
     if kills and (len(kills) >= 2 or any(e["kind"] == "squad_wipe" for e in recorded + visual)
                   or any(c.get("kind") in ("clutch", "penetration", "longshot", "preaim",
-                                           "approach", "swap", "heal", "burst") for c in evidence)):
+                                           "approach", "swap", "heal", "burst", "crossfire") for c in evidence)):
         known = {e["kind"] for e in recorded}
         timeline = recorded + [dict(e, origin="vision") for e in visual
                                if e["kind"] not in known and e.get("score", 0) >= .82]
         for cut in plan(clip["game"], clip.get("duration", 24 * 3600), timeline, intel=evidence):
             for tag in cut["tags"]:
                 if tag in ("团灭", "团灭候选", "穿墙候选", "远距候选", "ACE 候选", "换枪", "恢复生命",
-                           "音画吻合", "预瞄候选", "移动接敌") or tag.endswith("翻盘"):
+                           "音画吻合", "预瞄候选", "移动接敌", "持续交火", "多阶段交战") or tag.endswith("翻盘"):
                     tags.append(tag)
             if cut.get("favoriteCandidate"):
                 clip["favoriteCandidate"] = True

@@ -11,7 +11,7 @@ import time
 from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
-from combatintel import Approach, AudioBursts, swaps
+from combatintel import Approach, AudioBursts, Crossfire, swaps
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
@@ -138,6 +138,7 @@ def analyze(clip, recognizer, progress):
     stats = ApexStats() if apex else None
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
+    crossfire = Crossfire(clip["game"])
     movement = None if apex else Approach()
     audio = AudioBursts(clip) if apex else None
     frames, frame_times = [], []
@@ -149,6 +150,7 @@ def analyze(clip, recognizer, progress):
             detector.feed(stamp, frame)
             context.feed(stamp, frame)
             if hasattr(frame, "shape"):
+                crossfire.feed(stamp, frame)
                 intel.feed(stamp, frame)
                 if stats:
                     stats.feed(frame)
@@ -175,6 +177,7 @@ def analyze(clip, recognizer, progress):
                 if hit is not None:
                     hit[cue["kind"]] = True
         evidence.extend(movement.evidence([e["t"] for e in matched if e["kind"] == "kill"]))
+    evidence.extend(crossfire.evidence(matched, clip["duration"]))
     evidence.sort(key=lambda e: e["t"])
     labels = hud_labels(clip, recognizer, frames, frame_times)
     observed = [e for e in events if e["kind"] == "kill" and not (
@@ -183,7 +186,7 @@ def analyze(clip, recognizer, progress):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 5, "labels": labels, "events": events,
+    return {"complete": True, "editVersion": 6, "labels": labels, "events": events,
             "intel": evidence, **(stats.summary() if stats else {})}
 
 
@@ -192,8 +195,8 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
     events, warnings = reconcile(clip, analysis.get("events", []))
     if not analysis.get("complete") and events and not isinstance(clip.get("eventEdits"), list):
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
-    if analysis.get("complete") and analysis.get("editVersion", 0) < 5:
-        warnings.append("旧版结果已保留，重新分析可使用智能剪辑 3.0 的新线索。")
+    if analysis.get("complete") and analysis.get("editVersion", 0) < 6:
+        warnings.append("旧版结果已保留，重新分析可使用智能剪辑 4.0 的新线索。")
     if not profile and clip["game"] == "apex" and mode == "full" and not any(
             e["kind"] in ("damage", "armor_break") for e in events):
         warnings.append("未识别到起手伤害，按战斗事件向前保留 9 秒。")

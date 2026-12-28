@@ -15,6 +15,23 @@ DEFAULTS = {
 LIMITS = {"before": 20, "after": 15}
 WINDOW = 12
 MIN_SAMPLES = 3
+SCENES = {"apex": ("duel", "streak", "extended"), "r6": ("duel", "streak", "clutch")}
+
+
+def padding(profile, scene):
+    """Use the scene's handles before the planner enforces round and safety limits."""
+    return {key: profile.get("scenes", {}).get(scene, {}).get(key, profile[key]) for key in LIMITS}
+
+
+def _estimate(samples):
+    if len(samples) < MIN_SAMPLES:
+        return None
+    center = median(samples)
+    # Widely scattered trims are not a preference. A stable majority can
+    # still outweigh one unusual export, without letting it shift the cut.
+    if sum(abs(x - center) <= 1 for x in samples) * 5 < len(samples) * 3:
+        return None
+    return round(center, 2)
 
 
 def validate(profile):
@@ -31,12 +48,25 @@ def empty():
     return {k: [] for k in LIMITS}
 
 
+def _read_samples(raw):
+    result = empty()
+    if isinstance(raw, dict):
+        for key, limit in LIMITS.items():
+            items = raw.get(key)
+            if isinstance(items, list) and all(type(n) in (int, float) and 0 <= n <= limit for n in items):
+                result[key] = items[-WINDOW:]
+    return result
+
+
 class CutProfiles:
     def __init__(self, data_dir):
         self.path = Path(data_dir) / "cut-profiles.json"
         self.lock = threading.RLock()
         self.values = deepcopy(DEFAULTS)
         self.history = {game: empty() for game in DEFAULTS}
+        self.scenes = {g: {s: empty() for s in SCENES[g]} for g in DEFAULTS}
+        # Never persist recording IDs. Bound repeat-export suppression to this session.
+        self.recent = {game: [] for game in DEFAULTS}
         try:
             if self.path.stat().st_size > 32768:
                 return
@@ -48,23 +78,23 @@ class CutProfiles:
                     self.values[game] = validate(data[game].get("profile"))
                 except ValueError:
                     continue
-                samples = data[game].get("samples")
-                if self.values[game]["learn"] and isinstance(samples, dict):
-                    for key, limit in LIMITS.items():
-                        items = samples.get(key)
-                        if isinstance(items, list) and all(type(n) in (int, float) and 0 <= n <= limit
-                                                          for n in items):
-                            self.history[game][key] = items[-WINDOW:]
+                if self.values[game]["learn"]:
+                    self.history[game] = _read_samples(data[game].get("samples"))
+                    scenes = data[game].get("scenes")
+                    if isinstance(scenes, dict):
+                        self.scenes[game] = {s: _read_samples(scenes.get(s)) for s in SCENES[game]}
         except (OSError, ValueError, RecursionError):
             pass
 
-    def _save(self, game, profile, samples):
-        data = {key: dict(profile=self.values[key], samples=self.history[key]) for key in DEFAULTS}
-        data[game] = dict(profile=profile, samples=samples)
+    def _save(self, game, profile, samples, scenes):
+        data = {key: dict(profile=self.values[key], samples=self.history[key], scenes=self.scenes[key])
+                for key in DEFAULTS}
+        data[game] = dict(profile=profile, samples=samples, scenes=scenes)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
         tmp.replace(self.path)
         self.values[game], self.history[game] = profile, samples
+        self.scenes[game] = scenes
 
     def effective(self, game, overrides=None):
         with self.lock:
@@ -78,31 +108,60 @@ class CutProfiles:
             result.pop("learn")
             return result
 
+    def planner(self, game, overrides=None):
+        """A manual change or a comparison with the base style takes priority."""
+        with self.lock:
+            profile = self.effective(game, overrides)
+            if (self.values[game]["learn"] and profile == self.effective(game)
+                    and (not overrides or overrides.get("personalize", True) is True)):
+                profile["scenes"] = {
+                    scene: {k: estimate for k, seq in history.items()
+                            if (estimate := _estimate(seq)) is not None}
+                    for scene, history in self.scenes[game].items()
+                }
+            return profile
+
+    def _scene_status(self, game):
+        active = self.planner(game)
+        return {s: dict(count={k: len(seq) for k, seq in history.items()},
+                        learned=list(active.get("scenes", {}).get(s, {})), effective=padding(active, s))
+                for s, history in self.scenes[game].items()}
+
     def status(self):
         with self.lock:
             return {game: dict(profile=self.values[game].copy(), effective=self.effective(game),
                                defaults=DEFAULTS[game].copy(),
+                               scenes=self._scene_status(game),
                                count={k: len(v) for k, v in self.history[game].items()})
                     for game in DEFAULTS}
 
     def configure(self, body):
         game = body.get("game")
-        if (game not in ("apex", "r6") or set(body) - {"game", "profile", "forget"}
+        if (game not in ("apex", "r6") or set(body) - {"game", "profile", "forget", "resetScenes"}
+                or not isinstance(body.get("resetScenes", []), list)
+                or any(s not in SCENES[game] for s in body.get("resetScenes", []))
                 or type(body.get("forget", False)) is not bool):
             raise ValueError("无效的剪辑偏好。")
         profile = validate(body.get("profile"))
         with self.lock:
             samples = deepcopy(self.history[game])
+            scenes = deepcopy(self.scenes[game])
+            for scene in body.get("resetScenes", []):
+                scenes[scene] = empty()
             if (body.get("forget") or not profile["learn"] or
                     any(self.values[game][k] != profile[k] for k in ("mode", "merge", "safe"))):
                 samples = empty()
+                scenes = {s: empty() for s in SCENES[game]}
             for key in LIMITS:
                 if profile[key] != self.values[game][key]:
                     samples[key] = []
-            self._save(game, profile, samples)
+                    for history in scenes.values():
+                        history[key] = []
+            self._save(game, profile, samples, scenes)
+            self.recent[game].clear()
             return self.status()
 
-    def observe(self, game, duration, options):
+    def observe(self, game, duration, options, *, play=None):
         """Accept small adjustments of a continuous suggestion only after successful export."""
         basis = options.get("adjustedFrom")
         if (not isinstance(basis, dict) or options.get("ranges") or not duration or
@@ -111,9 +170,16 @@ class CutProfiles:
             return
         with self.lock:
             profile = self.values[game]
-            current = self.effective(game)
-            if not profile["learn"] or basis.get("profile") != current:
+            scene = basis.get("scene")
+            if not profile["learn"] or basis.get("profile") != self.effective(game):
                 return
+            current = self.effective(game)
+            if scene is not None:
+                if scene not in SCENES[game] or play is None or play in self.recent[game]:
+                    return
+                current = padding(self.planner(game), scene)
+                if basis.get("padding") != current:
+                    return
             start, end = options["start"], options["end"]
             if not 0 <= start < end <= duration + .01:
                 return
@@ -122,7 +188,8 @@ class CutProfiles:
             if (min(end, basis["end"]) <= max(start, basis["start"]) or
                     max(abs(delta) for delta in shifts.values()) > 5):
                 return
-            samples = deepcopy(self.history[game])
+            old = self.scenes[game][scene] if scene is not None else self.history[game]
+            samples = deepcopy(old)
             for key, delta in shifts.items():
                 if abs(delta) < .05:
                     continue
@@ -132,5 +199,9 @@ class CutProfiles:
                 target = round(current[key] + delta, 2)
                 if 0 <= target <= LIMITS[key]:
                     samples[key] = (samples[key] + [target])[-WINDOW:]
-            if samples != self.history[game]:
-                self._save(game, profile, samples)
+            if samples != old:
+                if scene is None:
+                    self._save(game, profile, samples, self.scenes[game])
+                else:
+                    self._save(game, profile, self.history[game], {**self.scenes[game], scene: samples})
+                    self.recent[game] = (self.recent[game] + [play])[-64:]

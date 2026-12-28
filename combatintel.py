@@ -9,6 +9,7 @@ import av
 import cv2
 import numpy as np
 
+from fightvision import _menu
 from media import _audio_hints, _audio_role, _sample_audio
 
 
@@ -141,6 +142,142 @@ def swaps(weapons, contacts):
             cues.append(dict(kind="swap", t=current["t"], score=.9, value=current["value"],
                              reason="前后多帧显示不同的当前武器"))
     return cues
+
+
+def _pulse(before, center, after):
+    """A local red/white hit marker or warm muzzle flash, bright for one sample.
+
+    Compare the *same pixels* on both sides, so a newly raised weapon,
+    persistent dot, or a single flash turning off is not a second pulse.
+    """
+    b, g, r = cv2.split(center)
+    rise = cv2.subtract(r, cv2.max(before, after))
+    if cv2.countNonZero(cv2.inRange(rise, 56, 255)) < 10:
+        return False
+    warm = (cv2.subtract(r, b) >= 52) & (r >= g)
+    white = (b >= 155) & (g >= 165)
+    peaks = (rise >= 56) & (r >= 182) & (warm | white)
+    middle = peaks[24:72, 24:72]
+    count = np.count_nonzero(middle)
+    if not 10 <= count <= 1300:
+        return False
+    total = np.count_nonzero(peaks)
+    # Hit feedback tends to straddle the reticle in several quadrants.
+    # Ignore the exact center dot, a moving cursor and small bright edges.
+    if count <= 340 and total <= count * 1.65:
+        y, x = np.nonzero(middle[7:41, 7:41])
+        y, x = y - 17, x - 17
+        arms = (np.minimum(abs(x), abs(y)) >= 3) & (abs(abs(x) - abs(y)) <= 3)
+        if np.count_nonzero(arms) >= max(9, count * .48):
+            quadrants = (x[arms] > 0) + 2 * (y[arms] > 0)
+            if np.count_nonzero(np.bincount(quadrants) >= 2) >= 3:
+                return True
+    # During a turn the background can also produce bright pixels. Judge
+    # the *warm* component separately: at least double the density in the
+    # middle quarter, with a close, concentrated core around the sight.
+    if count < 42 or total > count * 2.5:
+        return False
+    colored = peaks & warm
+    central = np.count_nonzero(colored[24:72, 24:72])
+    core = colored[33:63, 33:63]
+    return (central >= count * .55 and np.count_nonzero(colored) <= central * 2.5
+            and np.count_nonzero(core) >= max(18, central * .34)
+            and np.count_nonzero(core & (g[33:63, 33:63] >= 85)) >= 10)
+
+
+class Crossfire:
+    """Time repeated, localized flashes on the existing 4 Hz video pass.
+
+    Retain only a tiny scene thumbnail, two center crops and candidate
+    times. Nothing becomes evidence until matched to a separate contact.
+    """
+
+    def __init__(self, game):
+        self._apex = game == "apex"
+        self._scene = self._center = self._before = None
+        self._last = None
+        self._window = [0., None]
+        self._run = None
+        self._runs = []
+
+    def _break(self, t):
+        self._window[1] = t
+        self._window = [t, None]
+        self._scene = self._center = self._before = self._run = None
+
+    def feed(self, t, frame):
+        h, w = frame.shape[:2]
+        if self._apex and (h, w) == (540, 960) and _menu(frame):
+            self._break(t)
+            return
+        # Reject scene cuts, widespread camera motion and screen-wide
+        # flashes even when a few bright pixels happen to land on target.
+        scene = cv2.resize(frame, (64, 36), interpolation=cv2.INTER_NEAREST)
+        if self._scene is not None:
+            delta = cv2.absdiff(self._scene, scene)
+            # A camera turn changes individual pixels quickly at 4 Hz,
+            # but a screen flash or panel also shifts the scene average.
+            shift = max(abs(a-b) for a, b in zip(cv2.mean(self._scene), cv2.mean(scene)))
+            if (not 0 < t - self._last <= .55 or shift > 27 or max(cv2.mean(delta)) > 54
+                    or cv2.countNonZero(cv2.inRange(delta, (0, 0, 0), (56, 56, 56))) < 1152):
+                self._break(t)
+        # Samples already use the calibrated HUD layout. Take just the
+        # relative center if the caller supplies a native-aspect frame.
+        dy, dx = max(1, round(h * 48 / 540)), max(1, round(w * 48 / 960))
+        crop = frame[h//2-dy:h//2+dy, w//2-dx:w//2+dx]
+        center = crop.copy() if crop.shape[:2] == (96, 96) else cv2.resize(crop, (96, 96))
+        if self._before is not None and _pulse(self._before, self._center, center[:, :, 2]):
+            self._observe(self._last)
+        self._before = self._center[:, :, 2] if self._center is not None else None
+        self._last, self._scene, self._center = t, scene, center
+
+    def _observe(self, t):
+        if self._run is None or t - self._run[1] > 1.25 or t - self._run[0] > 6:
+            self._run = [t, t, 1, self._window]
+        elif t - self._run[1] >= .3:
+            self._run[1] = t
+            self._run[2] += 1
+            if self._run[2] == 2 and len(self._runs) < 12000:
+                self._runs.append(self._run)
+
+    def evidence(self, events, duration):
+        contacts, boundaries = [], []
+        for event in events:
+            kind, t = event["kind"], event["t"]
+            if not 0 <= t < duration:
+                continue
+            if kind in ("menu", "death", "round_end", "victory", "squad_wipe", "win", "loss"):
+                boundaries.append(t)
+            elif kind in ("damage", "armor_break", "knockdown", "kill"):
+                origin = event.get("origin")
+                score = event.get("score", 1 if origin == "recorder" else 0)
+                threshold = .92 if kind == "kill" else .82
+                if origin in ("manual", "both") or (
+                        origin in (None, "recorder", "vision") and type(score) in (int, float)
+                        and threshold <= score <= 1):
+                    contacts.append(t)
+        if not contacts:
+            return []
+        contacts.sort()
+        boundaries.sort()
+        cues = []
+        for first, last, count, (left, right) in self._runs:
+            # A brief lag between hit and HUD credit is common. Do not
+            # borrow a contact from the other side of a panel or round.
+            i = bisect_left(boundaries, first)
+            if i and boundaries[i-1] >= left:
+                left = boundaries[i-1]
+            stop = min(duration, right if right is not None else duration)
+            if i < len(boundaries):
+                stop = min(stop, boundaries[i])
+            j = bisect_left(contacts, max(left, first - .35))
+            if (last >= stop or j == len(contacts) or contacts[j] >= stop
+                    or contacts[j] > last + 1.5):
+                continue
+            cues.append(dict(kind="crossfire", t=round(first, 3), end=min(duration, round(last, 3)),
+                             score=(.82 if count == 2 else .86 if count == 3 else .90),
+                             reason="准星附近连续出现短促的局部闪动"))
+        return cues
 
 
 def _reticle(frame):

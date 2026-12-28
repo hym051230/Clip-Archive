@@ -7,7 +7,7 @@ using System.Diagnostics;
 
 #if PREVIOUS_LAUNCHER
 [assembly: AssemblyProduct("Clip Archive")]
-[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 static class PreviousLauncher
 {
     static int Main(string[] args)
@@ -123,21 +123,26 @@ sealed class InstallerHarness : Installation
         Require(File.Exists(safe) && (string)shortcut.TargetPath == Entry &&
             (string)shortcut.Arguments == "--safe-mode", "Safe Mode shortcut missing");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
-        // The registered 1.1.2 launcher shares the fixed path and shortcuts.
-        version = "1.1.2";
+        // The registered 1.2.0 launcher already has a Safe Mode link and inventory.
+        version = "1.2.0";
         var prior = Path.Combine(Root, version);
+        string previousInventory = Launcher.Hash(Path.Combine(prior, "integrity.tsv"));
+        string previousShortcut = Launcher.Hash(safe);
         var cache = Path.Combine(Root, Launcher.Packages()[0][2] + ".download");
         var program = Path.Combine(prior, "app", "app.py");
         File.Copy(Path.Combine(path, "Previous.exe"), Entry, true);
         string original = Launcher.Hash(Entry);
         failRegistration = true;
         Blocked(() => Publish(source, true));
-        Require(version == "1.1.2" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+        Require(version == "1.2.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+            Launcher.Hash(safe) == previousShortcut && Launcher.Hash(Path.Combine(prior, "integrity.tsv")) == previousInventory &&
             File.Exists(program) && File.Exists(Path.Combine(prior, "installed.txt")) && File.Exists(cache),
             "incomplete rollback");
         failRegistration = false;
         Publish(source, HasDesktop);
         Require(version == Launcher.Release && File.Exists(menu) && !HasDesktop, "desktop opt-out lost");
+        Require(Launcher.Hash(safe) == previousShortcut && Launcher.Ready(Home),
+            "existing Safe Mode link or new inventory damaged on upgrade");
         bool preserve = File.Exists(Path.Combine(path, ".keep-previous"));
         Require(File.Exists(program) == preserve && File.Exists(cache), "unexpected old files or missing cache");
         Publish(source, true);

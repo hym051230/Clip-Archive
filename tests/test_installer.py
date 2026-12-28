@@ -14,6 +14,7 @@ from tools import build_windows
 
 
 ROOT = build_windows.ROOT
+PREVIOUS = "1.2.0"
 CSC = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 
@@ -93,7 +94,7 @@ class InstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_rollback_uninstall(self):
-        self.run_upgrade("1.1.2")
+        self.run_upgrade(PREVIOUS)
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Windows .NET Framework x64 required")
     def test_upgrade_does_not_remove_an_unverified_runtime(self):
@@ -107,7 +108,7 @@ class InstallerTests(unittest.TestCase):
             data = path / "ClipArchive"
             runtime = data / "runtime"
             home = runtime / build_windows.VERSION
-            previous = runtime / "1.1.2"
+            previous = runtime / PREVIOUS
             # A small fake runtime avoids any network or media activity.
             owned = ["ready", "python.exe", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                      "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"]
@@ -116,11 +117,11 @@ class InstallerTests(unittest.TestCase):
                     file = directory / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(version, encoding="utf-8")
-            preserve = old_marker != "1.1.2"
+            preserve = old_marker != PREVIOUS
             if preserve:
                 (path / ".keep-previous").touch()
             personal = [data / name for name in ("library.db", "preferences.json", "audio-profiles.json",
-                        "WebView/profile",
+                        "WebView/profile", "WebViewSafe/profile",
                         "backups/test.cliparchive", "exports/test.mp4", "runtime/0.9.0/ready")]
             personal.extend([home / "user clip.mp4", home / "app/extra.txt", previous / "user clip.mp4",
                              previous / "app/extra.txt", previous / "app/unknown.txt"])
@@ -130,9 +131,10 @@ class InstallerTests(unittest.TestCase):
             # A malformed manifest must not let removal escape the runtime.
             manifest = home / "installed.txt"
             make_inventory(home, owned)
+            make_inventory(previous, owned)
             extra = ["../../library.db", "app/unknown.txt", str(data / "preferences.json")]
-            (previous / "installed.txt").write_text("\n".join(str(Path(name)) for name in owned + extra),
-                                                    encoding="utf-8")
+            with (previous / "installed.txt").open("a", encoding="utf-8") as stream:
+                stream.writelines("\n" + str(Path(name)) for name in extra)
             cache = runtime / ((ROOT / "tools/windows.lock").read_text().split()[2] + ".download")
             cache.touch()
             result = subprocess.run([exe], cwd=path, capture_output=True, timeout=45)
@@ -141,7 +143,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), b"must survive")
             for file in [manifest, home / "integrity.tsv", cache, *(home / name for name in owned)]:
                 self.assertFalse(file.exists(), file)
-            for name in owned + ["installed.txt"]:
+            for name in owned + ["installed.txt", "integrity.tsv"]:
                 self.assertEqual((previous / name).exists(), preserve, name)
             for folder in ("Start", "Desktop"):
                 self.assertEqual(list((path / folder).iterdir()), [])
@@ -161,7 +163,7 @@ class InstallerTests(unittest.TestCase):
             shutil.copyfile(exe, installer)
             shutil.copyfile(path / "Previous.exe", entry)
             registered = path / "registered"
-            registered.write_text("1.1.2")
+            registered.write_text(PREVIOUS)
             for name in ("ready", "installed.txt", "pythonw.exe", "desktop/WebView2Loader.dll", "app/app.py",
                          "desktop/Microsoft.Web.WebView2.Core.dll", "desktop/Microsoft.Web.WebView2.WinForms.dll"):
                 file = home / name
@@ -169,6 +171,12 @@ class InstallerTests(unittest.TestCase):
                 file.write_text(build_windows.VERSION)
             shutil.copyfile(path / "Previous.exe", home / "python.exe")
             make_inventory(home)
+            previous = home.parent / PREVIOUS
+            shutil.copytree(home, previous)
+            (previous / "ready").write_text(PREVIOUS)
+            make_inventory(previous)
+            previous_inventory = (previous / "integrity.tsv").read_bytes()
+            current_inventory = (home / "integrity.tsv").read_bytes()
             result = path / "result"
             reopened = data / "reopened"
 
@@ -187,7 +195,7 @@ class InstallerTests(unittest.TestCase):
             (updates / "Clip-Archive-other.exe").rename(installer)
             registered.write_text(build_windows.VERSION)
             parent("deny")
-            registered.write_text("1.1.2")
+            registered.write_text(PREVIOUS)
             self.assertFalse(result.exists() or reopened.exists())
             self.assertEqual(entry.read_bytes(), (path / "Previous.exe").read_bytes())
             for fail in (True, False):
@@ -206,6 +214,12 @@ class InstallerTests(unittest.TestCase):
                 self.assertTrue(reopened.is_file(), outcome)
                 self.assertEqual(reopened.read_text(), "previous" if fail else build_windows.VERSION)
                 self.assertEqual(entry.read_bytes(), (path / "Previous.exe" if fail else exe).read_bytes())
+                self.assertEqual((home / "integrity.tsv").read_bytes(), current_inventory)
+                if fail:
+                    self.assertEqual((previous / "integrity.tsv").read_bytes(), previous_inventory)
+                    self.assertEqual((previous / "ready").read_text(), PREVIOUS)
+                else:
+                    self.assertFalse(previous.exists())
 
 
 if __name__ == "__main__":

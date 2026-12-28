@@ -94,7 +94,7 @@ def _check_analysis(data, game, duration):
                 "kind", "t", "end", "reason", "score", "value", "weapon", "panel",
                 "headshot", "penetration", "longshot", "origin", "menu", "type"
             })
-            auxiliary = {"burst", "heal", "swap", "preaim", "approach"} if key == "intel" else set()
+            auxiliary = {"burst", "heal", "swap", "preaim", "approach", "crossfire"} if key == "intel" else set()
             _require(event["kind"] in _KINDS | {"health", "clutch", "weapon", "penetration", "longshot"} | auxiliary)
             _require(_number(event["t"], duration + 1) and _number(event.get("end", 0), duration + 1))
             # The cut planner reads visual scores directly. Never allow an

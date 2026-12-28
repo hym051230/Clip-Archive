@@ -172,6 +172,8 @@ class SearchTests(unittest.TestCase):
             db.save_analysis(clip, dict(result, editVersion=4))
             self.assertFalse(db.get(key)["indexedCombat"])
             db.save_analysis(clip, dict(result, editVersion=5))
+            self.assertFalse(db.get(key)["indexedCombat"])
+            db.save_analysis(clip, dict(result, editVersion=6))
             self.assertTrue(db.get(key)["indexedCombat"])
             with sqlite3.connect(db._file) as conn:
                 raw = json.loads(conn.execute("SELECT result FROM analyses").fetchone()[0])

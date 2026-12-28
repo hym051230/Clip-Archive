@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v1.2.0</title>
+<title>Clip Archive · 高光库 v1.3.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -68,7 +68,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.2.0　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v1.3.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -270,11 +270,13 @@
             <label><span>前留</span><select id="before"></select></label>
             <label><span>后留</span><select id="after"></select></label>
             <button id="editStyle" class="subtle">剪辑偏好</button>
+            <button id="compareStyle" class="outline" hidden></button>
           </div>
           <button id="analyze" class="outline">分析画面</button>
         </div>
         <div id="cuts"></div>
         <div id="cutDetail" hidden></div>
+        <section id="fightReview" hidden></section>
         <p id="cutHint"></p>
       </section>
       <div class="trim-head">
