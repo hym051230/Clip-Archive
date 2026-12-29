@@ -178,8 +178,7 @@
     $('ae-minutes').setAttribute('aria-invalid',String(noLimit));
     const few=rows.length<(single?1:2);
     const noDamage=!single && damage()===null;
-    const apexFeed=form.analyze&&(single?rows[0]?.game==='apex'&&rows[0].matchType!=='unranked':
-      form.game!=='r6'&&form.matchType!=='unranked');
+    const apexFeed=form.analyze&&(single?rows[0]?.game==='apex':form.game!=='r6');
     $('ae-preview').disabled=pending||savingGpu||status.state==='running'||!rows.length||invalid||noLimit||noDamage||safe||revision<0;
     $('ae-generate').disabled=few||$('ae-preview').disabled;
     $('ae-hint').textContent=safe?t('请在正常模式下开始自动剪辑。','Start Auto Edit in normal mode.'):
@@ -191,7 +190,7 @@
         ((single?rows[0]?.game==='r6':form.game!=='apex')?
           t('R6 默认保留同回合全部击杀，跳过交火间的空档。','R6 keeps all kills in a round by default and skips gaps between fights. '):'')+
         (!single&&form.analyze?t('每次最多补分析最新的 12 条。','Analysis covers up to 12 of the newest candidates. '):'')+
-        (apexFeed?t('旧版分析过的 Apex 排位录像也会补查右上角击杀播报。','Analysis also checks the kill feed in ranked Apex clips analyzed by earlier versions.'):
+        (apexFeed?t('Apex 排位和非排位均可补查中英文击杀播报，无需切换软件语言。','Ranked and unranked Apex clips support Chinese and English kill feeds in either app language.'):
           single||!form.analyze?t('工程会保存在下方，可继续剪辑。','Projects stay editable below.'):'');
   }
 

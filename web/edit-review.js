@@ -46,20 +46,41 @@
     removed:t('手动取消','Manually excluded')
   })[k]||'';
   const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
+  // Only the original ranked-only review format guaranteed three personal RP credits.
+  const legacyWipe=row=>!row.feedMode&&!row.teamFinish&&
+    (row.kills==null||row.kills>=3*row.verifiedWipes);
   function planLabel(row){
-    if(row.wipePlan){
-      if(!(row.verifiedWipes>0))return t('回溯击倒','Knockdown lead-in');
-      return t('击倒 → 三人灭队','Knockdown → squad wipe')+(row.verifiedWipes>1?' ×'+row.verifiedWipes:'');
+    if(!row.wipePlan)return row.killFallback?t('按击杀时间','Kill timing'):'';
+    let label;
+    if(row.verifiedWipes>0){
+      // A direct elimination in an unranked match need not have a prior knockdown.
+      label=row.feedMode==='unranked'?t('灭队已确认','Squad wipe confirmed'):
+        legacyWipe(row)?t('击倒 → 三人灭队','Knockdown → squad wipe'):t('击倒 → 灭队','Knockdown → squad wipe');
+      if(row.verifiedWipes>1)label+=' ×'+row.verifiedWipes;
+    }else{
+      label=row.feedMode==='unranked'?t('个人淘汰已确认','Personal kill confirmed'):t('回溯击倒','Knockdown lead-in');
     }
-    return row.killFallback?t('按击杀时间','Kill timing'):'';
+    return row.teamFinish?label+t(' · 队友收尾',' · Teammate finish'):label;
+  }
+  function feedNote(row){
+    const wipe=row.verifiedWipes>0;
+    if(row.feedMode==='unranked'){
+      return t('非排位按对手 ID 核对击倒、失血过多或直接淘汰。','In unranked matches, Clip Archive checks knockdown IDs, bleed-outs and direct eliminations. ')+
+        (wipe?t('另有灭队证据。','Separate evidence confirms the squad wipe.'):
+          t('仅确认个人淘汰。','Only personal eliminations are confirmed.'));
+    }
+    if(row.feedMode==='ranked'){
+      return t('排位核对击倒与失血过多的对手 ID 及个人 RP 奖励。','Ranked checks match knockdown IDs to bleed-outs and verify personal RP awards.')+
+        (wipe?t('灭队奖励已确认。',' The squad wipe bonus is confirmed.'):'');
+    }
+    if(wipe&&legacyWipe(row))return t('右上角击倒 ID、失血过多与三条个人 RP 播报确认灭队。伤害变化辅助回溯交火起点。',
+      'Knockdown IDs, bleed-outs and three personal RP awards in the kill feed confirm the wipe. Damage changes help locate the opener.');
+    return wipe?t('击杀播报已确认灭队。','The kill feed confirms a squad wipe.'):
+      t('根据录像标记回溯到击倒前，保留后续交火。尚未核实最终结算。','The cut starts before a marked knockdown. The final outcome is unconfirmed.');
   }
   function planNote(row){
     if(row.wipePlan){
-      const base=row.verifiedWipes>0?
-        t('右上角击倒 ID、失血过多与三条个人 RP 播报确认灭队。伤害变化辅助回溯交火起点。',
-          'Knockdown IDs, bleed-outs and three personal RP awards in the kill feed confirm the wipe. Damage changes help locate the opener.'):
-        t('根据录像标记回溯到击倒前，保留后续交火。尚未核实三人灭队。',
-          'The cut follows the fight from before a marked knockdown. A squad wipe is unconfirmed.');
+      const base=feedNote(row)+(row.teamFinish?t('保留队友收尾，队友击杀不计入个人击杀。',' The cut keeps your teammate’s finish. Only your kills count.'):'');
       return row.style==='auto'?base:base+t('只缩短前后留白，保留核心交火。',' Only the padding is trimmed. The fight stays intact.');
     }
     if(!row.killFallback)return '';
@@ -193,9 +214,11 @@
       $('rv-ranges').replaceChildren();
       if(!current)return;
       const c=index.get(current.id);
-      $('rv-info').textContent=[c&&gameName(c),modeName(c?.matchType),c?.character,killLabel(current.kills),
+      // Old library tags can include a speculative wipe. Use the reviewed badge instead.
+      const tags=(c?.tags||[]).filter(k=>!current.wipePlan||!/^(团灭候选|团灭|灭队|(?:possible )?squad wipe)$/i.test(k));
+      $('rv-info').textContent=[c&&gameName(c),modeName(current.feedMode||c?.matchType),c?.character,killLabel(current.kills),
         c?.game==='apex'&&c.damageDelta!=null?'+'+c.damageDelta+t(' 伤害',' damage'):'',
-        ...(c?.tags||[]).slice(0,4).map(k=>t(k))].filter(Boolean).join(' · ');
+        ...tags.slice(0,4).map(k=>t(k))].filter(Boolean).join(' · ');
       $('rv-styles').innerHTML=Object.keys(current.styles).map(s=>`<button data-style="${s}" aria-pressed="${s===current.style}">${styleName(s)}</button>`).join('');
       $('rv-ranges').innerHTML=ranges(current).map((p,i)=>`<button data-piece="${i}" aria-pressed="${!i}">${clock(p.start)} – ${clock(p.end)}</button>`).join('');
     }
@@ -216,7 +239,7 @@
       list.innerHTML=pool.slice(0,limit).map((row,i)=>{
         const c=index.get(row.id),selectable=!!row.styles,checked=row.selected;
         const badge=planLabel(row);
-        const label=sourceLabel(c),meta=[c&&gameName(c),modeName(c?.matchType),c?.character,
+        const label=sourceLabel(c),meta=[c&&gameName(c),modeName(row.feedMode||c?.matchType),c?.character,
           selectable?row.kills+'K':null,selectable?clock(frames(row)/60):null,
           row.adjustment<0?t('偏好降权','Lower priority'):null].filter(Boolean);
         return `<div class="rv-row ${row===current?'current':''}" data-row="${row.id}" draggable="${checked}">

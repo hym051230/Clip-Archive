@@ -14,7 +14,7 @@ from tools import build_windows
 
 
 ROOT = build_windows.ROOT
-PREVIOUS = "2.2.2"
+PREVIOUS = "2.2.3"
 CSC = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 
@@ -88,7 +88,7 @@ class InstallerTests(unittest.TestCase):
     def test_release_includes_new_installer_and_update_code(self):
         launcher = (ROOT / "tools/Launcher.cs").read_text(encoding="utf-8")
         self.assertIn(f'const string Release = "{build_windows.VERSION}"', launcher)
-        for name in ("updater.py", "apex_feed.py", "apex_identity.py"):
+        for name in ("updater.py", "apex_feed.py", "apex_identity.py", "apex_confirm.py"):
             self.assertIn(name, build_windows.PAYLOAD)
         self.assertFalse(any(Path(name).suffix in {".db", ".sqlite", ".cliparchive", ".mp4", ".mkv"}
                              for name in build_windows.PAYLOAD))

@@ -39,7 +39,8 @@ def enrich(clip, analysis):
         clip[key] = analysis.get(key) if apex else None
     recorded = clip["events"]
     visual = analysis.get("events", [])
-    clip["feedChecked"] = bool(analysis.get("feedVersion"))
+    clip["feedChecked"] = (analysis.get("feedVersion") == 2 and
+                           analysis.get("feedMode", "unknown") in ("unknown", clip.get("matchType")))
     if verified_feed(clip, visual):
         recorded, _ = reconcile(clip, visual)
         visual = []

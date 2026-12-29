@@ -94,7 +94,7 @@ def _styles(parts, marks, game, protected=None):
             start, end = max(a, round(hits[0]-lead, 3)), min(b, round(hits[-1]+tail, 3))
             if protected:
                 # The protected lead-in already includes one second. Measure each
-                # style's extra context from the opener, not the final RP awards.
+                # style's extra context from the opener, not the final elimination.
                 start = max(a, min(start, protected[i]["start"] - (lead - 1)))
                 end = max(end, protected[i]["end"])
             shorter.append(dict(start=start, end=end) if end-start >= .1 else dict(start=a, end=b))
@@ -158,6 +158,10 @@ class Review:
             cuts = suggestions(c, analysis, profile=rules[game], automatic=True)["cuts"]
             wipe = next((cut for cut in cuts if cut.get("wipePlan")), None)
             flags = dict(wipePlan=True, verifiedWipes=wipe.get("verifiedWipes", 0)) if wipe else {}
+            if wipe and wipe.get("feedMode") in ("ranked", "unranked"):
+                flags["feedMode"] = wipe["feedMode"]
+            if wipe and wipe.get("teamFinish") is True:
+                flags["teamFinish"] = True
             parts, count = autoedit.pick(c, marks, cuts, self.limit*60, MAX_PARTS,
                                          single=self.single, first=False)
             if not parts:

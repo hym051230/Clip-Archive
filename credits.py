@@ -7,18 +7,19 @@ from collections import deque
 
 
 def needs_feed(clip):
-    """Recheck pre-feed ranked footage once, even with imported bookmarks."""
+    """Refresh older bilingual HUD results once, even with imported bookmarks."""
     return (clip.get("game") == "apex" and not clip.get("feedChecked")
             and not clip.get("killsEdited") and "eventEdits" not in clip
-            and not blocked(clip) and (clip.get("matchType") == "ranked"
-            or (clip.get("matchType") != "unranked" and
-                any(e.get("kind") == "knockdown" for e in clip.get("events", [])))))
+            and not blocked(clip) and (clip.get("matchType") in ("ranked", "unranked")
+            or any(e.get("kind") == "knockdown" for e in clip.get("events", []))))
 
 
 def verified_feed(clip, visual):
     return (clip.get("game") == "apex" and "eventEdits" not in clip and not clip.get("killsEdited")
-            and any(isinstance(e, dict) and e.get("kind") == "squad_wipe"
-                    and e.get("verifiedWipe") is True for e in visual))
+            and any(isinstance(e, dict) and (
+                (e.get("kind") == "squad_wipe" and e.get("verifiedWipe") is True)
+                or (e.get("kind") == "kill" and e.get("personalFeed") is True)
+                or (e.get("kind") == "assist" and e.get("feedAssist") is True)) for e in visual))
 
 
 def _timed(events, duration, origin):
@@ -49,6 +50,24 @@ def reconcile(clip, visual):
     seen = list(_timed(visual, duration, "vision"))
     warnings = []
     if clip["game"] == "apex":
+        if verified_feed(clip, seen) and any(e.get("personalFeed") or e.get("feedAssist") for e in seen):
+            # In pubs the HUD may only be readable for part of a recording.
+            # Replace overlapping bookmarks, preserving independent fights.
+            stamps = [e["t"] for e in seen if e.get("personalFeed")]
+            delayed = [e["replacesAt"] for e in seen if e.get("personalFeed") and "replacesAt" in e]
+            assists = [e["t"] for e in seen if e.get("feedAssist")]
+            marks = [e for e in recorded if e["kind"] == "kill"]
+            def keep(e):
+                if e["kind"] == "squad_wipe":
+                    return False
+                if e["kind"] != "kill":
+                    return True
+                return (e["t"] not in delayed and all(abs(e["t"]-t) > 2 for t in stamps) and
+                        all(not -.75 <= t-e["t"] <= 3.5 for t in assists))
+            recorded = [e for e in recorded if keep(e)]
+            seen = [e for e in seen if e.get("personalFeed") or e.get("verifiedWipe")
+                    or (keep(e) and not (e["kind"] == "kill" and marks))]
+            return sorted(recorded + seen, key=lambda e: e["t"]), warnings
         if verified_feed(clip, seen):
             recorded = [e for e in recorded if e["kind"] not in ("kill", "knockdown", "squad_wipe")]
             seen = [e for e in seen if e["kind"] != "kill" or e.get("personalRP")]

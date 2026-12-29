@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 
-from apex_identity import RankedFeed
+from apex_identity import CombatFeed
 from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
@@ -92,7 +92,7 @@ def analyze(clip, recognizer, progress):
     detector = R6Detector() if clip["game"] == "r6" else ApexDetector()
     apex = clip["game"] == "apex"
     stats = ApexStats() if apex else None
-    feed = RankedFeed() if apex and clip.get("matchType") != "unranked" else None
+    feed = CombatFeed(clip.get("matchType", "unknown")) if apex else None
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
     crossfire = Crossfire(clip["game"])
@@ -151,7 +151,7 @@ def analyze(clip, recognizer, progress):
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
     return {"complete": True, "editVersion": 7, "labels": labels, "events": events,
-            "intel": evidence, **({"feedVersion": 1} if feed else {}),
+            "intel": evidence, **({"feedVersion": 2, "feedMode": feed.mode} if feed else {}),
             **(stats.summary() if stats else {})}
 
 

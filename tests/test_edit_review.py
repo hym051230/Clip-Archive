@@ -151,6 +151,33 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已失效"):
             self.confirm(plan, [dict(id=apex["id"], style="fast")])
 
+    def test_feed_flags_never_add_a_teammate_kill_or_leak_private_feed_fields(self):
+        apex, other = clip(1, 40, game="apex"), clip(2, 12)
+        cut = dict(kills=1, rating=89, reason="feed", wipePlan=True, feedMode="unranked",
+                   ranges=[dict(start=1, end=45)], protectedRanges=[dict(start=8, end=42)],
+                   verifiedWipes=0, opponentId="private")
+
+        def propose(c, *args, **kwargs):
+            return dict(cuts=[cut]) if c is apex else autoedit.suggestions(c, *args, **kwargs)
+
+        with patch("edit_review.suggestions", side_effect=propose):
+            plan = self.plan(apex, other)
+            row = next(r for r in plan.public()["rows"] if r["id"] == apex["id"])
+            self.assertEqual((row["feedMode"], row["verifiedWipes"], row["kills"]), ("unranked", 0, 1))
+            self.assertNotIn("teamFinish", row)
+            self.assertNotIn("opponentId", row)
+            for mode in ("ranked", "unranked"):
+                cut.update(feedMode=mode, verifiedWipes=1, teamFinish=True)
+                for cap in (30, 60):
+                    plan = self.plan(apex, other, duration=cap)
+                    row = next(r for r in plan.public()["rows"] if r["id"] == apex["id"])
+                    self.assertEqual((row["feedMode"], row["verifiedWipes"], row["teamFinish"]), (mode, 1, True))
+                    if cap == 30:
+                        self.assertEqual(row["reason"], "limit")
+                        continue
+                    self.assertEqual(row["kills"], 1)
+                    self.assertEqual(self.confirm(plan, plan.initial())[0]["kills"], 2)
+
     def test_ranked_feed_replaces_five_bookmarks_with_one_continuous_three_credit_fight(self):
         apex = clip(1, 13, 18, 29, 29, 29, game="apex", matchType="ranked",
                     events=[dict(kind="kill", t=t) for t in (13, 18, 29, 29, 29)])
@@ -166,6 +193,7 @@ class ReviewTests(unittest.TestCase):
         plan = Review(body, filters({})).prepare(self.archive, [apex], self.profiles, self.used, lambda: None)
         row = plan.rows[0]
         self.assertEqual((row["kills"], row["verifiedWipes"]), (3, 1))
+        self.assertEqual(row["feedMode"], "ranked")
         self.assertEqual(set(row["styles"]), {"auto", "tight", "fast"})
         for style in row["styles"]:
             project, _ = self.confirm(plan, [dict(id=apex["id"], style=style)])
@@ -174,6 +202,27 @@ class ReviewTests(unittest.TestCase):
             self.assertLessEqual(part["start"], 4.2)
             self.assertGreaterEqual(part["end"], 30)
             self.assertLessEqual(project["duration"], 30)
+
+    def test_unranked_direct_kill_with_optional_delayed_team_finish(self):
+        apex = clip(1, 15, game="apex", matchType="unranked", events=[dict(kind="kill", t=15)])
+        events = [dict(kind="kill", t=15, score=.98, personalFeed=True, feedMode="unranked", matchedDowns=[])]
+        self.archive = Library([apex])
+        self.archive.analysis = lambda key: dict(complete=True, events=events)
+        self.used = Used(self.archive, set())
+        body = dict(mode="single", id=apex["id"], duration=30)
+        for team in (False, True):
+            if team:
+                events.append(dict(kind="squad_wipe", t=15, score=.96, verifiedWipe=True, personalKills=1,
+                                   settledAt=18, feedMode="unranked", teamFinish=True))
+            plan = Review(body, filters({})).prepare(self.archive, [apex], self.profiles, self.used, lambda: None)
+            row = plan.rows[0]
+            self.assertEqual((row["feedMode"], row["verifiedWipes"], row["kills"]), ("unranked", int(team), 1))
+            self.assertEqual(row.get("teamFinish", False), team)
+            for style in row["styles"]:
+                result, _ = self.confirm(plan, [dict(id=apex["id"], style=style)])
+                self.assertEqual(result["kills"], 1)
+                if team:
+                    self.assertGreaterEqual(result["edit"]["body"]["parts"][0]["end"], 19)
 
     def test_event_filters_accept_localized_labels_and_reject_unrelated_plays(self):
         cases = {

@@ -15,12 +15,18 @@ test('release notes are text, not markup, and are replaced after upgrade',()=>{
   info.settings.newer=false;
   refresh();
   assert.match(nodes.releaseText.textContent,/自动剪辑/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.2\.3$/);
-  assert.match(nodes.releaseText.textContent,/失血过多/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.2\.4$/);
+  assert.match(nodes.releaseText.textContent,/中英文游戏界面.*无需切换软件语言/);
+  assert.match(nodes.releaseText.textContent,/击倒 ID.*失血过多.*直接淘汰.*三条个人 RP.*灭队奖励/);
+  assert.match(nodes.releaseText.textContent,/非排位无需 RP.*队友收尾.*只计个人击杀/);
+  assert.match(nodes.releaseText.textContent,/补分析缺失事件.*12 条.*三级剪辑/);
   english();
   assert.match(nodes.releaseText.textContent,/Auto Edit/);
-  assert.match(nodes.releaseText.textContent,/bleed-out/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.2\.3$/);
+  assert.match(nodes.releaseText.textContent,/Chinese and English HUDs.*either app language/);
+  assert.match(nodes.releaseText.textContent,/knockdown IDs.*bleed-outs.*three personal RP.*squad wipe bonus/);
+  assert.match(nodes.releaseText.textContent,/Unranked needs no RP.*Teammate finishes.*Only your kills count/);
+  assert.match(nodes.releaseText.textContent,/Analyze missing events.*12 per recent reel.*three-tier/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.2\.4$/);
 });
 
 function fixture({failSave=false}={}){

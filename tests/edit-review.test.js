@@ -33,12 +33,12 @@ test('drag and button reordering send only clip ids and trusted style keys',()=>
 });
 
 // Exercise the same rendering and recut handlers as the browser, without media IO.
-function review(language,selectedPlan={},reservePlan={}){
+function review(language,selectedPlan={},reservePlan={},source={}){
   const nodes={},window={};
   function $(id){
     return nodes[id]??={setAttribute(){},replaceChildren(){},pause(){},querySelectorAll(){return [];}};
   }
-  const t=(zh,en)=>language==='en'?en:zh;
+  const t=(zh,en)=>language==='en'?en??zh:zh;
   vm.runInNewContext(fs.readFileSync(require.resolve('../web/edit-review.js'),'utf8'),{
     window,$,t,esc:String,gameName:()=> 'Apex Legends',icon:()=>'',killLabel:String,segmentLabel:String,
     cancelAnimationFrame(){},clearTimeout(){}
@@ -47,7 +47,7 @@ function review(language,selectedPlan={},reservePlan={}){
     {...first,id:'reserve',reason:'limit',killFallback:true,...reservePlan,selected:false},
     {id:'none',reason:'zero',selected:false},{id:'manual',reason:'unsafe',selected:false}];
   window.editReview.show({
-    modal:{addEventListener(){},showModal(){}},index:new Map(rows.map(r=>[r.id,{title:r.id}])),
+    modal:{addEventListener(){},showModal(){}},index:new Map(rows.map(r=>[r.id,{title:r.id,...source}])),
     data:{mode:'recent',rows,duration:20,maxParts:180},ticket:'test',header:()=>'',poster:()=>''
   });
   return nodes;
@@ -113,4 +113,39 @@ test('review distinguishes confirmed wipes from knockdown lead-ins and warns on 
     assert.doesNotMatch(over['rv-list'].innerHTML,/undefined/);
   }
   assert.deepEqual(request([{...first,...confirmed}]),[{id:'one',style:'auto'}]);
+});
+
+test('unranked personal eliminations stay distinct from a teammate-assisted squad wipe in both languages',()=>{
+  const personal={wipePlan:true,verifiedWipes:0,feedMode:'unranked',kills:1};
+  const team={...personal,verifiedWipes:1,teamFinish:true};
+  for(const lang of ['zh','en']){
+    const nodes=review(lang,personal,team,{matchType:'unknown',tags:['团灭候选','Squad wipe','R-99']});
+    const list=nodes['rv-list'],note=nodes['rv-fallback'],info=nodes['rv-info'];
+    assert.match(list.innerHTML,lang==='zh'?/个人淘汰已确认/:/Personal kill confirmed/);
+    assert.match(note.textContent,lang==='zh'?/对手 ID.*击倒.*失血过多.*直接淘汰/:/knockdown IDs.*bleed-outs.*direct eliminations/);
+    assert.match(info.textContent,lang==='zh'?/非排位.*R-99/:/Unranked.*R-99/);
+    assert.doesNotMatch(list.innerHTML+note.textContent+info.textContent,/团灭|灭队|squad wipe|RP/i);
+    nodes['rv-rest'].onclick();
+    assert.match(list.innerHTML,/1K/);
+    assert.match(list.innerHTML,lang==='zh'?/灭队已确认 · 队友收尾/:/Squad wipe confirmed · Teammate finish/);
+    const button={closest:()=>({dataset:{row:'reserve'}}),hasAttribute:()=>true,dataset:{}};
+    list.onclick({target:{closest:()=>button}});
+    assert.match(note.textContent,lang==='zh'?/灭队证据.*队友击杀不计入个人/:/evidence confirms the squad wipe.*Only your kills count/);
+    assert.doesNotMatch(list.innerHTML+note.textContent,/三人|三杀|three|RP|3K/i);
+    nodes['rv-styles'].onclick({target:{closest:()=>({dataset:{style:'fast'}})}});
+    assert.match(note.textContent,lang==='zh'?/队友收尾.*保留核心交火/:/teammate.*fight stays intact/);
+  }
+  assert.deepEqual(request([{...first,...team}]),[{id:'one',style:'auto'}]);
+});
+
+test('ranked feed checks IDs and personal RP without assigning teammates’ kills to the player',()=>{
+  const ranked={wipePlan:true,feedMode:'ranked',verifiedWipes:1,teamFinish:true,kills:2};
+  for(const lang of ['zh','en']){
+    const nodes=review(lang,ranked),note=nodes['rv-fallback'].textContent;
+    assert.match(note,lang==='zh'?/排位.*对手 ID.*个人 RP.*灭队奖励.*队友收尾/:/Ranked.*IDs.*personal RP.*squad wipe bonus.*teammate/);
+    assert.match(nodes['rv-list'].innerHTML,/2K/);
+    assert.doesNotMatch(nodes['rv-list'].innerHTML+note,/三人|三杀|三条|three|3K/i);
+    const lead=review(lang,{...ranked,verifiedWipes:0,teamFinish:false});
+    assert.doesNotMatch(lead['rv-list'].innerHTML+lead['rv-fallback'].textContent,/灭队|队友|squad wipe|teammate/i);
+  }
 });

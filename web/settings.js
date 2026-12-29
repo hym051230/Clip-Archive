@@ -71,7 +71,7 @@
         ${switchRow('gpuAnalysis',p('GPU 加速分析','GPU acceleration for analysis'),p('自动剪辑和新录像分析优先使用显卡解码，不支持时改用 CPU。导出由下方编码器控制。','Try hardware decoding for Auto Edit and new recordings. Falls back to CPU. Exports use the encoder below.'))}
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.2.3</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.2.4</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -151,10 +151,10 @@
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
     const installed=p(
-      'Apex 中文排位 · 击倒到灭队\n自动剪辑在本机核对右上角击倒与「失血过多」的对手 ID，结合三条个人 RP 和灭队奖励，尽量保留首次击倒前到结算后的连续交火。数据栏的击杀、助攻和参与数不用于确认灭队。\n勾选「补分析缺失事件」可分批复查旧排位录像。证据不足时沿用三级剪辑，手动标记优先。',
-      'Ranked Apex with a Chinese HUD · Knockdown to squad wipe\nAuto Edit matches opponents across knockdown and bleed-out entries locally. Three personal RP awards and a squad wipe bonus help keep the fight from before the first knockdown through the payout. Kill, assist and participation counters do not confirm wipes.\nEnable Analyze missing events to recheck older ranked clips in batches. Manual markers take priority. Inconclusive footage uses the existing three-tier rules.');
+      'Apex 自动剪辑 · 支持中英文游戏界面，无需切换软件语言\n排位核对两名对手的击倒 ID 与失血过多播报、最后一人的直接淘汰、三条个人 RP 和灭队奖励。\n非排位无需 RP。按对手 ID 匹配你的击倒与失血过多或直接淘汰，中央提示辅助核对。明确提示灭队后才标记。队友收尾时保留交火，只计个人击杀。\n勾选「补分析缺失事件」可复查旧录像，近期合集每次最多补查 12 条。证据不足时沿用三级剪辑。测试涵盖中文实录和英文模拟画面，识别效果因布局和遮挡而异。',
+      'Apex Auto Edit · Chinese and English HUDs work in either app language\nRanked checks two knockdown IDs against bleed-outs, the final direct elimination, three personal RP awards and the squad wipe bonus.\nUnranked needs no RP. Opponent IDs link your knockdowns to bleed-outs or direct eliminations. Center-screen messages help verify them. A wipe needs an explicit notification. Teammate finishes stay in the cut. Only your kills count.\nEnable Analyze missing events to recheck older clips, up to 12 per recent reel. Inconclusive footage uses the three-tier rules. Tests cover real Chinese HUD footage and simulated English HUDs. Layout and obstructions can affect results.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.3');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.4');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

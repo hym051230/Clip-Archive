@@ -64,7 +64,7 @@ class MatchTests(unittest.TestCase):
         self.source["events"].append(mark("kill", 54.5))
         for t in (54.25, 54.5, 55., 55.25):
             feed(d, t, ("elimination", 7))
-        data = dict(events=d.events([], self.source["events"]), feedVersion=1)
+        data = dict(events=d.events([], self.source["events"]), feedVersion=2)
         self.assertEqual(kill_times(self.source, data), [23]*3+[54])
         self.assertEqual(selected_kills(self.source, data, 0, 75), 4)
         self.assertEqual(selected_kills(self.source, data, 24, 75), 1)
@@ -92,7 +92,7 @@ class MatchTests(unittest.TestCase):
         self.assertFalse(needs_feed(clip))
         self.assertEqual(kill_times(dict(self.source, eventEdits=[mark("kill", 50)]), data), [50])
         self.assertFalse(needs_feed(dict(self.source, game="r6")))
-        self.assertFalse(needs_feed(dict(self.source, matchType="unranked")))
+        self.assertTrue(needs_feed(dict(self.source, matchType="unranked")))
 
     def test_unconfirmed_bookmarks_rewind_but_never_add_a_credit(self):
         clip = dict(self.source, events=[mark("knockdown", 11), mark("knockdown", 21), mark("kill", 30)])

@@ -2,6 +2,7 @@
 
 import unittest
 
+import cv2
 import numpy as np
 
 from apex_feed import ApexFeed
@@ -13,6 +14,54 @@ GREEN = (22, 208, 59)
 
 def blank():
     return np.full((540, 960, 3), 25, np.uint8)
+
+
+def _lettering(value, width=None):
+    """Rasterize actual letters, tightly cropped and aligned to the HUD."""
+    bitmap = np.zeros((40, 700), np.uint8)
+    cv2.putText(bitmap, value, (3, 27), cv2.FONT_HERSHEY_SIMPLEX, 1, 255, 3, cv2.LINE_AA)
+    x, y, w, h = cv2.boundingRect(bitmap)
+    return cv2.resize(bitmap[y:y+h, x:x+w], (width or round(w * .30), 8),
+                      interpolation=cv2.INTER_AREA)
+
+
+def feed_frame(*rows, ranked=False):
+    """Rows are (kind, target, optional label) tuples, ordered top to bottom."""
+    frame = blank()
+    for index, (kind, target, *caption) in enumerate(rows):
+        y = 84 + 12 * index
+        line = frame[y-4:y+4, 585:925]
+
+        def write(right, value, color=(245, 245, 245), width=None):
+            ink = _lettering(value, width)
+            left = right - ink.shape[1]
+            line[:, left:right] = 25 + (np.asarray(color) - 25) * (ink[:, :, None] / 255)
+            return left
+
+        right = 310 if ranked else 322
+        if ranked and kind != "knockdown":
+            write(right, "+18 RP", GREEN, 29)
+            right = 278
+        if kind == "wipe_bonus":
+            title = caption[0] if caption else "Squad Eliminated"
+            write(right, title, (245, 245, 245) if ranked else GREEN)
+            continue
+        start = write(right, target)
+        if ranked and kind != "knockdown":
+            line[1:7, start-13:start-4] = (168, 142, 35)
+            start -= 16
+        if kind == "bleedout":
+            label = caption[0] if caption else "[Bleed Out]"
+            left = write(start - 2, label)
+            write(left - 3, "PLAYER", GOLD)
+        else:
+            if kind == "knockdown":
+                line[:, start-12:start-6] = (25, 30, 207)
+                start -= 16
+            write(start - 39, "PLAYER", GOLD)
+            line[2:5, start-30:start-8] = 235
+            line[5:7, start-25:start-21] = 235
+    return frame
 
 
 def down(frame, row=0, x=825, personal=True):
@@ -47,6 +96,73 @@ def settlement():
 
 
 class ApexFeedTests(unittest.TestCase):
+    def test_english_variants_keep_target_width_with_and_without_rp(self):
+        for ranked in (False, True):
+            for label in ("[Bleed Out]", "[Bleedout]", "[Bleed out]"):
+                with self.subTest(ranked=ranked, label=label):
+                    detector = ApexFeed("ranked" if ranked else "unranked")
+                    first = feed_frame(("knockdown", "Opponent22"), ranked=ranked)
+                    second = feed_frame(("bleedout", "Opponent22", label), ranked=ranked)
+                    down_row, = detector.feed(1, first)
+                    bleed, = detector.feed(3, second)
+                    self.assertEqual((down_row["kind"], bleed["kind"]), ("knockdown", "bleedout"))
+                    self.assertEqual(bool(bleed.get("unranked")), not ranked)
+                    down_width = down_row["box"][2] - down_row["box"][0]
+                    bleed_width = bleed["box"][2] - bleed["box"][0]
+                    self.assertLessEqual(abs(down_width - bleed_width), 2)
+
+    def test_english_ranked_direct_finish_without_skull(self):
+        rows = (("wipe_bonus", ""), ("bleedout", "First"), ("bleedout", "Second"),
+                ("elimination", "Third"))
+        frame = feed_frame(*rows, ranked=True)
+        detector = ApexFeed()
+        observed = detector.feed(3, frame)
+        self.assertEqual([r["kind"] for r in observed if r.get("stack")],
+                         ["bleedout", "bleedout", "elimination"])
+        detector.feed(3.25, frame)
+        event, = detector.events()
+        self.assertEqual(event["rpKills"], 3)
+        self.assertEqual(ApexFeed("unranked").feed(3, frame), [])
+
+    def test_unranked_notification_is_context_without_personal_rp(self):
+        frame = feed_frame(("bleedout", "First"), ("wipe_bonus", ""),
+                           ("elimination", "Second"), ("knockdown", "First"))
+        # Cyan teammate finishes. The local portrait has a lime trim.
+        area = frame[104:112, 585:907]
+        b, g, r = cv2.split(area.astype(np.int16))
+        area[r - b > 28] = (199, 199, 27)
+        cv2.line(frame, (30, 498), (44, 518), (53, 169, 130), 5)
+        detector = ApexFeed("unranked")
+        bleed, wipe, finish, knock = detector.feed(0, frame)
+        self.assertEqual([r["kind"] for r in (bleed, wipe, finish, knock)],
+                         ["bleedout", "wipe_bonus", "elimination", "knockdown"])
+        self.assertTrue(all(r["unranked"] and r["localColor"] == "lime" and "stack" not in r
+                            for r in (bleed, wipe, finish, knock)))
+        self.assertEqual((finish["actorColor"], finish["teammate"]), ("cyan", True))
+        self.assertEqual(knock["actorColor"], "gold")
+        self.assertNotIn("actorColor", wipe)
+        detector.feed(.25, frame)
+        self.assertFalse(any("rpKills" in e for e in detector.events()))
+
+    def test_missing_down_icon_does_not_become_a_direct_finish(self):
+        frame = feed_frame(("knockdown", "First"))
+        band = frame[80:88]
+        band[np.all(band == (25, 30, 207), axis=2)] = 25
+        self.assertEqual(ApexFeed().feed(2, frame), [])
+
+    def test_unrelated_labels_are_neither_bleedouts_nor_wipes(self):
+        for ranked in (False, True):
+            for label in ("[Death Box]", "[Finisher]", "[Nox Gas]", "[Unknown]"):
+                with self.subTest(ranked=ranked, label=label):
+                    image = feed_frame(("bleedout", "EnemyOne", label), ranked=ranked)
+                    self.assertEqual(ApexFeed().feed(1, image), [])
+            for title in ("Another squad", "Squad attacked", "Enemy eliminated", "Eliminated"):
+                with self.subTest(ranked=ranked, title=title):
+                    image = feed_frame(("wipe_bonus", "", title), ("bleedout", "One"),
+                                       ("bleedout", "Two"), ("elimination", "Three"), ranked=ranked)
+                    self.assertFalse(any(row.get("stack") or row["kind"] == "wipe_bonus"
+                                         for row in ApexFeed().feed(1, image)))
+
     def test_personal_down_follows_scrolling_feed_but_not_a_teammates(self):
         detector, frame = ApexFeed(), blank()
         down(frame, personal=False)

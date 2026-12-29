@@ -677,18 +677,31 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
     if not cuts or not hits:
         return None
     totals = Counter(hits)
-    wipes = {}
+    wipes, links_by_hit, payouts = {}, {}, {}
+    public, teammate = False, False
     for e in events:
-        if not isinstance(e, dict) or not e.get("verifiedWipe") or e.get("kind") != "squad_wipe":
+        if not isinstance(e, dict) or not _number(e.get("t")):
             continue
         t, links = e.get("t"), e.get("matchedDowns")
+        if e.get("kind") == "kill" and e.get("personalFeed") and totals[t]:
+            public = True
+            if isinstance(links, list) and all(_number(at) and max(0, t-40) <= at < t for at in links):
+                links_by_hit[t] = min([links_by_hit.get(t, t), *links])
+        if not e.get("verifiedWipe") or e.get("kind") != "squad_wipe":
+            continue
+        if e.get("feedMode") == "unranked" and totals[t] and e.get("personalKills"):
+            wipes[t] = t
+            teammate |= e.get("teamFinish") is True
+            if _number(e.get("settledAt")) and t <= e["settledAt"] <= t+4:
+                payouts[t] = e["settledAt"]
+            continue
         if (_number(t) and totals[t] == 3 and e.get("rpKills") == 3
                 and isinstance(links, list) and len(links) == 2
                 and all(_number(at) and max(0, t - 40) <= at < t for at in links)):
             wipes[t] = min(links)
     # Without an ID match, only extend the uncertain recorder-timed fallback.
     # Do not replace a well-localized encounter or infer another elimination.
-    if not wipes and not (profile["safe"] and any(c.get("uncertain") for c in cuts)):
+    if not public and not wipes and not (profile["safe"] and any(c.get("uncertain") for c in cuts)):
         return None
     ranges, protected = [], []
     contacts = [e.t for e in markers if e.kind in _CONTACT and e.score >= .75]
@@ -699,8 +712,8 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
     for t in totals:
         ix = bisect_left(breaks, t)
         floor = max(previous, breaks[ix-1] if ix else 0.)
-        first = wipes.get(t, t)
-        if t not in wipes:
+        first = links_by_hit.get(t, wipes.get(t, t))
+        if first == t and t not in links_by_hit:
             for at in reversed(downs[bisect_left(downs, max(floor, t-30)):bisect_left(downs, t)]):
                 if first - at > 16:
                     break
@@ -713,25 +726,27 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
         # Use changes in damage, not the opening damage total. Trace continuous
         # contact back from the first down, bounded so a remote poke cannot join.
         onset = first
-        if first < t:
+        if first < t or t in links_by_hit:
             for at in reversed(contacts[bisect_left(contacts, max(min(first, floor), first-18)):
                                         bisect_left(contacts, first)]):
                 if onset - at > 5:
                     break
                 onset = at
         a = max(0., min(first-8, onset-profile["before"]))
-        b = min(duration, t + max(3., profile["after"]))
-        core = dict(start=max(a, onset - 1.), end=min(b, t + 1.))
-        if ranges and a <= ranges[-1]["end"]:
-            ranges[-1]["start"] = min(a, ranges[-1]["start"])
-            ranges[-1]["end"] = b
-            protected[-1]["start"] = min(core["start"], protected[-1]["start"])
-            protected[-1]["end"] = core["end"]
-        else:
-            ranges.append(dict(start=a, end=b))
-            protected.append(core)
+        payout = payouts.get(t, t)
+        b = min(duration, max(t + max(3., profile["after"]), payout + 1.))
+        core = dict(start=max(a, onset - 1.), end=min(b, payout + 1.))
+        # A late bleed-out may refer to a down before several intervening
+        # finishes. Fold in *all* intersecting ranges so no frame is repeated.
+        while ranges and a <= ranges[-1]["end"]:
+            earlier, zone = ranges.pop(), protected.pop()
+            a, b = min(a, earlier["start"]), max(b, earlier["end"])
+            core["start"] = min(core["start"], zone["start"])
+            core["end"] = max(core["end"], zone["end"])
+        ranges.append(dict(start=a, end=b))
+        protected.append(core)
         previous = t
-    if not has_down:
+    if not has_down and not public:
         return None
     if profile["safe"]:
         for item in events:
@@ -745,9 +760,12 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
                 if any(end >= p["start"] and t < p["end"] for p in ranges):
                     return _preserve(cuts, duration, markers, "map", _Event("map", t, 1., end=end))
     best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
-    return [dict(start=ranges[0]["start"], end=ranges[-1]["end"], ranges=ranges,
+    flags = dict(feedMode="unranked" if public else "ranked") if public or wipes else {}
+    if teammate:
+        flags["teamFinish"] = True
+    return [dict(start=ranges[0]["start"], end=ranges[-1]["end"], ranges=ranges, **flags,
                  protectedRanges=protected, wipePlan=True, verifiedWipes=len(wipes),
-                 kills=len(hits), reason="击倒至灭队" if wipes else "回溯击倒",
+                 kills=len(hits), reason="击倒至灭队" if wipes else "本人淘汰已核实" if public else "回溯击倒",
                  decisions=["streak", "compact"] if len(ranges) > 1 else ["streak"],
                  tags=best["tags"], rating=best["rating"], score=best["score"], scene=best["scene"])]
 
