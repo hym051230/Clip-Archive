@@ -38,6 +38,25 @@ class TestMetadata(unittest.TestCase):
         self.assertEqual(_legend("character_overdrive_NAME"), "Axle")
         self.assertEqual(_legend("Overdrive"), "Overdrive")
 
+    def test_queue_evidence_requires_an_explicit_game_mode_or_flag(self):
+        rows = [
+            (dict(gameMode="Ranked"), "ranked"),
+            (dict(gameMode="Trio"), "unranked"),
+            (dict(gameMode="Wildcard"), "unranked"),
+            (dict(gameMode="Team Deathmatch"), "unranked"),
+            (dict(gameMode="Control"), "unranked"),
+            (dict(gameMode="Gun Run"), "unranked"),
+            (dict(isRanked=False), "unranked"),
+            (dict(isRanked="false"), None),
+            (dict(gameMode="unknown"), None),
+            (dict(captureMode="highlights"), None),
+        ]
+        clips = [str(self.outplayed / "Apex Legends" / f"Clip-{i}.mp4") for i in range(len(rows))]
+        self.backup("library-test", [dict(info=info, medias=[dict(path=path, name="Replay")])
+                                    for (info, _), path in zip(rows, clips)])
+        loaded = load_metadata([self.outplayed])
+        self.assertEqual([loaded[p.casefold()].get("matchType") for p in clips], [m for _, m in rows])
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

@@ -16,6 +16,15 @@
       extended:p('长交战','Extended fight'),clutch:p('残局或 ACE','Clutch or ace')
     })[s] || p('战斗','Fight');
   }
+  function pickName(key){
+    return ({
+      wipe:p('团灭','Squad wipe'),close:p('贴脸秒人','Close range'),push:p('前压','Push'),
+      armor:p('破甲','Shield break'),comeback:p('残血反杀','Low-health comeback'),
+      longFight:p('多阶段交战','Multi-stage fight'),headshot:p('爆头','Headshot'),
+      wallbang:p('穿墙','Wallbang'),longshot:p('远距','Long shot'),preaim:p('预瞄','Pre-aim'),
+      ace:'ACE',lastStand:p('残局','Last stand')
+    })[key] || sceneName(game,key);
+  }
   function compareLabel(){
     const btn=$('compareStyle');
     btn.textContent=personal?p('对比基础选段','Compare base'):p('返回个性选段','Use learned cuts');
@@ -64,8 +73,22 @@
         </div>
         ${toggle('styleMerge',p('连杀合并','Merge kill streaks'),p('同一场交战内的连续击杀尽量保留在一段里。','Keep consecutive kills from the same encounter together.'))}
         ${toggle('styleSafe',p('不确定时保留原片','Keep original when uncertain'),p('分段依据不足时跳过自动导出，留给你手动判断。','Skip automatic exports when the cut is uncertain. Review the original yourself.'))}
+        ${toggle('stylePicks',p('学习选片偏好','Learn from reel choices'),
+          p('生成合集后，按你在预览中保留和排除的操作类型微调推荐顺序。只在本机记录分类投票，关闭可暂停学习和应用。','After you create a reel, the plays you keep or remove in review inform future suggestions. Only category votes are stored locally. Switch off to pause learning and ranking adjustments.'))}
+        <div id="pickLearning">
+          <small id="pickStatus" role="status"></small>
+          <details id="pickDetails">
+            <summary>${p('查看选片记录与评分','Review votes and scores')}</summary>
+            <small>${p('每个项目按同类片段的多数选择记一票，平票不计。最近 12 票中，排除比保留多 3 票起降低推荐分，最多减 8 分。重新保留可恢复。','Each project casts one majority vote per category. Ties are ignored. In the last 12 votes, three more removals than keeps reduce the score, down to −8. Keeping more plays restores it.')}</small>
+            <table aria-label="${p('选片偏好','Reel preferences')}"><thead><tr>
+              <th scope="col">${p('操作类型','Play')}</th><th scope="col">${p('保留','Kept')}</th>
+              <th scope="col">${p('排除','Removed')}</th><th scope="col">${p('分数调整','Score change')}</th>
+            </tr></thead><tbody id="pickWeights"></tbody></table>
+            <button type="button" id="pickForget">${p('清除选片记录','Clear reel choices')}</button>
+          </details>
+        </div>
         ${toggle('styleLearn',p('学习我的微调','Learn from my trims'),p('按交战类型分别学习。用已保存的风格微调连续选段并导出成功，每端满 3 次且多数接近时，采用最近 12 次的中位数。只在本机保存秒数。','Trim a continuous suggestion using the saved style and export successfully. Each edge learns per fight type after 3 consistent adjustments, using the median of up to 12. Only seconds are saved locally.'))}
-        <div id="learningLine"><small id="styleCount"></small><button type="button" id="styleForget">${p('清除学习记录','Forget trims')}</button></div>
+        <div id="learningLine"><small id="styleCount"></small><button type="button" id="styleForget">${p('清除微调记录','Forget trims')}</button></div>
         <div id="sceneTable" hidden></div>
         <small id="styleNote" role="status"></small>
       </div>
@@ -74,12 +97,17 @@
       </form>`;
     $('styleClose').onclick=()=>dialog.close();
     let forget=pending[game]?.forget || false;
+    const selection=data[game].selection || {enabled:false,weights:{}};
+    let forgetSelection=pending[game]?.forgetSelection || false;
+    $('stylePicks').checked=pending[game]?.learnSelection ?? selection.enabled;
     const resets=new Set(pending[game]?.resetScenes||[]);
     const remember=()=>{
       const profile={mode:$('styleMode').value,before:Number($('styleBefore').value),after:Number($('styleAfter').value),
         merge:$('styleMerge').checked,safe:$('styleSafe').checked,learn:$('styleLearn').checked};
-      if(forget || resets.size || Object.keys(profile).some(key=>profile[key]!==data[game].profile[key])){
-        pending[game]={game,profile,forget,resetScenes:[...resets]};
+      const learnSelection=$('stylePicks').checked;
+      if(forget || resets.size || learnSelection!==selection.enabled || forgetSelection ||
+          Object.keys(profile).some(key=>profile[key]!==data[game].profile[key])){
+        pending[game]={game,profile,forget,resetScenes:[...resets],learnSelection,forgetSelection};
       }else delete pending[game];
     };
     function load(o){
@@ -88,7 +116,30 @@
       $('styleAfter').value=o.after;
       for(const key of ['Merge','Safe','Learn']) $('style'+key).checked=o[key.toLowerCase()];
     }
+    function describePicks(){
+      const enabled=$('stylePicks').checked;
+      const weights=Object.entries(selection.weights).sort((a,b)=>a[1].score-b[1].score);
+      const changed=weights.filter(([,row])=>row.score<0).length;
+      $('pickLearning').hidden=!enabled && !weights.length;
+      $('pickStatus').textContent=forgetSelection?p('保存后清除本游戏的选片记录。','Saving will clear reel votes for this game.'):
+        !enabled?p('已暂停，已有记录会保留。','Paused. Saved votes are retained.'):
+        !weights.length?p('暂无选片记录。','No reel choices yet.'):
+        p('已记录 '+weights.length+' 类，'+changed+' 类降低推荐分。',weights.length+' tracked · '+changed+' with a lower score');
+      $('pickDetails').hidden=forgetSelection || !weights.length;
+      const table=$('pickWeights');
+      table.replaceChildren();
+      for(const [key,row] of weights){
+        const tr=document.createElement('tr');
+        for(const value of [pickName(key),row.kept,row.removed,row.score]){
+          const cell=document.createElement('td');
+          cell.textContent=value;
+          tr.append(cell);
+        }
+        table.append(tr);
+      }
+    }
     function describe(){
+      describePicks();
       const c=data[game], {before,after}=c.count;
       const e=c.effective;
       const rows=Object.entries(c.scenes||{});
@@ -98,9 +149,9 @@
         p('基础留时  '+e.before+' 秒 / '+e.after+' 秒','Base padding  '+e.before+' s / '+e.after+' s');
       $('styleForget').disabled=forget||!total;
       $('styleNote').textContent=!enabled && total?
-        p('关闭学习并保存会清除本游戏的记录。','Saving with learning off clears records for this game.'):
-        enabled?p('每端统计最近 12 次。更改留时会清除对应端，更改风格、合并或保护设置会重置本游戏的学习。',
-          'Up to 12 trims per edge. A timing change resets that edge. Changes to style, merging or safety reset this game.'):'';
+        p('关闭微调学习并保存会清除本游戏的微调记录。','Saving with trim learning off clears the trims for this game.'):
+        enabled?p('每端统计最近 12 次。更改留时会清除对应端，更改风格、合并或保护设置会重置本游戏的微调记录。',
+          'Up to 12 trims per edge. A timing change resets that edge. Changes to style, merging or safety reset trims for this game.'):'';
       const table=$('sceneTable');
       table.hidden=!enabled;
       table.replaceChildren();
@@ -136,8 +187,15 @@
     load(pending[game]?.profile || data[game].profile);
     describe();
     $('styleLearn').onchange=describe;
+    $('stylePicks').onchange=describePicks;
+    $('pickForget').onclick=()=>{forgetSelection=true;describePicks();};
     $('styleForget').onclick=()=>{forget=true;describe();};
-    $('styleReset').onclick=()=>{load(data[game].defaults);forget=true;describe();};
+    $('styleReset').onclick=()=>{
+      load(data[game].defaults);
+      $('stylePicks').checked=false;
+      forget=forgetSelection=true;
+      describe();
+    };
     for(const tab of dialog.querySelectorAll('[data-game-tab]')) tab.onclick=()=>{
       if(game===tab.dataset.gameTab || working || !$('styleForm').reportValidity()) return;
       remember();
@@ -174,7 +232,7 @@
       setStatus(info);
       data=info.settings.cutProfiles;
       pending={};
-      game=g||'apex';
+      game=g==='r6'?'r6':'apex';
       sourceId=active?.id;
       form();
       dialog.showModal();

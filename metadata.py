@@ -53,6 +53,42 @@ def _legend(key: object) -> str:
     return names.get(name, name.replace("_", " ").title())
 
 
+def _queue(info):
+    """Read explicit playlist signals only. Capture mode and missing RP are not evidence."""
+    flag = info.get("isRanked")
+    if isinstance(flag, bool):
+        return "ranked" if flag else "unranked"
+    mode = re.sub(r"[-_\s]+", " ", _label(info.get("gameMode")).casefold())
+    if mode in {"ranked", "ranked leagues", "ranked battle royale", "排位", "排位赛", "排位联赛"}:
+        return "ranked"
+    if mode in {"unranked", "non ranked", "casual", "public", "pubs", "trio", "trios", "duo", "duos",
+                "wildcard", "team deathmatch", "control", "gun run", "mixtape", "非排位", "匹配", "匹配赛"}:
+        return "unranked"
+    return ""
+
+
+_QUEUE_LABEL = re.compile(
+    r"(?<![a-z0-9])(?:(?P<casual>unranked|(?:non|not)[ _-]+ranked|pubs|非排位?|匹配赛|"
+    r"(?<![^\W_])匹配(?![^\W_]))|ranked|(?<![非未无])排位)(?![a-z0-9])", re.I)
+_TIER = re.compile(
+    r"(?:新秀|青铜|白银|黄金|白金|铂金|钻石|大师|猎杀者|rookie|bronze|silver|gold|platinum|diamond|master|"
+    r"(?:apex )?predator)(?:\s*(?:I{1,3}|IV|[ⅠⅡⅢⅣ1-4]))?", re.I)
+
+
+def apex_match_type(clip):
+    """Used after rank corrections so existing libraries also benefit without a rescan."""
+    if clip.get("matchType") in ("ranked", "unranked"):
+        return clip["matchType"], "recorder"
+    labels = {"unranked" if m["casual"] else "ranked"
+              for text in (clip.get("title") or "", Path(clip["path"]).stem)
+              for m in _QUEUE_LABEL.finditer(text)}
+    if len(labels) == 1:
+        return labels.pop(), "label"
+    if not labels and _TIER.fullmatch(clip.get("rank") or ""):
+        return "ranked", "rank"
+    return "unknown", "unknown"
+
+
 _EVENT_TYPES = {"kill", "knockdown", "damage", "assist", "death", "victory",
                 "armor_break", "squad_wipe", "reload", "round_end"}
 _KINDS = {
@@ -146,6 +182,7 @@ def _outplayed(backup: Path):
                 info = match.get("info")
                 if not isinstance(info, dict):
                     info = {}
+                queue = _queue(info)
                 for clip in match["medias"]:
                     if not isinstance(clip, dict) or clip.get("markedForDeletionAt"):
                         continue
@@ -158,6 +195,8 @@ def _outplayed(backup: Path):
                         "character": _legend(info.get("legendKey")),
                     }
                     fields = {key: value for key, value in fields.items() if value}
+                    if queue:
+                        fields["matchType"] = queue
                     if isinstance(clip.get("isFavorite"), bool):
                         fields["favorite"] = clip["isFavorite"]
                     # A match often spans many recordings. Use this clip's events

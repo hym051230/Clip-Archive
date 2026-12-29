@@ -98,7 +98,8 @@ label.ae-check{font-size:13px;flex-direction:row;color:var(--ink);cursor:pointer
  .ae-heading{gap:10px;flex-wrap:wrap}
  #ae-stage{min-height:230px}
  .ae-strip{min-height:0}
- #autoPage .ae-heading .subtle{display:none}
+ #autoPage .ae-heading .subtle{font-size:12px;gap:5px;padding:0 6px}
+ #autoPage .ae-heading .spacer{flex-basis:100%;height:0}
  .ae-heading button{min-width:0;padding:0 9px}
  #ae-list img{width:60px}
  #ae-list strong{display:none}

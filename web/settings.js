@@ -70,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.1.1</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.2.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('自动剪辑 · 自定义时长\n保留 30 秒、60 秒和 3 分钟快捷选项，支持输入 1–15 整分钟。工作室最多可编辑 180 段。\nR6 默认按回合保留分开的击杀，跳过交火之间的空档。旧工程和导出文件保持不变，重新生成即可应用修复。',
-      'Auto Edit · Custom duration\nKeep the 30s, 60s and 3 min presets or enter 1–15 whole minutes. Studio supports up to 180 segments.\nR6 keeps separated kills from the same round in order by default and skips downtime. Generate a new reel to apply the fix. Existing projects and exports stay unchanged.');
+    const installed=p('智能剪辑 5.0\n自动剪辑支持生成前预览、调整顺序、逐条重剪、查看未入选原因。新增击杀、角色、操作和 Apex 新增伤害筛选。可排除已导出素材，并按游戏开启选片偏好学习。\nApex 支持排位、非排位和未知分类，可手动校正。',
+      'Smart Editing 5.0\nReview, reorder and recut highlights before creating a project. Check exclusions, filter by kills, character, tags or Apex damage gain, and skip previously exported clips. Optional selection learning works per game.\nApex now supports ranked, unranked and unknown matches with manual overrides.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.1.1');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

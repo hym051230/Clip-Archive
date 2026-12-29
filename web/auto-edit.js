@@ -61,22 +61,42 @@
   const today=new Date(),week=new Date();
   week.setDate(today.getDate()-6);
   const form={mode:'single',id:'',period:'7d',game:'all',favorite:false,from:localDay(week),to:localDay(today),
-    duration:60,minutes:'',aspect:'16:9',transition:'cut',analyze:true,export:false};
+    duration:60,minutes:'',aspect:'16:9',transition:'cut',analyze:true,export:false,
+    minKills:'1',feature:'all',damage:'0',customDamage:'',character:'',matchType:'all',sort:'best',excludeUsed:false};
   const durationLimit=()=>form.duration==='custom'?customSeconds(form.minutes):form.duration;
   let catalog=[],index=new Map(),sorted=[],status={},job={},paused=false,safe=false,tab='all',shown=12;
   let generation=0,loaded=-1,pending=false,hiddenTicket='',lastTicket='',opening=false,hiddenFailure='';
   const poster=(c,kind='thumb')=>c?'<img alt="" loading="lazy" src="'+esc(imageUrl(c,kind))+'">':'';
   const modeName=m=>m==='single'?t('单条剪辑','Single clip'):m==='recent'?t('近期合集','Recent reel'):t('后台自动剪辑','Background clip');
   const stamps=p=>new Date(p.updated*1000).toLocaleString(document.documentElement.lang,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-  const options=(key,pairs)=>pairs.map(([v,name])=>'<option value="'+v+'" '+(form[key]===v?'selected':'')+'>'+name+'</option>').join('');
+  const options=(key,pairs)=>pairs.map(([v,name])=>'<option value="'+esc(v)+'" '+(form[key]===v?'selected':'')+'>'+esc(name)+'</option>').join('');
   const field=(key,label,pairs)=>'<label>'+label+'<select data-field="'+key+'" id="ae-'+key+'">'+options(key,pairs)+'</select></label>';
   const check=(key,label)=>'<label class="ae-check"><input type="checkbox" id="ae-'+key+'" data-field="'+key+'" '+(form[key]?'checked':'')+'>'+label+'</label>';
 
+  const damage=()=>form.game!=='apex'?0:form.damage!=='custom'?Number(form.damage):
+    /^\d{1,5}$/.test(form.customDamage)?Number(form.customDamage):null;
+  function smartFilters(){
+    const apex=form.game==='apex',any=t('不限','Any');
+    const characters=[...new Set(sorted.filter(c=>form.game==='all'||form.game===c.game).map(c=>c.character).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+    if(!characters.includes(form.character))form.character='';
+    return `<div class="ae-fields">
+      ${field('minKills',t('最低击杀','Minimum kills'),[1,2,3,4,5].map(n=>[String(n),n+'K+']))}
+      ${field('sort',t('选片顺序','Pick order'),[['best',t('精彩优先','Best first')],['oldest',t('时间顺序','Oldest first')],['newest',t('最新优先','Newest first')],['shuffle',t('随机','Shuffle')]])}
+      ${apex?field('matchType',t('Apex 对局类型','Apex mode'),[['all',any],['ranked',t('排位','Ranked')],['unranked',t('非排位','Unranked')],['unknown',t('未知','Unknown')]])+
+        field('damage',t('最低新增伤害','Min. damage gain'),[['0',any],['300','300+'],['500','500+'],['1000','1000+'],['custom',t('自定义','Custom')]]):''}
+      ${apex?`<label id="ae-damage-box" ${form.damage==='custom'?'':'hidden'}>${t('伤害增量','Damage gain')}<input id="ae-custom-damage" type="number" min="0" max="99999" step="1" value="${esc(form.customDamage)}" placeholder="0–99999"></label>`:''}
+      ${field('feature',t('精彩操作','Highlight tag'),[['all',any],['streak',t('连杀','Kill streak')],['clutch',t('残局 / 反杀','Clutch')],['headshot',t('爆头','Headshot')],
+        ...(!apex?[['wallbang',t('穿墙','Wallbang')],['ace','ACE']]:[]),...(form.game!=='r6'?[['wipe',t('灭队','Squad wipe')],['close',t('贴脸秒人','Close range')]]:[])])}
+      ${field('character',t('角色 / 干员','Legend / operator'),[['',any],...characters.map(c=>[c,c])])}
+    </div>`;
+  }
   function init(){
     const single=form.mode==='single';
     page.innerHTML=`<div class="ae-heading row"><h2>${t('自动剪辑','Auto Edit')}</h2>
       <div class="ae-switch">${['single','recent'].map(k=>`<button id="ae-${k}" data-mode="${k}" aria-pressed="${form.mode===k}">${icon(k==='single'?'cut':'film')}${modeName(k)}</button>`).join('')}</div>
-      <span class="spacer"></span><button class="subtle" data-act="folder">${icon('folder')}${t('导出文件夹','Exports')}</button></div>
+      <span class="spacer"></span><button class="subtle" data-act="style">${icon('magic')}${t('剪辑偏好','Cut preferences')}</button>
+      <button class="subtle" data-act="usage">${icon('clock')}${t('已用素材','Used clips')}</button>
+      <button class="subtle" data-act="folder">${icon('folder')}${t('导出文件夹','Exports')}</button></div>
     <div class="ae-create">
       <div id="ae-stage"></div>
       <div class="ae-config">
@@ -87,6 +107,7 @@
           <div class="ae-fields" id="ae-dates" ${form.period==='custom'?'':'hidden'}>
             <label>${t('开始日期','Start date')}<input data-field="from" type="date" value="${form.from}"></label>
             <label>${t('结束日期','End date')}<input data-field="to" type="date" value="${form.to}"></label></div>`}
+        ${single?'':smartFilters()}
         <div class="ae-fields">${field('aspect',t('画幅 · 1080p','Format · 1080p'),[['16:9',t('B 站横屏 · 16:9','Landscape · 16:9')],['9:16',t('手机竖屏 · 9:16','Vertical · 9:16')],['4:3',t('经典 · 4:3','Classic · 4:3')],['source',t('原片比例','Source ratio')]])}
           ${field('transition',t('转场','Transition'),[['cut',t('直接切换','Cut')],['fade',t('淡入淡出','Fade')]])}</div>
         <div class="ae-limit row"><span id="ae-limit-label">${t('最长时长','Max length')}</span><div class="ae-switch" role="group" aria-labelledby="ae-limit-label">
@@ -95,9 +116,10 @@
           <label id="ae-custom" ${form.duration==='custom'?'':'hidden'}>${t('自定义时长（1–15 整分钟）')}
             <input id="ae-minutes" type="number" min="1" max="15" step="1" required inputmode="numeric" placeholder="1–15" aria-describedby="ae-hint" value="${esc(form.minutes)}">
           </label></div>
-        <div class="ae-checks">${single?'':check('favorite',t('仅收藏','Favorites only'))}${check('analyze',t('补分析缺失事件','Analyze missing events'))}
+        <div class="ae-checks">${single?'':check('favorite',t('仅收藏','Favorites only'))+check('excludeUsed',t('排除已用素材','Exclude used clips'))}${check('analyze',t('补分析缺失事件','Analyze missing events'))}
           ${check('export',t('同时导出 MP4','Also export MP4'))}</div>
-        <button class="solid" id="ae-generate" data-act="create">${icon('magic')}${single?t('生成单条剪辑','Create clip'):t('生成高光合集','Create reel')}</button>
+        <div class="ae-actions"><button class="solid" id="ae-preview" data-act="preview">${icon('play')}${t('预览并选片','Review cuts')}</button>
+        <button class="outline" id="ae-generate" data-act="create">${icon('magic')}${t('直接生成','Quick create')}</button></div>
         <p id="ae-hint"></p>
       </div>
     </div>
@@ -108,6 +130,7 @@
       <button class="square" data-act="reload" title="${t('刷新作品','Refresh projects')}">${icon('refresh')}</button></div>
     <div id="ae-grid"></div><button id="ae-more" class="outline" data-act="more" hidden>${t('加载更多','Load more')}</button>`;
     $('ae-show').value=tab;
+    if($('ae-custom-damage'))$('ae-custom-damage').oninput=e=>{form.customDamage=e.target.value;stage();};
     $('ae-minutes').oninput=$('ae-minutes').onchange=e=>{
       form.minutes=e.target.value;
       updateGenerate();
@@ -117,15 +140,21 @@
   function stage(){
     const single=form.mode==='single';
     const rows=single?[index.get(form.id)].filter(Boolean):scope(sorted,form);
-    const timed=rows.filter(c=>c.clipKills>0);
-    const c=timed[0]||rows[0];
+    // The cover reflects the current metadata. The review checks every timed
+    // credit, duplicate, export and actual cut before showing the final count.
+    const visible=single?rows:rows.filter(c=>(!form.character||form.character===c.character)&&
+      (form.matchType==='all'||c.matchType===form.matchType)&&(!damage()||c.damageDelta>=damage()));
+    const timed=visible.filter(c=>c.clipKills>=(single?1:Number(form.minKills)));
+    const c=timed[0]||visible[0];
     if(single)$('ae-source').textContent=c?c.title:t('尚未选择','Not selected');
     const title=single?(c?c.title:t('选择一条录像','Select a recording')):
       form.game==='all'?t('近期高光合集','Recent highlights'):gameName({game:form.game});
     const sub=single?(c?[gameName(c),c.source,date(c,true),time(c.duration)].join('  ·  '):''):
-      t(num(rows.length)+' 条录像  ·  '+num(timed.length)+' 条已定位击杀',num(rows.length)+' clips  ·  '+num(timed.length)+' with timed kills');
-    const summary=single?(c?.clipKills?clipStats(c):t('查找可靠击杀','Find verified kills')):t('多杀优先','Multi-kills first');
-    const pool=single?sorted:rows;
+      t('范围内 '+num(rows.length)+' 条录像  ·  预览查看入选结果',num(rows.length)+' in scope  ·  Review to check final picks');
+    const summary=single?(c?.clipKills?clipStats(c):t('查找可靠击杀','Find verified kills')):
+      [form.minKills+'K+',$('ae-sort').selectedOptions[0].textContent,
+        form.matchType==='all'?'':$('ae-matchType').selectedOptions[0].textContent].filter(Boolean).join(' · ');
+    const pool=single?sorted:timed;
     const strip=[c,...pool.filter(v=>v!==c)].filter(Boolean).slice(0,5);
     $('ae-stage').innerHTML=`${poster(c,'poster')}
       <div class="ae-meta"><span>${icon('bolt')}${esc(summary)}</span>
@@ -142,9 +171,12 @@
     const noLimit=durationLimit()===null;
     $('ae-minutes').setAttribute('aria-invalid',String(noLimit));
     const few=rows.length<(single?1:2);
-    $('ae-generate').disabled=pending||status.state==='running'||few||invalid||noLimit||safe||revision<0;
+    const noDamage=!single && damage()===null;
+    $('ae-preview').disabled=pending||status.state==='running'||!rows.length||invalid||noLimit||noDamage||safe||revision<0;
+    $('ae-generate').disabled=few||$('ae-preview').disabled;
     $('ae-hint').textContent=safe?t('请在正常模式下开始自动剪辑。','Start Auto Edit in normal mode.'):
       noLimit?t('请输入 1 至 15 之间的整数分钟。'):
+      noDamage?t('请输入 0 到 99999 的整数伤害。','Enter a whole number from 0 to 99999.'):
       invalid?t('请选择有效的起止日期。','Choose a valid date range.'):
       few?(single?t('先在录像目录中添加素材。','Add a recording folder first.'):t('至少需要两条不同录像，请扩大时间范围。','Expand the range to include at least two recordings.')):
       t('仅剪确认击杀，时长为上限。','Verified kills only. Duration is an upper limit. ')+
@@ -228,7 +260,7 @@
       details.push(msg+' · '+percent+'%');
     }else if(showStatus){
       if(status.state==='cancelled')details.push(t('剪辑任务已取消','Auto Edit canceled'));
-      if(status.state==='done')details.push(t('已保存到「我的作品」','Saved to My projects'));
+      if(status.state==='done')details.push(status.review?t('预览已就绪，尚未创建作品','Review ready. Project not saved yet.'):t('已保存到「我的作品」','Saved to My projects'));
       if(status.failed)details.push(t('分析失败 ','Analysis failed ')+status.failed);
       if(status.error)details.push(t(status.error));
     }
@@ -237,6 +269,7 @@
     if(visibleError&&job?.unlinked)details.push(t('成片已导出，请在导出文件夹中查看。','MP4 exported. Check the exports folder.'));
     box.classList.toggle('error',!!((showStatus&&status.error)||failure));
     box.innerHTML=`<div class="row"><div>${esc(details.join(' · '))}</div><span class="spacer"></span>
+      ${status.review?`<button class="outline" data-act="resume">${t('查看选片','Open review')}</button>`:''}
       ${running?`<button class="subtle" data-act="cancel" ${status.phase==='saving'?'disabled':''}>${t('取消','Cancel')}</button>`:
         !exporting?`<button data-act="dismiss" aria-label="${t('关闭','Close')}">${icon('x')}</button>`:''}</div>
       ${running||exporting?`<progress value="${percent}" max="100"></progress>`:''}`;
@@ -259,6 +292,7 @@
     if(page.hidden)return;
     if(status.state==='done' && lastTicket===status.ticket && previous.state!=='done'){
       tab='all';shown=12;$('ae-show').value=tab;
+      if(status.review && !document.querySelector('dialog[open]'))openReview().catch(handle);
     }
     if(previous.state!==status.state || oldJob.state!==job.state)stage();
     progress();
@@ -334,22 +368,44 @@
     if(v){v.pause();v.removeAttribute('src');v.load();}
     modal.replaceChildren();
   };
+  let reviewing=false;
+  async function openReview(){
+    if(reviewing||!status.review)return;
+    reviewing=true;
+    const ticket=status.ticket;
+    try{
+      const data=await send({action:'preview',ticket});
+      if(page.hidden||status.ticket!==ticket||modal.open)return;
+      window.editReview.show({modal,data,ticket,index,header,send,poster,exportNow:status.export,
+        saved:project=>{
+          status={...status,review:false,project:project.id};
+          tab='all';shown=12;loaded=-1;
+          if(!page.hidden){$('ae-show').value=tab;progress();reload();}
+          schedule(80);
+        }});
+    }finally{reviewing=false;}
+  }
   async function perform(action,p){
+    if(action==='resume')return openReview();
+    if(action==='usage')return window.editReview.history({modal,index,header,send,poster});
+    if(action==='style')return window.clipStyle.open(form.mode==='single'?index.get(form.id)?.game:form.game);
     if(action==='pick')picker();
     if(action==='folder')$('openExports').click();
     if(action==='folders')$('folders').click();
     if(action==='reload')await reload();
     if(action==='more'){shown+=12;draw();}
     if(action==='dismiss'){hiddenTicket=status.ticket;hiddenFailure=job.project+'-'+job.projectRevision;progress();}
-    if(action==='create'){
+    if(action==='create'||action==='preview'){
       if(pending||status.state==='running')return;
       const duration=durationLimit();
       if(duration===null)return;
       const {mode,id,period,game,favorite,from,to,aspect,transition,analyze}=form;
-      const body={mode,aspect,duration,transition,analyze,export:form.export};
+      const body={mode,aspect,duration,transition,analyze,export:form.export,preview:action==='preview'};
       if(mode==='single')body.id=id;
       else{
         Object.assign(body,{period,game,favorite});
+        body.filters={minKills:Number(form.minKills),damage:damage(),character:form.character,
+          feature:form.feature,matchType:game==='apex'?form.matchType:'all',sort:form.sort,excludeUsed:form.excludeUsed};
         if(period==='custom')Object.assign(body,{from,to});
       }
       pending=true;stage();
@@ -375,6 +431,8 @@
     if(el.id==='ae-show'){tab=el.value;shown=12;draw();return;}
     if(!key)return;
     form[key]=el.type==='checkbox'?el.checked:el.value;
+    if(key==='game'){form.character='';form.feature='all';form.matchType='all';form.damage='0';init();return;}
+    if(key==='damage')$('ae-damage-box').hidden=form.damage!=='custom';
     if(key==='period')$('ae-dates').hidden=el.value!=='custom';
     stage();
   };

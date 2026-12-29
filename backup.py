@@ -149,6 +149,7 @@ def _check(doc):
         _require(type(item["favorite"]) is bool)
         edits = _validate(item["edits"])
         _require(edits == item["edits"] and ("rank" not in edits or game == "apex"))
+        _require("matchType" not in edits or (game == "apex" and edits["matchType"] is not None))
         binding = item["profile"]
         _require(binding in (None, "auto") or profiles[binding]["game"] == game)
         corrections = item["corrections"]

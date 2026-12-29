@@ -66,7 +66,12 @@
       return !current || current.epoch!==info.epoch || current.revision!==info.revision;
     }};
   }
-  const exposed={merge,connect};
+  // Match whole search terms so "ranked" never finds "unranked" by substring.
+  const queueTerms=new Map([['ranked','ranked'],['排位','ranked'],['排位赛','ranked'],
+    ['unranked','unranked'],['nonranked','unranked'],['非排位','unranked'],['非排位赛','unranked']]);
+  const matchesType=(clip,type)=>clip.game==='apex' && (clip.matchType||'unknown')===type;
+  const queueSearch=(clip,term)=>queueTerms.has(term)?matchesType(clip,queueTerms.get(term)):null;
+  const exposed={merge,connect,matchesType,queueSearch};
   if(typeof module==='object')module.exports=exposed;
   else window.ClipLibrary=exposed;
 })();

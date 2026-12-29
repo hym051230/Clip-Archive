@@ -1,0 +1,343 @@
+'use strict';
+
+(() => {
+  // Server-generated intervals are authoritative. Keep only order, inclusion and style locally.
+  const ranges=row=>row.styles[row.style];
+  const frames=row=>ranges(row).reduce((n,p)=>n+Math.round((p.end-p.start)*60),0);
+  function totals(rows){
+    return rows.reduce((out,row)=>{
+      out.kills+=row.kills;out.parts+=ranges(row).length;out.frames+=frames(row);
+      return out;
+    },{kills:0,parts:0,frames:0});
+  }
+  function move(list,from,to){
+    if(from<0||to<0||from>=list.length||to>=list.length||from===to)return;
+    list.splice(to,0,...list.splice(from,1));
+  }
+  function fit(picked,other,data){
+    const sum=totals(picked),matches=[];
+    for(const row of other){
+      if(!row.styles||sum.parts>=data.maxParts)continue;
+      const modes=[row.style,...Object.keys(row.styles).filter(style=>style!==row.style)];
+      for(const style of modes){
+        const n=row.styles[style].length,length=frames({...row,style});
+        if(sum.parts+n>data.maxParts||sum.frames+length>data.duration*60)continue;
+        matches.push({row,style});
+        sum.parts+=n;sum.frames+=length;
+        break;
+      }
+    }
+    return matches;
+  }
+  const request=rows=>rows.map(({id,style})=>({id,style}));
+  if(typeof module==='object'){module.exports={totals,move,request,fit};return;}
+
+  const clock=n=>{
+    const ticks=Math.round(n*10);
+    return String(Math.floor(ticks/600)).padStart(2,'0')+':'+(ticks%600/10).toFixed(1).padStart(4,'0');
+  };
+  const reason=k=>({
+    mode:t('对局类型不符','Different match type'), character:t('角色不符','Different character'),
+    used:t('已导出过','Already exported'),duplicate:t('重复副本','Duplicate'),
+    damage:t('新增伤害不足或未知','Damage gain too low or unknown'),
+    feature:t('不含指定标签','Missing highlight tag'),kills:t('击杀数不足','Below kill minimum'),
+    zero:t('无可靠击杀时间','No confirmed kill times'),invalid:t('原片不可用','Unavailable'),
+    unsafe:t('无法安全截取','Uncertain cut boundaries'),limit:t('超出时长或段数','Over time or segment limit'),
+    removed:t('手动取消','Manually excluded')
+  })[k]||'';
+  const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
+  const modeName=k=>({ranked:t('排位','Ranked'),unranked:t('非排位','Unranked'),unknown:t('未知','Unknown')})[k];
+  const sourceLabel=c=>c?.title||t('素材已离线','Source offline');
+  const pageSize=32;
+  let cached;
+
+  function show({modal,data,ticket,index,send,poster,header,saved,exportNow}){
+    if(cached?.ticket!==ticket){
+      const rows=data.rows.map(row=>({...row}));
+      cached={ticket,rows,picked:rows.filter(r=>r.selected),exportNow};
+    }
+    const {rows,picked}=cached, byId=new Map(rows.map(r=>[r.id,r]));
+    const single=data.mode==='single';
+    let current=picked[0]||rows.find(r=>r.styles),tab=picked.length?'picked':'rest',
+        limit=pageSize,busy=false,drag='',run=0,loop=0,conversion=0;
+    modal.className='review-dialog';
+    modal.innerHTML=header(t('剪辑前预览','Review cuts'))+`
+      <div class="rv-main">
+        <div class="rv-monitor">
+          <div class="rv-screen"><video id="rv-video" playsinline controls preload="metadata"></video>
+            <span id="rv-note" hidden></span></div>
+          <div class="row rv-tools"><button id="rv-play" class="outline">${icon('play')}${t('播放所选','Play selected')}</button>
+            <button id="rv-one" class="subtle">${t('回看本条','Replay clip')}</button><span class="spacer"></span><small id="rv-index"></small></div>
+          <b id="rv-name"></b><small id="rv-info"></small>
+          <div id="rv-trim" class="row"><span>${icon('cut')}${t('单条重剪','Recut')}</span><div id="rv-styles" class="ae-switch"></div></div>
+          <div id="rv-ranges"></div>
+          <small>${t('按原片选段预览。切换重剪风格会保留击杀，转场和混音可在工作室预览。','Source ranges only. Recutting retains kills. Preview transitions and audio mixing in Studio.')}</small>
+        </div>
+        <div class="rv-queue">
+          <div class="rv-tabs row"><div class="ae-switch"><button id="rv-picked"></button><button id="rv-rest"></button></div>
+            <span class="spacer"></span><button id="rv-reset" class="subtle">${t('恢复推荐','Reset picks')}</button></div>
+          <div class="row rv-meta"><small id="rv-help"></small>
+            <button class="subtle" id="rv-fit">${t('选满剩余时长','Fill remaining')}</button></div>
+          <div id="rv-list"></div>
+        </div>
+      </div>
+      <div class="rv-footer"><div><b id="rv-summary" aria-live="polite"></b><progress id="rv-meter" max="${data.duration*60}"></progress>
+        <small id="rv-alert" role="status"></small></div>
+        <label class="ae-check"><input type="checkbox" id="rv-export" ${cached.exportNow?'checked':''}>${t('同时导出 MP4','Also export MP4')}</label>
+        <button class="solid" id="rv-confirm">${icon('tick')}${t('确认生成','Create project')}</button>
+      </div>`;
+    const list=$('rv-list'),video=$('rv-video'),note=$('rv-note');
+    const rest=()=>rows.filter(row=>!row.selected);
+    function stop(){
+      run++;cancelAnimationFrame(loop);clearTimeout(conversion);
+      video.onloadedmetadata=video.onerror=video.onended=null;
+      video.pause();
+    }
+    function message(text){note.hidden=!text;note.textContent=text;}
+    function watch(row,play=false,chain=false,piece=0){
+      stop();
+      current=row;details();
+      const session=run;
+      list.querySelectorAll('[data-row]').forEach(el=>el.classList.toggle('current',el.dataset.row===row?.id));
+      if(!row){
+        video.removeAttribute('src');video.load();video.hidden=true;
+        message(t('没有可预览的选段。查看未入选原因或调整筛选条件。','No cuts to preview. Check exclusions or adjust filters.'));
+        return;
+      }
+      video.hidden=false;
+      const spans=ranges(row);
+      let proxy=false;
+      function next(){
+        if(session!==run)return;
+        if(piece+1<spans.length){piece++;seek(true);return;}
+        const following=chain?picked[picked.indexOf(row)+1]:null;
+        if(following)watch(following,true,true);
+        else{video.pause();video.currentTime=spans[0].start;piece=0;chain=false;indicate();}
+      }
+      function indicate(){
+        $('rv-index').textContent=(piece+1)+' / '+spans.length;
+        for(const b of $('rv-ranges').children)b.setAttribute('aria-pressed',String(Number(b.dataset.piece)===piece));
+      }
+      function step(){
+        if(session!==run||video.paused)return;
+        if(!video.seeking&&video.currentTime>=spans[piece].end-.008){next();return;}
+        loop=requestAnimationFrame(step);
+      }
+      function seek(autoplay){
+        cancelAnimationFrame(loop);
+        indicate();
+        video.currentTime=spans[piece].start;
+        if(autoplay)video.play().catch(()=>{});
+        if(!video.paused)loop=requestAnimationFrame(step);
+      }
+      video.onplay=()=>{
+        if(video.currentTime<spans[piece].start||video.currentTime>=spans[piece].end)video.currentTime=spans[piece].start;
+        cancelAnimationFrame(loop);loop=requestAnimationFrame(step);
+      };
+      video.onseeked=()=>{
+        if(session!==run||video.ended)return;
+        const at=spans.findIndex(p=>p.start-.01<=video.currentTime&&video.currentTime<p.end);
+        if(at>=0){piece=at;indicate();}
+        else if(video.currentTime<spans[piece].start-.01)video.currentTime=spans[piece].start;
+      };
+      video.onended=next;
+      video.onloadedmetadata=()=>{message('');seek(play);};
+      async function convert(){
+        if(session!==run)return;
+        try{
+          if(proxy)throw Error();
+          message(t('正在准备兼容预览…','Preparing compatible preview…'));
+          const response=await api('playback',{id:row.id});
+          if(session!==run)return;
+          if(response.state==='ready'){proxy=true;video.src='/compatible/'+row.id;}
+          else if(['paused','busy','running'].includes(response.state)){
+            if(response.state==='paused')message(t('游戏运行中，已暂停转换。','Conversion paused while gaming.'));
+            conversion=setTimeout(convert,1100);
+          }else throw Error();
+        }catch{if(session===run)message(t('无法播放，请检查原片。','Cannot play this recording.'));}
+      }
+      video.onerror=convert;
+      message('');
+      video.src='/video/'+row.id+'#t='+spans[piece].start;
+    }
+    function details(){
+      $('rv-one').disabled=!current;
+      $('rv-trim').hidden=!current;
+      $('rv-name').textContent=current?sourceLabel(index.get(current.id)):'';
+      $('rv-info').textContent='';
+      $('rv-ranges').replaceChildren();
+      if(!current)return;
+      const c=index.get(current.id);
+      $('rv-info').textContent=[c&&gameName(c),modeName(c?.matchType),c?.character,killLabel(current.kills),
+        c?.game==='apex'&&c.damageDelta!=null?'+'+c.damageDelta+t(' 伤害',' damage'):'',
+        ...(c?.tags||[]).slice(0,4).map(k=>t(k))].filter(Boolean).join(' · ');
+      $('rv-styles').innerHTML=Object.keys(current.styles).map(s=>`<button data-style="${s}" aria-pressed="${s===current.style}">${styleName(s)}</button>`).join('');
+      $('rv-ranges').innerHTML=ranges(current).map((p,i)=>`<button data-piece="${i}" aria-pressed="${!i}">${clock(p.start)} – ${clock(p.end)}</button>`).join('');
+    }
+    function render(){
+      const other=rest(),chosen=tab==='picked',pool=chosen?picked:other;
+      $('rv-picked').textContent=t('已选','Selected')+' '+picked.length;
+      $('rv-rest').textContent=t('未入选','Excluded')+' '+other.length;
+      $('rv-picked').setAttribute('aria-pressed',String(chosen));
+      $('rv-rest').setAttribute('aria-pressed',String(!chosen));
+      $('rv-help').textContent=chosen?t('拖动排序，取消选择不会删除原片。','Drag to reorder. Deselecting keeps the original.'):
+        t('取消部分选择后可补入其他候选。','Make room to include other candidates.');
+      const matches=single?[]:fit(picked,other,data);
+      $('rv-fit').hidden=!matches.length;
+      if(matches.length){
+        const n=matches.length,shorter=matches.some(({row,style})=>style!==row.style);
+        $('rv-fit').textContent=shorter?t('缩短补入 '+n+' 条','Add '+n+' shorter cuts'):t('补入 '+n+' 条','Add '+n+' more');
+      }
+      list.innerHTML=pool.slice(0,limit).map((row,i)=>{
+        const c=index.get(row.id),selectable=!!row.styles,checked=row.selected;
+        const label=sourceLabel(c),meta=[c&&gameName(c),modeName(c?.matchType),c?.character,
+          selectable?row.kills+'K':null,selectable?clock(frames(row)/60):null,
+          row.adjustment<0?t('偏好降权','Lower priority'):null].filter(Boolean);
+        return `<div class="rv-row ${row===current?'current':''}" data-row="${row.id}" draggable="${checked}">
+          <input aria-label="${esc(label)}" type="checkbox" ${checked?'checked':''} ${selectable?'':'disabled'}>
+          <button class="rv-clip" data-view ${selectable?'':'disabled'}>${poster(c)}
+            <span><b title="${esc(label)}">${checked?String(i+1).padStart(2,'0')+'　':''}${esc(label)}</b>
+            <small>${esc(meta.join(' · '))}</small>
+            ${!checked?`<em>${reason(row.reason||'removed')}</em>`:''}</span></button>
+          ${checked&&!single?`<div class="rv-arrows"><button data-step="-1" aria-label="${t('上移','Move up')}" ${!i?'disabled':''}>↑</button>
+          <button data-step="1" aria-label="${t('下移','Move down')}" ${i===picked.length-1?'disabled':''}>↓</button></div>`:''}
+          </div>`;
+      }).join('')||`<p>${chosen?t('可从「未入选」添加候选。','Add candidates from Excluded.'):t('没有未入选素材','No exclusions')}</p>`;
+      if(pool.length>limit)list.insertAdjacentHTML('beforeend',`<button class="outline" id="rv-more">${t('加载更多','Load more')}</button>`);
+      const sum=totals(picked);
+      const invalid=sum.frames>data.duration*60||sum.parts>data.maxParts;
+      const few=picked.length<(single?1:2);
+      $('rv-summary').textContent=[picked.length+t(' 条录像',' recordings'),segmentLabel(sum.parts),killLabel(sum.kills),
+        clock(sum.frames/60)+' / '+clock(data.duration)].join('  ·  ');
+      $('rv-meter').value=sum.frames;
+      $('rv-alert').textContent=invalid?t('超出时长或 180 段上限，请精简选段。','Over time or 180 segments. Shorten the selection.'):
+        few?(single?t('请选择一条录像。','Choose one recording.'):t('合集至少需要两条不同录像。','Select at least two recordings.')):'';
+      $('rv-confirm').disabled=busy||few||invalid;
+      $('rv-play').disabled=!picked.length;
+    }
+    function changeTab(next){tab=next;limit=pageSize;render();list.scrollTop=0;}
+    $('rv-picked').onclick=()=>changeTab('picked');
+    $('rv-rest').onclick=()=>changeTab('rest');
+    $('rv-reset').onclick=()=>{
+      const original=new Map(data.rows.map(row=>[row.id,row]));
+      picked.length=0;
+      for(const row of rows){
+        const base=original.get(row.id);
+        row.selected=base.selected;row.style=base.style;
+        if(row.selected)picked.push(row);
+      }
+      changeTab('picked');watch(picked[0]||rows.find(r=>r.styles));
+    };
+    $('rv-fit').onclick=()=>{
+      const matches=fit(picked,rest(),data);
+      for(const {row,style} of matches){
+        row.selected=true;row.style=style;picked.push(row);
+      }
+      changeTab('picked');watch(matches[0]?.row||picked[0]);
+    };
+    $('rv-play').onclick=()=>watch(picked[0],true,true);
+    $('rv-one').onclick=()=>watch(current,true);
+    $('rv-styles').onclick=e=>{
+      const style=e.target.closest('button')?.dataset.style;
+      if(style){current.style=style;render();watch(current,true);}
+    };
+    $('rv-ranges').onclick=e=>{
+      const i=e.target.closest('button')?.dataset.piece;
+      if(i!=null)watch(current,true,false,Number(i));
+    };
+    list.onchange=e=>{
+      if(!e.target.matches('input'))return;
+      const row=byId.get(e.target.closest('[data-row]').dataset.row);
+      row.selected=e.target.checked;
+      if(row.selected)picked.push(row);else picked.splice(picked.indexOf(row),1);
+      render();watch(row.selected?row:picked[0]||row);
+    };
+    list.onclick=e=>{
+      if(e.target.id==='rv-more'){limit+=pageSize;render();return;}
+      const button=e.target.closest('button');
+      if(!button)return;
+      const row=byId.get(button.closest('[data-row]').dataset.row);
+      if(button.hasAttribute('data-view'))watch(row,true);
+      if(button.dataset.step){
+        const i=picked.indexOf(row);
+        move(picked,i,i+Number(button.dataset.step));render();
+        list.querySelector('[data-row="'+row.id+'"]')?.scrollIntoView({block:'nearest'});
+      }
+    };
+    list.ondragstart=e=>{
+      const item=e.target.closest('[data-row]');
+      if(!item||tab!=='picked'){e.preventDefault();return;}
+      drag=item.dataset.row;e.dataTransfer.setData('text/plain',drag);e.dataTransfer.effectAllowed='move';
+    };
+    list.ondragover=e=>{if(drag)e.preventDefault();};
+    list.ondrop=e=>{
+      e.preventDefault();
+      const target=e.target.closest('[data-row]');
+      if(drag&&target){move(picked,picked.indexOf(byId.get(drag)),picked.indexOf(byId.get(target.dataset.row)));render();}
+      drag='';
+    };
+    list.ondragend=()=>{drag='';};
+    $('rv-export').onchange=e=>{cached.exportNow=e.target.checked;};
+    $('rv-confirm').onclick=async()=>{
+      if(busy)return;
+      busy=true;stop();
+      modal.querySelector('.rv-main').inert=true;
+      $('rv-confirm').disabled=true;
+      try{
+        const project=await send({action:'confirm',ticket,items:request(picked),export:cached.exportNow});
+        cached=null;
+        if(modal.open&&modal.contains(list))modal.close();
+        saved(project);
+      }catch(e){
+        if(modal.open&&modal.contains(list)){
+          modal.querySelector('.rv-main').inert=false;
+          busy=false;render();$('rv-alert').textContent=e.message;
+        }
+      }
+    };
+    modal.addEventListener('close',stop,{once:true});
+    render();modal.showModal();watch(current);
+  }
+
+  async function history({modal,index,header,send,poster}){
+    const response=await send({action:'usage'});
+    if(modal.open)return;
+    let items=response.items,limit=pageSize;
+    modal.className='ae-history';
+    modal.innerHTML=header(t('已用素材','Used clips'))+`<div class="ae-inner">
+      <p>${t('仅记录成功导出的素材。忘记记录后可再次入选，不会删除原片或作品。','Only successful exports count. Forget a clip to include it again. Files and projects stay intact.')}</p>
+      <div id="rv-history"></div><div class="row"><span id="rv-count"></span><span class="spacer"></span>
+      <button class="outline" id="rv-clear">${t('清空记录','Clear history')}</button></div></div>`;
+    const list=$('rv-history');
+    function render(){
+      $('rv-count').textContent=items.length+t(' 条记录',' records');
+      $('rv-clear').disabled=!items.length;
+      list.innerHTML=items.slice(0,limit).map(p=>{
+        const c=index.get(p.id),same=c&&c.size===p.size&&c.mtime===p.mtime;
+        return `<div class="rv-row">${same?poster(c):icon('film')}<span><b>${esc(sourceLabel(same?c:null))}</b>
+          <small>${esc(new Date(p.usedAt*1000).toLocaleString())}</small></span>
+          <button class="subtle" data-forget="${p.id}">${t('忘记','Forget')}</button></div>`;
+      }).join('')||`<p>${t('还没有使用记录。','No export history yet.')}</p>`;
+      if(limit<items.length)list.insertAdjacentHTML('beforeend',`<button id="rv-more" class="outline">${t('加载更多','Load more')}</button>`);
+    }
+    list.onclick=async e=>{
+      if(e.target.id==='rv-more'){limit+=pageSize;render();return;}
+      const id=e.target.dataset.forget;
+      if(!id)return;
+      try{
+        await send({action:'forget-used',id});items=items.filter(item=>item.id!==id);
+        if(modal.contains(list))render();
+      }catch(e){handle(e);}
+    };
+    $('rv-clear').onclick=e=>{
+      const button=e.currentTarget;
+      button.textContent=t('确认清空记录','Confirm clear');
+      button.onclick=async()=>{
+        try{await send({action:'clear-used'});items=[];if(modal.contains(list))render();}
+        catch(e){handle(e);}
+      };
+    };
+    render();modal.showModal();
+  }
+  window.editReview={show,history};
+})();

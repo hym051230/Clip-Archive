@@ -4,6 +4,23 @@ const assert=require('node:assert/strict');
 const {picks,cleanView}=require('../web/desktop.js');
 const {connect,merge}=require('../web/library.js');
 
+test('Apex mode filters and exact queue terms keep ranked, unranked and unknown distinct',()=>{
+  const {matchesType,queueSearch}=require('../web/library.js');
+  const rows=['ranked','unranked','unknown'].map(matchType=>({game:'apex',matchType}));
+  rows.push({game:'r6'});
+  for(const [n,type] of ['ranked','unranked','unknown'].entries()){
+    assert.deepEqual(rows.filter(c=>matchesType(c,type)),[rows[n]]);
+    const fields={game:'apex',source:'',map:'',character:'',rank:'',kills:'',matchType:type};
+    const row={name:'Apex matches',section:'favorite',query:'',fields,sort:'recent',tags:[]};
+    assert.deepEqual(cleanView(row),row);
+    assert.equal(cleanView({...row,fields:{...fields,matchType:'bad'}}),null);
+    assert.equal(cleanView({...row,fields:{...fields,game:'r6'}}),null);
+  }
+  for(const word of ['ranked','排位'])assert.deepEqual(rows.filter(c=>queueSearch(c,word)),[rows[0]]);
+  for(const word of ['unranked','非排位'])assert.deepEqual(rows.filter(c=>queueSearch(c,word)),[rows[1]]);
+  assert.equal(queueSearch(rows[0],'R99'),null);
+});
+
 const clips=Array.from({length:30},(_,i)=>({id:String(i),size:30,mtime:i,title:'Clip '+i}));
 const initial={epoch:'server-1',revision:1,clips:clips.slice(0,3),roots:['library']};
 const update={epoch:'server-1',revision:2,base:1,clips:[{...clips[2],favorite:true}],removed:[]};

@@ -263,6 +263,9 @@ def _validate(fields):
         elif key == "kills":
             if value is not None and (type(value) is not int or not 0 <= value <= 999):
                 raise ValueError("击杀数应为 0 至 999 的整数或留空")
+        elif key == "matchType":
+            if value not in ("ranked", "unranked", "unknown", None):
+                raise ValueError("Apex 对局类型无效")
         elif key == "favorite":
             if type(value) is not bool:
                 raise ValueError("收藏状态无效")
@@ -334,6 +337,14 @@ def _clip(row, *, automatic=False):
                 result["pending"] = True
                 continue
             result["vision"][key] = result[key] = label["value"]
+    if result["game"] == "apex":
+        if "matchType" in edits:
+            result["matchTypeSource"] = "manual"
+        else:
+            result["matchType"], result["matchTypeSource"] = (
+                metadata.apex_match_type(result) if metadata else ("unknown", "unknown"))
+    else:
+        result.pop("matchType", None)
     if not automatic and row["corrected_events"] is not None:
         events = json.loads(row["corrected_events"])
         result["eventEdits"] = events
@@ -580,6 +591,13 @@ class Archive:
             return {row["id"]: (row["modified"] / 1e9, row["size"]) for row in db.execute(
                 "SELECT id,modified,size FROM clips WHERE active=1 AND duration>0")}
 
+    def duplicate_versions(self):
+        """Known content digests for active versions without loading their analyses."""
+        with closing(self._connect()) as db:
+            return {(row["id"], row["size"], row["modified"] / 1e9): row["digest"]
+                    for row in db.execute(
+                        "SELECT id,size,modified,digest FROM clips WHERE active=1 AND digest IS NOT NULL AND digest<>''")}
+
     def get(self, clip_id: str, *, automatic=False):
         with closing(self._connect()) as db:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
@@ -644,8 +662,12 @@ class Archive:
                 return None
             if "rank" in changes and row["game"] != "apex":
                 raise ValueError("段位仅适用于 Apex 录像")
+            if "matchType" in changes and row["game"] != "apex":
+                raise ValueError("对局类型仅适用于 Apex 录像")
             edits = json.loads(row[0])
             edits.update(changes)
+            if edits.get("matchType") is None:
+                edits.pop("matchType", None)
             db.execute("UPDATE clips SET edits=? WHERE id=?", (json.dumps(edits), clip_id))
             return self.profiles.attach(_clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()))
 

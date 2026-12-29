@@ -1,3 +1,4 @@
+import json
 import struct
 import tempfile
 import unittest
@@ -46,6 +47,74 @@ class TestArchive(unittest.TestCase):
         with patch("archive._fixed_drives", return_value=[self.base]), \
              patch("archive._video_dirs", return_value=[self.base / "Videos"]):
             self.assertEqual(self.archive.discover(), list(map(str, expected)))
+
+    def test_apex_mode_metadata_updates_existing_clips_and_respects_manual_edits(self):
+        base = self.folder / "Outplayed"
+        path = self.write("Outplayed/Apex Legends/replay.mp4")
+        self.archive.set_roots([str(base)])
+        self.archive.scan()
+        clip, = self.archive.clips()
+        cid = clip["id"]
+        self.assertEqual(clip["matchType"], "unknown")
+        shard = base / "outplayed-backup/library-2025/matches_0.json"
+        shard.parent.mkdir(parents=True)
+
+        def rescan(mode):
+            shard.write_text(json.dumps([dict(info=dict(gameMode=mode), medias=[dict(path=str(path))])]))
+            self.assertTrue(self.archive.scan())
+            updated = self.archive.get(cid)
+            self.assertEqual(updated["mtime"], clip["mtime"])
+            return updated
+
+        auto = rescan("Ranked")
+        self.assertEqual((auto["matchType"], auto["matchTypeSource"]), ("ranked", "recorder"))
+        self.assertFalse(self.archive.scan())
+        self.archive.update(cid, dict(matchType="ranked"))
+        correction = rescan("Trio")
+        self.assertEqual((correction["matchType"], correction["matchTypeSource"]), ("ranked", "manual"))
+        self.assertEqual(Archive(self.base / "db").get(cid)["matchType"], "ranked")
+        reset = self.archive.update(cid, dict(matchType=None))
+        self.assertEqual((reset["matchType"], reset["matchTypeSource"]), ("unranked", "recorder"))
+        self.assertEqual(self.archive.update(cid, dict(rank="黄金 II"))["matchType"], "unranked")
+        self.assertEqual(self.archive.update(cid, dict(matchType="unknown"))["matchType"], "unknown")
+        for invalid in ("Ranked", "auto", 1, True, ["unranked"], {}):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                self.archive.update(cid, dict(matchType=invalid))
+
+    def test_apex_modes_do_not_guess_from_missing_ranks_or_touch_r6(self):
+        for name in ("NVIDIA/Apex Legends/Ranked-3k.mp4", "Medal/Apex Legends/Unranked.mp4",
+                     "Apex/非排位三杀.mp4", "Apex/Session.mp4", "R6/ranked.mp4"):
+            self.write(name)
+        self.archive.scan()
+        recordings = {Path(c["path"]).stem: c for c in self.archive.clips()}
+        self.assertEqual(recordings["Ranked-3k"]["matchType"], "ranked")
+        self.assertEqual(recordings["Unranked"]["matchType"], "unranked")
+        self.assertEqual(recordings["非排位三杀"]["matchType"], "unranked")
+        self.assertNotIn("matchType", recordings["ranked"])
+        with self.assertRaises(ValueError):
+            self.archive.update(recordings["ranked"]["id"], dict(matchType="ranked"))
+        row = recordings["Session"]
+        for trusted in (False, True):
+            self.archive.save_analysis(row, dict(labels={"rank":dict(value="铂金 II", auto=trusted)},
+                                                 events=[], complete=False))
+            refreshed = self.archive.get(row["id"])
+            self.assertEqual(refreshed["matchType"], "ranked" if trusted else "unknown")
+        self.assertEqual(self.archive.update(row["id"], dict(rank=""))["matchType"], "unknown")
+
+    def test_digest_index_only_tracks_active_hashed_versions(self):
+        first = self.write("Apex/first.mp4")
+        second = self.write("Apex/second.mp4")
+        self.archive.scan()
+        self.assertEqual(self.archive.duplicate_versions(), {})
+        self.archive.dedupe()
+        self.assertEqual(self.archive.duplicate_versions(), {
+            (c["id"], c["size"], c["mtime"]):c["duplicate"] for c in self.archive.clips()})
+        second.unlink()
+        self.archive.scan()
+        self.assertEqual(len(self.archive.duplicate_versions()), 1)
+        first.write_bytes(movie() + b"updated")
+        self.archive.scan()
+        self.assertEqual(self.archive.duplicate_versions(), {})
 
     def test_scan_realistic_names_and_overlapping_roots(self):
         self.write("Medal/Clips/Tom Clancys Rainbow Six Siege/MedalTVTomClancysRainbowSixSiege20200101090000000.mp4")

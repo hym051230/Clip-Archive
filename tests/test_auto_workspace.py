@@ -74,15 +74,113 @@ class AutoEditHTTP(unittest.TestCase):
         self.server.archive.correct_events(clip, [dict(t=.5, kind="damage"), dict(t=1.2, kind="kill")])
         return clip["id"]
 
-    def rendered(self, key):
+    def finished_job(self):
         for _ in range(300):
             job = self.request("/api/status")["job"]
             if job.get("state") != "running":
                 break
             time.sleep(.1)
         self.assertEqual(job.get("state"), "done", job)
+        return job
+
+    def rendered(self, key):
+        job = self.finished_job()
         self.assertEqual(job["project"], key)
         return Path(job["path"])
+
+    def review(self, **options):
+        task = self.generate(preview=True, analyze=False, **options)
+        self.assertTrue(task["review"])
+        self.assertEqual(task["project"], "")
+        preview = self.project("preview", ticket=task["ticket"])
+        self.assertNotIn(self.root.name, json.dumps(preview))
+        return task["ticket"], preview["rows"]
+
+    def test_preview_confirm_reorder_and_exclude_used_after_export(self):
+        ids = {self.mark(game) for game in self.rows}
+        filters = dict(minKills=1, sort="best", excludeUsed=True)
+        ticket, rows = self.review(mode="recent", duration=480, filters=filters)
+        self.assertEqual(self.request("/api/auto-projects"), [])
+        self.assertEqual(self.project("usage")["items"], [])
+        self.assertFalse(self.server.job)
+        self.assertEqual({row["id"] for row in rows}, ids)
+        for row in rows:
+            self.assertTrue(row["selected"])
+            self.assertEqual(row["kills"], 1)
+            self.assertTrue(any(p["start"] <= 1.2 < p["end"] for p in row["styles"]["auto"]))
+        choices = [dict(id=row["id"], style="auto") for row in reversed(rows)]
+        choices[0]["style"] = "fast"
+        payload = dict(ticket=ticket, items=choices, export=False)
+        draft = self.project("confirm", **payload)
+        self.assertEqual(draft["edit"]["body"]["duration"], 480)
+        parts = draft["edit"]["body"]["parts"]
+        self.assertEqual([part["id"] for part in parts], [c["id"] for c in choices])
+        for part, row, choice in zip(parts, reversed(rows), choices):
+            self.assertEqual({k: part[k] for k in ("start", "end")}, row["styles"][choice["style"]][0])
+        self.assertEqual(self.project("usage")["items"], [])
+        self.project("confirm", expected=400, **payload)
+        self.assertEqual(len(self.request("/api/auto-projects")), 1)
+
+        self.project("export", draft["id"], revision=draft["revision"])
+        path = self.rendered(draft["id"])
+        # Read one frame from each half to check the actual export, not just the saved order.
+        channels = {self.rows["apex"]["id"]: 0, self.rows["r6"]["id"]: 2}
+        with av.open(str(path)) as movie:
+            offset = 0
+            for part in parts:
+                midpoint = offset + (part["end"] - part["start"]) / 2
+                movie.seek(int(midpoint * av.time_base))
+                frame = next(f for f in movie.decode(video=0) if f.time >= midpoint)
+                rgb = frame.to_ndarray(format="rgb24")[frame.height // 2, frame.width // 2]
+                self.assertGreater(rgb[channels[part["id"]]], 190)
+                offset += part["end"] - part["start"]
+        used = self.project("usage")["items"]
+        self.assertEqual({row["id"] for row in used}, ids)
+        self.assertNotIn(self.root.name, json.dumps(used))
+        _, excluded = self.review(mode="recent", filters=filters)
+        self.assertEqual({row["id"] for row in excluded}, ids)
+        self.assertTrue(all(not row["selected"] and row["reason"] == "used" for row in excluded))
+        _, allowed = self.review(mode="recent", filters=dict(filters, excludeUsed=False))
+        self.assertEqual({row["id"] for row in allowed if row["selected"]}, ids)
+        self.project("forget-used", choices[0]["id"])
+        self.assertEqual([row["id"] for row in self.project("usage")["items"]], [choices[1]["id"]])
+        self.project("clear-used")
+        self.assertEqual(self.project("usage")["items"], [])
+        self.assertTrue(path.exists())
+        self.assertEqual(self.project("read", draft["id"])["output"], path.name)
+
+    def test_single_preview_rejects_expired_tickets_and_replaced_recordings(self):
+        key = self.mark("r6")
+        options = dict(mode="single", id=key, duration=30)
+        first, rows = self.review(**options)
+        self.assertEqual([row["id"] for row in rows if row["selected"]], [key])
+        second, _ = self.review(**options)
+        payload = dict(items=[dict(id=key, style="auto")], export=False)
+        self.project("confirm", ticket=first, expected=400, **payload)
+        project = self.project("confirm", ticket=second, **payload)
+        self.assertEqual(project["mode"], "single")
+        self.assertEqual(project["edit"]["body"]["ids"], [key])
+        third, _ = self.review(**options)
+        Path(self.rows["r6"]["path"]).write_bytes(b"replaced after preview")
+        self.project("confirm", ticket=third, expected=400, **payload)
+        self.assertEqual(len(self.request("/api/auto-projects")), 1)
+        self.assertEqual(self.project("usage")["items"], [])
+
+    def test_studio_preview_does_not_count_but_actual_export_invalidates_an_open_review(self):
+        first, other = self.mark("apex"), self.mark("r6")
+        ticket, rows = self.review(mode="recent", filters={"excludeUsed": True})
+        body = dict(preset="selection", ids=[first], quality="720",
+                    parts=[dict(id=first, start=0, end=1.5)],
+                    overlays=[dict(id=other, start=0, end=1, at=0, width=25, corner="tr")])
+        self.request("/api/montage-preview", body)
+        self.assertEqual(self.finished_job()["kind"], "preview")
+        self.assertEqual(self.project("usage")["items"], [])
+        self.request("/api/montage", body)
+        self.assertTrue(Path(self.finished_job()["path"]).exists())
+        self.assertEqual({row["id"] for row in self.project("usage")["items"]}, {first, other})
+        self.project("confirm", ticket=ticket, expected=400,
+                     items=[dict(id=row["id"], style="auto") for row in rows])
+        self.assertFalse(self.request("/api/auto-projects"))
 
     def test_single_edit_save_reopen_rename_and_remove(self):
         source = self.mark("apex")
@@ -216,6 +314,7 @@ class AutoEditHTTP(unittest.TestCase):
         path.write_bytes(b"replaced")
         self.project("export", task["project"], revision=1, expected=400)
         self.assertEqual(len(self.request("/api/auto-projects")), 1)
+        self.assertEqual(self.project("usage")["items"], [])
         self.assertFalse(self.server.job)
 
     def test_background_output_keeps_exact_disjoint_intervals(self):
@@ -229,3 +328,4 @@ class AutoEditHTTP(unittest.TestCase):
         result = self.project("read", summary["id"])
         parts = result["edit"]["body"]["parts"]
         self.assertEqual([(p["start"], p["end"]) for p in parts], [(.1, .5), (1.1, 1.9)])
+        self.assertEqual([row["id"] for row in self.project("usage")["items"]], [clip["id"]])

@@ -103,6 +103,48 @@ class _Selection:
         return self.analyses[key]
 
 
+def pick(clip, times, cuts, frames, slots, *, single, first):
+    """Return the exact disjoint ranges used by both Quick Create and review."""
+    key = clip["id"]
+    parts, kills = [], 0
+    # Reserve room for a second source even on a 30-second reel.
+    budget = frames // 2 if not single and first else frames
+    sequence = None
+    # A single-recording edit can include several distinct rounds. Keep
+    # its existing chronological assembly when one round cannot cover it.
+    if clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts)):
+        sequence = _round_pick(cuts, times, budget, slots)
+    if sequence is not None:
+        choices = [(bisect_left(times, p["end"]) - bisect_left(times, p["start"]),
+                    p["rating"], p["start"], p["end"]) for p in sequence]
+    else:
+        choices = _ranges(clip, cuts, times, frames if single else min(budget, 18 * 60))
+    for count, _, start, end in choices:
+        length = round((end - start) * 60)
+        if length > frames or any(p["id"] == key and p["start"] < end and start < p["end"] for p in parts):
+            continue
+        parts.append(dict(id=key, start=start, end=end, speed=1, volume=100))
+        frames -= length
+        kills += count
+        if sequence is None and (not single or len(parts) == slots or frames < 120):
+            break
+    if single:
+        parts.sort(key=lambda p: p["start"])
+    return parts, kills
+
+
+def assemble(selected, tracks, body, parts, kills, matched):
+    limit = body.get("duration", 60)
+    draft = dict(preset="selection", ids=list(selected.rows), parts=parts, overlays=[],
+                 keyframes=[], captions=[], effects=[], duration=limit, aspect=body.get("aspect", "16:9"),
+                 fit="blur", quality="1080", transition=body.get("transition", "cut"), transitionMs=350,
+                 intro="", watermark="", gameVolume=100, musicVolume=40)
+    review = plan_montage(selected, tracks, draft)
+    stamps = [{field: clip[field] for field in ("id", "size", "mtime")} for clip in selected.clips()]
+    return dict(edit=dict(body=draft, head=0, music=None), sources=stamps, duration=review["duration"],
+                kills=kills, matched=matched, skipped=matched - len(stamps))
+
+
 def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, checkpoint=None):
     """Return a reviewed, editable Studio draft. No paths, music tokens or output files.
 
@@ -131,44 +173,21 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
             continue
         profile = get_profile(clip["game"]) if get_profile else None
         cuts = suggestions(clip, analysis, profile=profile)["cuts"]
-        # Reserve room for a second source even on a 30-second reel.
-        budget = min(frames, limit * 30) if not single and not seen else frames
-        sequence = None
-        # A single-recording edit can include several distinct rounds. Keep
-        # its existing chronological assembly when one round cannot cover it.
-        if clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts)):
-            sequence = _round_pick(cuts, times, budget, MAX_PARTS - len(parts))
-        if sequence is not None:
-            choices = [(bisect_left(times, p["end"]) - bisect_left(times, p["start"]),
-                        p["rating"], p["start"], p["end"]) for p in sequence]
-        else:
-            choices = _ranges(clip, cuts, times, frames if single else min(budget, 18 * 60))
-        for count, _, start, end in choices:
-            length = round((end - start) * 60)
-            if length > frames or any(p["id"] == key and p["start"] < end and start < p["end"] for p in parts):
-                continue
-            selected.rows[key] = clip
-            selected.analyses[key] = analysis
-            seen.add(identity)
-            parts.append(dict(id=key, start=start, end=end, speed=1, volume=100))
-            frames -= length
-            kills += count
-            if sequence is None and (not single or len(parts) == MAX_PARTS or frames < 120):
-                break
-        if single and not parts:
-            raise ValueError(_UNSAFE)
+        chosen, count = pick(clip, times, cuts, frames, MAX_PARTS - len(parts),
+                             single=single, first=not seen)
+        if not chosen:
+            if single:
+                raise ValueError(_UNSAFE)
+            continue
+        selected.rows[key] = clip
+        selected.analyses[key] = analysis
+        seen.add(identity)
+        parts.extend(chosen)
+        frames -= sum(round((p["end"] - p["start"]) * 60) for p in chosen)
+        kills += count
 
-    if single:
-        if not parts:
-            raise ValueError(_NO_KILL)
-        parts.sort(key=lambda p: p["start"])
-    elif len(seen) < 2:
+    if single and not parts:
+        raise ValueError(_NO_KILL)
+    if not single and len(seen) < 2:
         raise ValueError(_TOO_FEW)
-    draft = dict(preset="selection", ids=list(selected.rows), parts=parts, overlays=[],
-                 keyframes=[], captions=[], effects=[], duration=limit, aspect=body.get("aspect", "16:9"),
-                 fit="blur", quality="1080", transition=body.get("transition", "cut"), transitionMs=350,
-                 intro="", watermark="", gameVolume=100, musicVolume=40)
-    review = plan_montage(selected, tracks, draft)
-    stamps = [{field: clip[field] for field in ("id", "size", "mtime")} for clip in selected.clips()]
-    return dict(edit=dict(body=draft, head=0, music=None), sources=stamps, duration=review["duration"],
-                kills=kills, matched=len(rows), skipped=len(rows) - len(stamps))
+    return assemble(selected, tracks, body, parts, kills, len(rows))

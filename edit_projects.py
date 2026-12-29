@@ -37,6 +37,24 @@ def _number(value, low, high):
     return type(value) in (int, float) and low <= value <= high
 
 
+def _source_stamp(source):
+    """Keep just the same version identity used to reopen a local draft."""
+    if (not isinstance(source, dict) or not isinstance(source.get("id"), str)
+            or not re.fullmatch("[a-f0-9]{24}", source["id"])
+            or not _number(source.get("mtime"), -1e12, 1e12)
+            or type(source.get("size")) is not int or not 0 < source["size"] < 2**53):
+        raise ValueError(_INVALID)
+    return source["id"], source["size"], source["mtime"]
+
+
+def _remember(db, sources, used_at):
+    # Validate the whole set before writing, including during legacy import.
+    stamps = {_source_stamp(item) for item in sources}
+    db.executemany("""INSERT INTO used_sources (id, size, mtime, usedAt) VALUES (?, ?, ?, ?)
+        ON CONFLICT(id, size, mtime) DO UPDATE SET usedAt=max(usedAt, excluded.usedAt)""",
+                   ((*stamp, used_at) for stamp in stamps))
+
+
 def _name(value):
     if (not isinstance(value, str) or not 1 <= len(value.strip()) <= 80
             or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", value)):
@@ -78,9 +96,9 @@ def _timeline(edit, sources):
         raise ValueError(_INVALID)
     for key, source in zip(keys, sources):
         if (not isinstance(source, dict) or set(source) != {"id", "mtime", "size"}
-                or key != source["id"] or not _number(source["mtime"], -1e12, 1e12)
-                or type(source["size"]) is not int or not 0 < source["size"] < 2**53):
+                or key != source["id"]):
             raise ValueError(_INVALID)
+        _source_stamp(source)
     head, music = edit.get("head", 0), edit.get("music")
     if not _number(head, 0, MAX_DURATION):
         raise ValueError(_INVALID)
@@ -169,21 +187,63 @@ class Projects:
         self.path = Path(data_dir) / "auto-edits.sqlite3"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.archive, self.tracks = archive, tracks
-        with closing(self._connect()) as db:
+        with closing(self._connect()) as db, db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS projects (
                     id TEXT PRIMARY KEY, name TEXT, mode TEXT, revision INTEGER,
                     created REAL, updated REAL, matched INTEGER, skipped INTEGER,
                     duration REAL, kills INTEGER, aspect TEXT, parts INTEGER, needsMusic INTEGER,
                     sources TEXT, edit TEXT, output TEXT, stamp TEXT, outputRevision INTEGER);
                 CREATE INDEX IF NOT EXISTS recent_projects ON projects(updated DESC);
+                CREATE TABLE IF NOT EXISTS used_sources (
+                    id TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, usedAt REAL NOT NULL,
+                    PRIMARY KEY(id, size, mtime)) WITHOUT ROWID;
             """)
+            # Import successful v2.1 exports only when their sources are known.
+            # A modified draft does not prove which sources the older MP4 used.
+            # A one-time migration lets forgotten entries stay forgotten.
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                for row in db.execute("""SELECT sources, updated FROM projects
+                        WHERE output <> '' AND stamp <> '' AND outputRevision=revision"""):
+                    if not _number(row["updated"], 0, 1e12):
+                        continue
+                    try:
+                        _remember(db, json.loads(row["sources"]), row["updated"])
+                    except (TypeError, ValueError):
+                        continue
+                db.execute("PRAGMA user_version=1")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
         return db
+
+    def used(self):
+        """Snapshot for one selection pass, keyed by (clip ID, size, modification time)."""
+        with closing(self._connect()) as db:
+            return {tuple(row) for row in db.execute("SELECT id, size, mtime FROM used_sources")}
+
+    def usage(self):
+        with closing(self._connect()) as db:
+            return [dict(row) for row in db.execute("""
+                SELECT id, size, mtime, usedAt FROM used_sources ORDER BY usedAt DESC, id, size, mtime""")]
+
+    def mark_used(self, sources):
+        """Record the trusted source snapshot after a successful standalone export."""
+        with closing(self._connect()) as db, db:
+            _remember(db, sources, time.time())
+
+    def forget(self, id):
+        if not isinstance(id, str) or not re.fullmatch("[a-f0-9]{24}", id):
+            raise ValueError(_CHANGED)
+        with closing(self._connect()) as db, db:
+            return db.execute("DELETE FROM used_sources WHERE id=?", (id,)).rowcount
+
+    def clear_usage(self):
+        with closing(self._connect()) as db, db:
+            return db.execute("DELETE FROM used_sources").rowcount
 
     def create(self, name, mode, generated):
         # Only server-generated, already planned timelines reach this method.
@@ -255,17 +315,25 @@ class Projects:
                 raise ValueError(_CONFLICT)
         return {"removed": True}
 
-    def attach(self, id, path, revision=None):
+    def attach(self, id, path, revision=None, sources=None):
         """Only the renderer may supply an output path. Never take one from a request."""
         _check(id, 1 if revision is None else revision)
         path = Path(path).absolute()
         stamp = _stamp(path)
         with closing(self._connect()) as db, db:
             # Removal while rendering is final. A late render cannot supersede a newer one.
+            now = time.time()
             changed = db.execute("""UPDATE projects SET output=?,stamp=?,outputRevision=coalesce(?,revision),
                 updated=? WHERE id=? AND coalesce(?,revision) BETWEEN coalesce(outputRevision,1) AND revision""",
-                                 (str(path), stamp, revision, time.time(), id, revision))
-            return self._read(db, id) if changed.rowcount else None
+                                 (str(path), stamp, revision, now, id, revision))
+            project = self._read(db, id) if changed.rowcount else None
+            # A render may finish after an edit or project removal. Use the
+            # original render snapshot if the current draft has changed.
+            if sources is None and project and project["outputRevision"] == project["revision"]:
+                sources = project["sources"]
+            if sources is not None:
+                _remember(db, sources, now)
+            return project
 
     def file(self, id):
         try:

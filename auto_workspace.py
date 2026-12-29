@@ -8,6 +8,7 @@ import threading
 from uuid import uuid4
 
 import autoedit
+import edit_review
 from credits import blocked
 from edit_projects import Projects
 from montage_render import MAX_DURATION, MAX_PARTS
@@ -26,6 +27,7 @@ class Workspace:
         self.task = {"state": "idle"}
         self.stop = threading.Event()
         self.worker = None
+        self.review = None
 
     def changed(self):
         with self.lock:
@@ -48,9 +50,11 @@ class Workspace:
         if self.server.closing.is_set():
             raise ValueError("正在退出，请稍后重试。")
         parameters = dict(payload)
+        preview = parameters.pop("preview", False)
+        opts = edit_review.filters(parameters.pop("filters", {}))
         analyze = parameters.pop("analyze", True)
         export = parameters.pop("export", False)
-        if type(analyze) is not bool or type(export) is not bool:
+        if any(type(flag) is not bool for flag in (analyze, export, preview)):
             raise ValueError("请检查自动剪辑选项。")
         if self.server.safe_mode:
             raise ValueError("请在正常模式下开始自动剪辑。")
@@ -58,9 +62,10 @@ class Workspace:
             if self.task["state"] == "running":
                 raise ValueError("已有自动剪辑任务正在运行。")
             self.stop.clear()
+            self.review = None
             self.task = dict(state="running", ticket=uuid4().hex, progress=0, phase="planning",
                              done=0, total=0, failed=0, error="", project="")
-            self.worker = threading.Thread(target=self._run, args=(parameters, analyze, export),
+            self.worker = threading.Thread(target=self._run, args=(parameters, analyze, export, preview, opts),
                                            name="auto-edit", daemon=True)
             self.worker.start()
             return dict(self.task, serial=self.serial)
@@ -121,39 +126,88 @@ class Workspace:
             self._update(done=i+1, failed=failed)
         return True
 
-    def _run(self, body, analyze, export):
+    def _used(self, opts):
+        return edit_review.Used(self.server.archive, self.store.used() if opts["excludeUsed"] else set())
+
+    def _current(self, ticket):
+        with self.lock:
+            if not self.review or ticket != self.task["ticket"] or self.task["state"] != "done":
+                raise ValueError(edit_review.STALE)
+            return self.review
+
+    def preview(self, ticket):
+        return self._current(ticket).public()
+
+    def confirm(self, ticket, items, export):
+        # Called under management.serial(). Do not hold the worker lock during I/O.
+        if type(export) is not bool or self.server.safe_mode:
+            raise ValueError(autoedit._INVALID)
+        review = self._current(ticket)
+        s = self.server
+        result, feedback = review.confirm(s.archive, s.tracks, items, self._used(review.opts))
+        key = result["sources"][0]["id"]
+        name = s.archive.get(key)["title"] if review.single else ""
+        project = self._create(review.body["mode"], name, result)
+        with self.lock:
+            self.review = None
+            self.task.update(review=False, project=project["id"], skipped=result["skipped"])
+        try:
+            if not review.single:
+                s.cut_profiles.feedback(feedback)
+        except (OSError, ValueError):
+            logging.warning("Could not store selection preferences")
+        if export:
+            self._try_export(project)
+        return project
+
+    def _create(self, mode, name, result):
+        if mode == "recent":
+            name = "Highlights · " + datetime.now().strftime("%Y-%m-%d %H.%M")
+        project = self.store.create((name or "Clip Archive")[:80], mode, result)
+        self.changed()
+        return project
+
+    def _try_export(self, project):
+        try:
+            if self.server.automation.game:
+                raise ValueError("游戏运行中，已保留工程，请稍后导出。")
+            self.export(project)
+        except Exception as exc:
+            self._update(error=str(exc) if isinstance(exc, ValueError) else "工程已保存，请稍后重试导出。")
+
+    def _run(self, body, analyze, export, preview, opts):
         s = self.server
         now = datetime.now()
         try:
             self._checkpoint()
             rows = autoedit.candidates(s.archive, body, now=now)
-            if analyze and self._complete_missing(rows, body.get("mode") == "single"):
+            used = self._used(opts)
+            if analyze and self._complete_missing(
+                    [c for c in rows if not edit_review.excluded(c, opts, used, before_analysis=True)],
+                    body["mode"] == "single"):
                 rows = autoedit.candidates(s.archive, body, now=now)
             self._checkpoint()
             self._update(phase="planning", progress=.92)
-            result = autoedit.generate(s.archive, s.tracks, body, get_profile=s.cut_profiles.planner,
-                                       now=now, rows=rows, checkpoint=self._checkpoint)
+            plan = edit_review.Review(body, opts).prepare(s.archive, rows, s.cut_profiles, used, self._checkpoint)
+            if preview:
+                with self.lock:
+                    if self.stop.is_set():
+                        raise InterruptedError
+                    self.review = plan
+                    self.task.update(state="done", progress=1, review=True, export=export)
+                return
+            result, _ = plan.confirm(s.archive, s.tracks, plan.initial(), self._used(opts))
             self._checkpoint()
             with self.lock:
                 if self.stop.is_set():
                     raise InterruptedError
                 self.task.update(phase="saving", progress=.98)
             names = {c["id"]: c["title"] for c in rows}
-            mode = body["mode"]
-            name = (names.get(result["sources"][0]["id"]) if mode == "single" else
-                    "Highlights · " + now.strftime("%Y-%m-%d %H.%M"))
-            project = self.store.create((name or "Clip Archive")[:80], mode, result)
-            self.changed()
+            project = self._create(body["mode"], names.get(result["sources"][0]["id"]), result)
             self._update(project=project["id"], skipped=result.get("skipped", 0))
             if export:
-                # A busy encoder never destroys an otherwise successful draft.
-                try:
-                    with s.management.serial():
-                        if s.automation.game:
-                            raise ValueError("游戏运行中，已保留工程，请稍后导出。")
-                        self.export(project)
-                except Exception as exc:
-                    self._update(error=str(exc) if isinstance(exc, ValueError) else "工程已保存，请稍后重试导出。")
+                with s.management.serial():
+                    self._try_export(project)
             self._update(state="done", progress=1)
         except InterruptedError:
             self._update(state="cancelled")
@@ -170,8 +224,8 @@ class Workspace:
         return self.server.montage(dict(project["edit"]["body"], autoProject=project["id"],
                                         autoRevision=project["revision"]))
 
-    def attach(self, key, path, revision):
-        self.store.attach(key, path, revision)
+    def attach(self, key, path, revision, sources=None):
+        self.store.attach(key, path, revision, sources)
         self.changed()
 
     def record_background(self, clip, best, path):
@@ -179,6 +233,8 @@ class Workspace:
         ranges = best["ranges"]
         total = sum(round((p["end"]-p["start"])*60) for p in ranges)/60
         if not 0 < total <= MAX_DURATION or len(ranges) > MAX_PARTS:
+            self.store.mark_used([clip])
+            self.changed()
             return  # Leave long exports untouched outside the Studio timeline limits.
         parts = [dict(id=clip["id"], start=p["start"], end=p["end"], speed=1, volume=100)
                  for p in ranges]
@@ -191,4 +247,4 @@ class Workspace:
             sources=[{k: clip[k] for k in ("id", "size", "mtime")}],
             duration=total, kills=best["kills"], matched=1, skipped=0))
         self.changed()
-        self.attach(project["id"], path, project["revision"])
+        self.attach(project["id"], path, project["revision"], project["sources"])

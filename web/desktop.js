@@ -26,7 +26,8 @@
       }};
   }
   const criteria=['game','source','map','character','rank','kills'];
-  const extraFilters={lengthFilter:['short15','short60','long180','long600'],bytesFilter:['100','500','1000','5000']};
+  const extraFilters={lengthFilter:['short15','short60','long180','long600'],bytesFilter:['100','500','1000','5000'],
+    matchType:['ranked','unranked','unknown']};
   const allCriteria=[...criteria,...Object.keys(extraFilters)];
   function cleanView(row){
     if(!row || typeof row.name!=='string' || !row.name.trim() || row.name.length>36 ||
@@ -41,7 +42,7 @@
     const fields=Object.fromEntries(criteria.map(k=>[k,row.fields[k]]));
     for(const [key,choices] of Object.entries(extraFilters)){
       if(!row.fields[key])continue;
-      if(!choices.includes(row.fields[key]))return null;
+      if(!choices.includes(row.fields[key]) || (key==='matchType' && fields.game==='r6'))return null;
       fields[key]=row.fields[key];
     }
     return {name:row.name.trim(),section:row.section,query:row.query,sort:row.sort,
@@ -172,7 +173,7 @@
     $('quickPosition').textContent=num(i+1)+' / '+num(browse.length);
     $('quickTitle').textContent=c.title;
     $('quickStats').textContent=[gameName(c),c.clipKills?clipStats(c):'',time(c.duration)].filter(Boolean).join('  ·  ');
-    $('quickInfo').textContent=[date(c,true),c.character,c.map,t(c.source),t('原片默认音轨','Default source audio')].filter(Boolean).join('  ·  ');
+    $('quickInfo').textContent=[date(c,true),c.character,c.map,apexQueueName(c),t(c.source),t('原片默认音轨','Default source audio')].filter(Boolean).join('  ·  ');
     showHeart();
   }
   function jump(id){

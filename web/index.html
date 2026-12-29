@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v2.1.1</title>
+<title>Clip Archive · 高光库 v2.2.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -50,12 +50,14 @@
 <script defer src="/manage.js"></script>
 <script defer src="/desktop.js"></script>
 <script defer src="/command.js"></script>
+<link rel="stylesheet" href="/edit-review.css">
+<script defer src="/edit-review.js"></script>
 <script defer src="/auto-edit.js"></script>
 <script defer src="/removal.js"></script>
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="/mark.svg" alt=""><b>Clip Archive</b><small>2.1</small></div>
+  <div class="brand"><img src="/mark.svg" alt=""><b>Clip Archive</b><small>2.2</small></div>
   <nav>
     <h3>片段库</h3>
     <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
@@ -83,7 +85,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.1.1　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.2.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -135,6 +137,7 @@
       <label>地图<select id="map"></select></label>
       <label>角色 / 干员<select id="character"></select></label>
       <label id="rankFilter">Apex 段位<select id="rank"></select></label>
+      <label id="matchTypeFilter">Apex 对局类型<select id="matchType"><option value="">全部类型</option><option value="ranked">排位</option><option value="unranked">非排位</option><option value="unknown">未识别</option></select></label>
       <label>击杀数<select id="kills"><option value="">不限</option><option value="1">至少 1 杀</option><option value="2">至少 2 杀</option><option value="3">至少 3 杀</option><option value="4">至少 4 杀</option><option value="5">至少 5 杀</option><option value="none">已分析 · 未识别到击杀</option><option value="unknown">未标注</option></select></label>
       <label>时长筛选<select id="lengthFilter"><option value="">不限</option><option value="short15">短于 15 秒</option><option value="short60">短于 1 分钟</option><option value="long180">超过 3 分钟</option><option value="long600">超过 10 分钟</option></select></label>
       <label>文件大小<select id="bytesFilter"><option value="">不限</option><option value="100">超过 100 MB</option><option value="500">超过 500 MB</option><option value="1000">超过 1 GB</option><option value="5000">超过 5 GB</option></select></label>
@@ -406,6 +409,14 @@
           <label id="rankField" hidden>段位 · 右上角<input id="editRank" maxlength="16" placeholder="未标注" list="ranks" disabled></label>
         </div>
         <datalist id="ranks"></datalist>
+        <label id="matchTypeField" hidden>Apex 对局类型
+          <select id="editMatchType" disabled>
+            <option value="">自动</option>
+            <option value="ranked">排位</option>
+            <option value="unranked">非排位</option>
+            <option value="unknown">未识别</option>
+          </select>
+        </label>
         <div class="pair">
           <label><span id="characterLabel">角色 / 干员</span><input id="editCharacter" maxlength="80" placeholder="未标注" list="characters"></label><datalist id="characters"></datalist>
           <label>击杀数<input id="editKills" type="number" min="0" max="999" placeholder="—"></label>

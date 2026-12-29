@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "discovery.py", "recorders.py", "audition.py", "web/sources.js", "web/sources.css",
@@ -39,6 +39,7 @@ PAYLOAD = (
     "web/library.js", "web/command.js", "web/command.css", "web/desktop.js", "web/desktop.css",
     "library_snapshot.py",
     "web/auto-edit.css", "web/auto-edit.js", "auto_workspace.py", "autoedit.py", "edit_projects.py",
+    "web/edit-review.js", "web/edit-review.css", "edit_review.py",
     "web/removal.js", "web/removal.css", "removal.py",
     "LICENSE", "README.md", "requirements.txt",
 )

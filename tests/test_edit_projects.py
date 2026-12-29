@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -174,3 +175,80 @@ class EditProjects(unittest.TestCase):
         self.output.unlink()
         with self.assertRaises(FileNotFoundError):
             self.store.file(self.key)
+
+    def test_usage_tracks_only_completed_exports_and_survives_project_removal(self):
+        self.edit["body"]["overlays"] = [self.pip]
+        project = self.store.save(self.key, 1, self.edit, self.stamps)
+        self.assertEqual(self.store.used(), set())
+        with self.assertRaises(FileNotFoundError):
+            self.store.attach(self.key, self.root / "failed.mp4", 2, project["sources"])
+        self.assertEqual(self.store.usage(), [])
+        self.store.attach(self.key, self.output, 2)
+        self.store.attach(self.key, self.output, 2)
+        self.store.remove(self.key, 2)
+        reopened = Projects(self.root, self.archive, Soundtracks())
+        self.assertEqual(reopened.used(), {(s["id"], s["size"], s["mtime"]) for s in self.stamps})
+        self.assertEqual(len(reopened.usage()), 2)
+        self.assertTrue(all(set(row) == {"id", "size", "mtime", "usedAt"} and row["usedAt"] > 0
+                            for row in reopened.usage()))
+        self.assertTrue(self.output.exists())
+
+    def test_render_finishing_after_a_new_edit_or_removal_uses_original_snapshot(self):
+        other = self.stamps[1]["id"]
+        self.edit["body"]["ids"] = [other]
+        self.edit["body"]["parts"][0]["id"] = other
+        self.store.save(self.key, 1, self.edit, self.stamps[1:])
+        self.store.attach(self.key, self.output, 1)
+        self.assertFalse(self.store.used())  # Cannot infer sources of an old render.
+        self.store.attach(self.key, self.output, 1, self.stamps[:1])
+        self.assertEqual([row["id"] for row in self.store.usage()], [self.stamps[0]["id"]])
+        self.store.remove(self.key, 2)
+        self.assertIsNone(self.store.attach(self.key, self.output, 2, self.stamps[1:]))
+        self.assertEqual(len(self.store.used()), 2)
+        self.assertEqual(self.store.list(), [])
+
+    def test_old_exports_migrate_once_without_charging_drafts_or_resurrecting_forgotten_entries(self):
+        self.store.attach(self.key, self.output, 1)
+        self.edit["body"]["overlays"] = [self.pip]
+        self.store.save(self.key, 1, self.edit, self.stamps)
+        # Only the separate, unchanged background export can prove its source.
+        background = self.store.create("Background", "background", self.generated)
+        self.store.attach(background["id"], self.output, 1)
+        self.store.create("Draft", "recent", self.generated)
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DROP TABLE used_sources")
+            db.execute("PRAGMA user_version=0")
+        db.close()
+        reopened = Projects(self.root, self.archive, Soundtracks())
+        source = self.stamps[0]
+        self.assertEqual(reopened.used(), {(source["id"], source["size"], source["mtime"])})
+        self.assertEqual(reopened.forget(source["id"]), 1)
+        self.assertFalse(Projects(self.root, self.archive, Soundtracks()).used())
+        self.assertEqual(len(reopened.list()), 3)
+        self.assertEqual(reopened.file(background["id"]), self.output)
+
+    def test_versioned_usage_is_atomic_and_forgetting_does_not_modify_media_or_projects(self):
+        first, second = self.archive.rows.values()
+        with self.assertRaises(ValueError):
+            self.store.attach(self.key, self.output, 1, [first, dict(second, mtime=float("inf"))])
+        self.assertEqual(self.store.get(self.key), self.project)
+        self.assertFalse(self.store.used())
+        self.store.mark_used([first, second])
+        changed_time = dict(first, mtime=first["mtime"] + 2)
+        changed_size = dict(first, size=first["size"] + 2)
+        for row in (changed_time, changed_size):
+            self.assertNotIn((row["id"], row["size"], row["mtime"]), self.store.used())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(self.store.mark_used, [[changed_time], [changed_size], [first], [second]]))
+        self.assertEqual(len(self.store.used()), 4)
+        self.assertNotIn(str(self.root), json.dumps(self.store.usage()))
+        for bad in (None, 0, "", "../bad", "a"*23, "f"*32):
+            with self.assertRaises(ValueError):
+                self.store.forget(bad)
+        self.assertEqual(self.store.forget(first["id"]), 3)
+        self.assertEqual(self.store.usage()[0]["id"], second["id"])
+        self.assertEqual(self.store.clear_usage(), 1)
+        self.assertEqual(self.store.clear_usage(), 0)
+        self.assertFalse(Projects(self.root, self.archive, Soundtracks()).usage())
+        self.assertEqual(self.store.get(self.key), self.project)
+        self.assertTrue(all(Path(c["path"]).read_bytes() == b"source" for c in self.archive.rows.values()))

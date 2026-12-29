@@ -75,6 +75,7 @@ class BackupTests(unittest.TestCase):
 
     def test_renamed_migration_hud_rebinding_and_safety_snapshot(self):
         self.edit()
+        self.a.update(self.left["id"], dict(matchType="unranked"))
         blob = self.snapshot()
         text = json.dumps(backup._unpack(blob))
         for hidden in (str(self.base.name), "private-footage", "Private original", "mp4", "roots"):
@@ -92,6 +93,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(clip["tagEdits"], "快速连杀, 1v3")
         self.assertEqual(clip["character"], "Loba")
         self.assertEqual(clip["rank"], "白金")
+        self.assertEqual((clip["matchType"], clip["matchTypeSource"]), ("unranked", "manual"))
+        self.assertEqual(reloaded.update(cid, dict(matchType=None))["matchType"], "ranked")
         self.assertEqual(clip["kills"], 1)
         self.assertTrue(clip["eventEdits"][0]["headshot"])
         self.assertEqual(reloaded.profiles.data["clips"], {cid: "a"*16})

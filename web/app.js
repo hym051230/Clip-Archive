@@ -81,10 +81,25 @@ const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补�
 const recorders=['Medal','Outplayed','NVIDIA'];
 sections.pending='待确认标签';
 sections.weekly='每周最佳高光';
-const fields = ['game','source','map','character','rank','kills','lengthFilter','bytesFilter'];
+const fields = ['game','source','map','character','rank','matchType','kills','lengthFilter','bytesFilter'];
 const rankTiers = ['新秀','青铜','白银','黄金','铂金','钻石','大师','猎杀者'];
 // The filter groups all divisions. The editor and search keep the full rank.
 const rankText = c => c.game==='apex' ? (c.rank||'') : '';
+const apexQueueName = c => c.game==='apex' && c.matchType==='ranked'?t('排位'):
+  c.game==='apex' && c.matchType==='unranked'?t('非排位'):'';
+function showMatchType(c,reset=false){
+  const select=$('editMatchType');
+  $('matchTypeField').hidden=select.disabled=c.game!=='apex';
+  if(select.disabled)return;
+  const manual=c.matchTypeSource==='manual';
+  const reason=({recorder:t('录制信息','Recorder'),label:t('标题或文件名','Title or filename'),
+    rank:t('段位'),unknown:''})[c.matchTypeSource];
+  select.options[0].textContent=manual?t('恢复自动'):
+    [t('自动'),apexQueueName(c)||t('未识别'),reason].filter(Boolean).join(' · ');
+  const value=manual?c.matchType:'';
+  if(reset || select.dataset.saved===select.value)select.value=value;
+  select.dataset.saved=value;
+}
 const tier = c => rankText(c).normalize('NFKC').replace(/\s*(?:I{1,3}|IV|[1-4])$/i,'').trim();
 const pageSize = 48;
 const selectedTags=new Set();
@@ -126,6 +141,7 @@ function choices() {
   const valid=clips.filter(c=>!game || c.game===game);
   const titles={map:'全部地图',character:'全部角色',rank:'全部段位'};
   $('rankFilter').hidden=$('rank').disabled=game==='r6';
+  $('matchTypeFilter').hidden=$('matchType').disabled=game==='r6';
   for (const [key,title] of Object.entries(titles)) {
     const values = [...new Set(valid.map(c=>key==='rank'?tier(c):c[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
     const select = $(key), previous = select.value;
@@ -150,7 +166,7 @@ function renderHero(results) {
   if(!group.length){hero.hidden=true;hero.replaceChildren();featured=0;return;}
   featured %= group.length;
   const c = group[featured];
-  const meta = [date(c,true), c.map, c.character, t(rankText(c))].filter(Boolean).map(esc).join(' <em>·</em> ');
+  const meta = [date(c,true), c.map, c.character, apexQueueName(c), t(rankText(c))].filter(Boolean).map(esc).join(' <em>·</em> ');
   hero.innerHTML = `
     <img class="cover" src="${imageUrl(c,'poster')}" alt="" fetchpriority="high">
     <div class="hero-body">
@@ -173,6 +189,8 @@ function card(c,place=0) {
   if(!labels.length && !/\d\d:\d\d/.test(c.title)) labels.push(date(c));
   const group = section==='duplicate' ? `<span>${t('组','Group')} ${esc(c.duplicate.slice(0,6))}</span>` : '';
   const tags=(c.tags||[]).filter(tag=>tag!==c.kills+'杀').map(tag=>c.tagEdits==null?t(tag):tag);
+  const queue=apexQueueName(c);
+  if(queue && !tags.includes(queue))tags.unshift(queue);
   const ribbon=place?`<strong class="place" aria-label="${t('当周第 '+place+' 名','Weekly rank '+place)}">#${place}</strong>`:'';
   return `<article data-clip="${c.id}">
     <button class="card" data-play="${c.id}">
@@ -268,6 +286,8 @@ function matchesSearch(c,terms) {
   }
   return terms.every(t=>{
     if (t==='apex' || t==='r6') return c.game===t;
+    const queue=window.ClipLibrary.queueSearch(c,t);
+    if(queue!==null)return queue;
     const count=t.match(/^(\d+)(?:k|杀|击杀)$/);
     if (count && c.kills!=null) return c.kills===Number(count[1]);
     return words.includes(t);
@@ -287,6 +307,7 @@ function draw() {
       if (k==='bytesFilter') return c.size<=Number(value)*1000000;
       if (k==='kills') return value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number(value);
       if (k==='rank') return c.game!=='apex' || (value==='__empty__' ? !!rankText(c) : tier(c)!==value);
+      if (k==='matchType') return !window.ClipLibrary.matchesType(c,value);
       return value!==c[k];
     })) return false;
     return matchesSearch(c,terms);
@@ -389,7 +410,7 @@ $('filter').onclick = () => {
 };
 for(const key of [...fields,'sort']) $(key).onchange = () => {
   if (key==='game') {
-    for(const name of ['map','character','rank']) $(name).value='';
+    for(const name of ['map','character','rank','matchType']) $(name).value='';
     choices();
   }
   refreshView();
@@ -513,11 +534,14 @@ $('labels').onsubmit=async e=>{
   const tags=$('editTags');
   if (tags.value.trim()!==tags.defaultValue) fields.tagEdits=tags.value.trim();
   for (const key of Object.keys(fields)) if (fields[key]===active[key]) delete fields[key];
+  const queue=$('editMatchType');
+  if (active.game==='apex' && queue.value!==queue.dataset.saved) fields.matchType=queue.value||null;
   try {
     if(Object.keys(fields).length) await edit(target,fields);
     if (active!==target) return;
     if ('tagEdits' in fields) combatInfo(target,true);
     if ('rank' in fields) rank.defaultValue=t(rankText(active));
+    showMatchType(active,true);
     $('clipTitle').textContent=active.title;
     await loadCuts();
     toast(t('已保存到本地库'));
@@ -538,6 +562,7 @@ function openClip(id, trim) {
   const apex=c.game==='apex';
   $('characterLabel').textContent=apex?t('角色 · 左下角本人头像'):t('干员');
   $('rankField').hidden=$('editRank').disabled=!apex;
+  showMatchType(c,true);
   $('editRank').value=$('editRank').defaultValue=t(rankText(c));
   if (apex) {
     const values=new Set([...rankTiers,...clips.map(rankText).filter(Boolean)].map(v=>t(v)));
@@ -1037,6 +1062,7 @@ async function loadCuts(pick=false, compare=null) {
     } else if (input.value===String(active[key]??'')) input.value=data.clip[key]??'';
   }
   Object.assign(active,data.clip);
+  showMatchType(active);
   if(!Array.isArray(data.clip.eventEdits)) delete active.eventEdits;
   combatInfo(active);
   showLabels(data);
@@ -1172,6 +1198,7 @@ $('runBatch').onclick=async()=>{
   finally {$('runBatch').disabled=false;}
 };
 window.addEventListener('languagechange',()=>{
+  if(active)showMatchType(active);
   if(revision>=0) {updateSidebar();choices();draw();}
   if(lastStatus) {
     $('sync').textContent=lastStatus.error?t('扫描失败'):scanning?t('扫描中'):t('已同步');

@@ -47,7 +47,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 PORT = 17877
 
 
@@ -367,7 +367,8 @@ class Server(ThreadingHTTPServer):
                         raise ValueError("时间段不能重叠或超出选区。")
                     last = end
             self.job = {"id": clip["id"], "title": clip["title"], "progress": 0, "state": "running"}
-            threading.Thread(target=self._run_export, args=(self._export, clip, options), daemon=False).start()
+            threading.Thread(target=self._run_export, args=(self._export, clip, options),
+                             kwargs={"sources": [clip]}, daemon=False).start()
             return self.job.copy()
 
     def montage(self, body, *, preview=False):
@@ -391,6 +392,15 @@ class Server(ThreadingHTTPServer):
                 body.update(music=token, musicAt=offsets["at"], musicStart=offsets["start"],
                             sync=offsets["sync"])
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
+        sources = None
+        if not preview:
+            if project:
+                sources = project["sources"]
+            else:
+                ids = {p["id"] for p in parts + settings["overlays"]}
+                versions = self.archive.recording_versions()
+                sources = [dict(id=key, mtime=versions[key][0], size=versions[key][1])
+                           for key in ids if key in versions]
         if project:
             title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", project["name"])
             settings["name"] = ("Clip Archive-" + title)[:80].strip(" .")
@@ -414,7 +424,7 @@ class Server(ThreadingHTTPServer):
             if project:
                 self.job.update(project=project["id"], projectRevision=project["revision"], title=project["name"])
             threading.Thread(target=self._run_export, args=(produce, media, self.archive, parts, settings),
-                             daemon=False).start()
+                             kwargs={"sources": sources}, daemon=False).start()
             return self.job.copy()
 
     def _learn_trim(self, clip, analysis, options):
@@ -462,7 +472,7 @@ class Server(ThreadingHTTPServer):
             logging.warning("Unable to save cut preferences")
         return path
 
-    def _run_export(self, action, *args):
+    def _run_export(self, action, *args, sources=None):
         def progress(value):
             with self.lock:
                 self.job["progress"] = value
@@ -470,11 +480,17 @@ class Server(ThreadingHTTPServer):
             path = action(*args, progress)
             if self.job.get("project"):
                 try:
-                    self.workspace.attach(self.job["project"], path, self.job["projectRevision"])
+                    self.workspace.attach(self.job["project"], path, self.job["projectRevision"], sources)
                 except Exception:
                     logging.exception("Could not link exported MP4")
                     with self.lock:
                         self.job["unlinked"] = True
+            elif sources and self.job.get("kind") != "preview":
+                try:
+                    self.workspace.store.mark_used(sources)
+                    self.workspace.changed()
+                except Exception:
+                    logging.exception("Could not record exported sources")
             with self.lock:
                 self.job.update(state="done", size=path.stat().st_size, progress=1)
                 if self.job.get("kind") == "preview":
@@ -580,6 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                   "/desktop.css": ("desktop.css", "text/css; charset=utf-8"),
                   "/auto-edit.js": ("auto-edit.js", "application/javascript; charset=utf-8"),
                   "/auto-edit.css": ("auto-edit.css", "text/css; charset=utf-8"),
+                  "/edit-review.js": ("edit-review.js", "application/javascript; charset=utf-8"),
+                  "/edit-review.css": ("edit-review.css", "text/css; charset=utf-8"),
                   "/removal.js": ("removal.js", "application/javascript; charset=utf-8"),
                   "/removal.css": ("removal.css", "text/css; charset=utf-8"),
                   "/command.js": ("command.js", "application/javascript; charset=utf-8"),
@@ -742,6 +760,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auto-project":
             action, key, rev = body.get("action"), body.get("id"), body.get("revision")
             store = server.workspace.store
+            if action == "preview":
+                return server.workspace.preview(body.get("ticket"))
+            if action == "confirm":
+                return server.workspace.confirm(body.get("ticket"), body.get("items"), body.get("export", False))
+            if action == "usage":
+                return dict(items=store.usage())
+            if action in ("forget-used", "clear-used"):
+                count = store.forget(key) if action == "forget-used" else store.clear_usage()
+                server.workspace.changed()
+                return dict(removed=count)
             if action == "cancel":
                 return server.workspace.cancel(body.get("ticket"))
             if action == "read":
