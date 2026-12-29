@@ -74,7 +74,7 @@
         ${switchRow('gpuAnalysis',p('GPU 加速分析','GPU acceleration for analysis'),p('自动剪辑和新录像分析优先使用显卡解码，不支持时改用 CPU。导出由下方编码器控制。','Try hardware decoding for Auto Edit and new recordings. Falls back to CPU. Exports use the encoder below.'))}
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.3.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.4.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -155,10 +155,10 @@
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
     const installed=p(
-      '智能剪辑 6.0\n自动剪辑交叉核对 R6 击杀播报、个人得分与录制标记，保留同回合分散击杀。Apex 回溯击倒前连续交战。\n在战斗时间轴点选事件回看和纠错。可在剪辑偏好启用本机纠错学习，分别调整两款游戏的高光评分权重。\n旧录像可勾选「补分析缺失事件」或手动重新分析。',
-      'Smart Editing 6.0\nAuto Edit checks the R6 feed against personal points and recorder markers, retaining separate fights in one round. Apex follows sustained combat back before the first knock.\nSelect events on the battle timeline to replay and correct them. Enable local learning in Cut preferences or adjust highlight weights for each game.\nFor older recordings use Analyze missing events or run analysis again.');
+      '集锦工作室 3.0\n自动剪辑在预览时核对击杀覆盖率，可补回、锁定和分集。工作室同步检查漏剪和重复片段。\n导入本地音乐，选择五种风格之一，将击杀对齐重拍。独立音频工作台支持分轨试听、音量和降噪。\n新增 4:3 拉伸、自定义背景和竖屏 HUD 保护。支持导出队列、版本恢复和本地封面文案。',
+      'Montage Studio 3.0\nCheck kill coverage in Auto Edit, restore missed kills, lock selections and split episodes. Studio rechecks omissions and repeats.\nAlign kills to strong beats in local music with five styles. Audition individual audio tracks, adjust levels and denoise the mic.\nStretch 4:3, add custom backgrounds or protect HUD elements in vertical video. Queue exports, restore earlier versions and save covers locally.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.3.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.4.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

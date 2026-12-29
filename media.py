@@ -283,8 +283,13 @@ def _fit(w, h, ratio, cover=False):
     return max(2, 2 * round(h * ratio / 2)), h
 
 
-def layout_filter(i, ratio, size, fit):
+def layout_filter(i, ratio, size, fit, focus="0.5"):
     """Square-pixel geometry after FFmpeg automatically rotates the source."""
+    if fit == "stretch":
+        return f"scale={size[0]}:{size[1]}:flags=bicubic,setsar=1"
+    if fit in ("image", "hud"):
+        from studio_plus import adapt
+        return adapt(i, ratio, size, fit, focus)
     if fit not in ("blur", "contain", "cover"):
         raise ValueError("画面适配方式无效。")
     w, h = size
@@ -437,6 +442,7 @@ class Media:
         self.images_paused = lambda: False
         self.cache = data_dir / "thumbnails"
         self.posters = data_dir / "posters"
+        self.data_dir = data_dir
         self.exports = data_dir / "exports"
         for folder in (self.cache, self.posters, self.exports):
             folder.mkdir(parents=True, exist_ok=True)
@@ -567,7 +573,7 @@ class Media:
             raise ValueError("响度参数无效。")
         if not Path(clip["path"]).is_file():
             raise FileNotFoundError("找不到原录像，请重新扫描。")
-        if aspect not in ("source", "16:9", "9:16", "4:3") or fit not in ("blur", "cover", "contain"):
+        if aspect not in ("source", "16:9", "9:16", "4:3") or fit not in ("blur", "cover", "contain", "stretch", "hud"):
             raise ValueError("请选择支持的画面比例和适配方式。")
         layout = None if aspect == "source" else (probe_video(clip["path"])[0], aspect, fit)
         tracks = self.tracks(clip) if audio_stream != -1 else []

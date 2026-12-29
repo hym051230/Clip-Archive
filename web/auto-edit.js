@@ -61,7 +61,7 @@
   const today=new Date(),week=new Date();
   week.setDate(today.getDate()-6);
   const form={mode:'single',id:'',period:'7d',game:'all',favorite:false,from:localDay(week),to:localDay(today),
-    duration:60,minutes:'',aspect:'16:9',transition:'cut',analyze:true,export:false,
+    duration:60,minutes:'',aspect:'16:9',fit:'blur',transition:'cut',analyze:true,export:false,
     minKills:'1',feature:'all',damage:'0',customDamage:'',character:'',matchType:'all',sort:'best',excludeUsed:false};
   const durationLimit=()=>form.duration==='custom'?customSeconds(form.minutes):form.duration;
   let catalog=[],index=new Map(),sorted=[],status={},job={},paused=false,safe=false,tab='all',shown=12;
@@ -111,6 +111,10 @@
         ${single?'':smartFilters()}
         <div class="ae-fields">${field('aspect',t('画幅 · 1080p','Format · 1080p'),[['16:9',t('B 站横屏 · 16:9','Landscape · 16:9')],['9:16',t('手机竖屏 · 9:16','Vertical · 9:16')],['4:3',t('经典 · 4:3','Classic · 4:3')],['source',t('原片比例','Source ratio')]])}
           ${field('transition',t('转场','Transition'),[['cut',t('直接切换','Cut')],['fade',t('淡入淡出','Fade')]])}</div>
+        <div class="ae-fields ae-fit">${field('fit',t('画面适配','Framing'),[
+          ['blur',t('模糊背景','Blur background')],['contain',t('完整画面','Fit entire frame')],
+          ['stretch',t('拉伸铺满','Stretch to fill')],['cover',t('居中裁切','Center crop')],
+          ['hud',t('保护 HUD','Protect HUD')]])}</div>
         <div class="ae-limit row"><span id="ae-limit-label">${t('最长时长','Max length')}</span><div class="ae-switch" role="group" aria-labelledby="ae-limit-label">
           ${presets.map(n=>`<button data-limit="${n}" aria-pressed="${form.duration===n}">${n===180?t('3 分钟','3 min'):n+t(' 秒',' sec')}</button>`).join('')}
           <button data-limit="custom" aria-controls="ae-custom" aria-pressed="${form.duration==='custom'}">${t('自定义')}</button></div>
@@ -275,6 +279,10 @@
     }else if(showStatus){
       if(status.state==='cancelled')details.push(t('剪辑任务已取消','Auto Edit canceled'));
       if(status.state==='done')details.push(status.review?t('预览已就绪，尚未创建作品','Review ready. Project not saved yet.'):t('已保存到「我的作品」','Saved to My projects'));
+      if(status.integrity){
+        const {kept,total,missed}=status.integrity;
+        details.push(t('击杀核对 ','Kill coverage ')+kept+'/'+total+(missed?t('，未覆盖 ',', missing ')+missed:''));
+      }
       if(status.failed)details.push(t('分析失败 ','Analysis failed ')+status.failed);
       if(status.deferred)details.push(t('未继续分析 ','Left unanalyzed ')+status.deferred);
       if(status.decoder&&status.total)details.push(decoderName());
@@ -404,6 +412,8 @@
         refresh:()=>perform('preview').catch(handle),
         saved:project=>{
           status={...status,review:false,project:project.id};
+          if(project.episodes)toast(t('已保存 '+project.episodes.length+' 集，可分别编辑并导出。',
+            'Saved '+project.episodes.length+' episodes. Edit and export them individually.'));
           tab='all';shown=12;loaded=-1;
           if(!page.hidden){$('ae-show').value=tab;progress();reload();}
           schedule(80);
@@ -425,7 +435,7 @@
       const duration=durationLimit();
       if(duration===null)return;
       const {mode,id,period,game,favorite,from,to,aspect,transition,analyze}=form;
-      const body={mode,aspect,duration,transition,analyze,export:form.export,preview:action==='preview'};
+      const body={mode,aspect,fit:form.fit,duration,transition,analyze,export:form.export,preview:action==='preview'};
       if(mode==='single')body.id=id;
       else{
         Object.assign(body,{period,game,favorite});

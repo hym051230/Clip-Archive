@@ -174,12 +174,19 @@
             if(blend.width!==w || blend.height!==h) {blend.width=w;blend.height=h;}
             ctx=blend.getContext('2d',{alpha:false});
           }
-          const [fw,fh]=dimensions(video,w,h,model.fit==='cover');
+          const [fw,fh]=model.fit==='stretch'?[w,h]:dimensions(video,w,h,model.fit==='cover');
           if(fw<w-.5 || fh<h-.5) {
             if(model.fit==='blur') {tint('#000');blur(video,true);tint('rgba(0,0,0,.15)');}
+            else if(model.fit==='image'&&window.StudioPlus?.paint(ctx,model.backdrop,w,h)){}
             else tint('#000');
           }
-          ctx.drawImage(video,(w-fw)/2,(h-fh)/2,fw,fh);
+          if(model.fit==='hud'&&w<h&&video.videoWidth>video.videoHeight){
+            const sw=video.videoWidth,sh=video.videoHeight,band=Math.round(w*sh/sw*.265),mid=h-band*2;
+            const dw=mid*sw/sh;
+            ctx.drawImage(video,(w-dw)/2,band,dw,mid);
+            ctx.drawImage(video,0,0,sw,sh*.265,0,0,w,band);
+            ctx.drawImage(video,0,sh*.735,sw,sh*.265,0,h-band,w,band);
+          }else ctx.drawImage(video,(w-fw)/2,(h-fh)/2,fw,fh);
           if(dissolving) {
             ctx=output;
             ctx.globalAlpha=u;
@@ -213,7 +220,11 @@
 
   // Only enable an audible browser stream when it can be tied to the
   // recorder preference. A multi-track mix requires the rendered preview.
-  function gameGain(video,{tracks,selection}) {
+  function gameGain(video,{tracks,selection},override) {
+    if(override){
+      if(override.levels.length!==tracks.length)return null;
+      selection={audio:0,mix:override.levels};
+    }
     let index=selection.audio,gain=1;
     if(index<0 || !tracks.length) return 0;
     if(selection.mix) {
@@ -345,12 +356,18 @@
           .then(r=>{if(!r.ok) throw Error();return r.json();}).catch(()=>null);
         preferences.set(p.id,response);
       }
+      const override=model.audioDesk?.clips[p.id];
+      if(row.override!==override){
+        row.override=override;
+        row.checking=false;
+        row.level=undefined;
+      }
       if(!row.checking && row.media.readyState>=1) {
         row.checking=true;
         preferences.get(p.id).then(info=>{
-          if(pool.get(p.key)!==row) return;
-          row.level=info?gameGain(row.media,info):null;
-        }).catch(()=>{row.level=null;});
+          if(pool.get(p.key)!==row || row.override!==override) return;
+          row.level=info?gameGain(row.media,info,override):null;
+        }).catch(()=>{if(row.override===override)row.level=null;});
       }
       if(row.level===null) warn(tr('无法匹配来源音轨，该段实时预览已静音。请用合成预览核对混音。','Track selection cannot be matched. This segment is muted live. Check the rendered mix.'));
       return (row.level||0)*data*model.gameVolume/10000;
@@ -399,7 +416,8 @@
       if(!length) return;
       if(align(music,(elapsed+(model.musicStart||0))%length,1)) {
         const fade=Math.min(1,(model.duration-at)/4);
-        run(music,model.musicVolume/100*clamp((model.duration-head)/fade));
+        const rise=model.sync?clamp(elapsed/Math.min(.35,(model.duration-at)/8)):1;
+        run(music,model.musicVolume/100*rise*clamp((model.duration-head)/fade));
       }
     }
     function update(now) {
@@ -503,6 +521,9 @@
       if(!model?.parts.length || intent || controller.signal.aborted) return;
       if(head>=model.duration) seek(0);
       intent=true;
+      const desk=model.audioDesk;
+      if(desk&&(desk.duck||desk.level||desk.limit||Object.values(desk.clips).some(c=>c.denoise)))
+        warn(tr('实时预览不含音频处理，请用合成预览核对。','Live preview omits audio processing. Render a preview to check the mix.'));
       fx.prepare(model.effects);
       status('buffering');
       schedule();

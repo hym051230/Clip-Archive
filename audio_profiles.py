@@ -1,7 +1,7 @@
 """Recorder-specific export defaults. Only mode and numbered levels are persisted."""
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 import json
 import os
 from pathlib import Path
@@ -68,6 +68,12 @@ class AudioProfiles:
     def status(self):
         with self.lock:
             return deepcopy(self._values)
+
+    def snapshot(self):
+        # configure swaps the entire mapping. Existing jobs retain the mapping
+        # that was in use when the user confirmed their export.
+        with self.lock:
+            return copy(self)
 
     def configure(self, body):
         """Validate the entire patch before changing any source."""

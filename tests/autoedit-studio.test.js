@@ -174,6 +174,19 @@ test('closing during a trim waits for both server validation and the final save'
   assert.equal($('montage').open,false);
 });
 
+test('dragging a volume slider commits one final revision',async()=>{
+  const {ctx,$,writes}=setup();
+  await ctx.mixAutoProject(project());
+  for(const n of [30,45,55]){
+    $('mixGameVolume').value=String(n);
+    $('mixGameVolume').on_input();
+  }
+  assert.equal(writes.length,0);
+  $('mixGameVolume').on_change();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(writes.length,1);
+});
+
 test('a late failed write cannot replace the status for a newer revision',async()=>{
   const {ctx,$}=setup();
   await ctx.mixAutoProject(project());
@@ -182,9 +195,11 @@ test('a late failed write cannot replace the status for a newer revision',async(
   ctx.autoEditSave=()=>new Promise((_,fail)=>{reject=fail;});
   $('mixGameVolume').value='30';
   $('mixGameVolume').on_input();
+  $('mixGameVolume').on_change();
   ctx.autoEditSave=normal;
   $('mixGameVolume').value='50';
   $('mixGameVolume').on_input();
+  $('mixGameVolume').on_change();
   reject(Error('earlier'));
   await new Promise(resolve=>setImmediate(resolve));
   const [message,retry]=$('mixInspector').bar.children;

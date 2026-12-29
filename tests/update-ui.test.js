@@ -15,18 +15,18 @@ test('release notes are text, not markup, and are replaced after upgrade',()=>{
   info.settings.newer=false;
   refresh();
   assert.match(nodes.releaseText.textContent,/自动剪辑/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.3\.0$/);
-  assert.match(nodes.releaseText.textContent,/智能剪辑 6\.0/);
-  assert.match(nodes.releaseText.textContent,/R6 击杀播报.*个人得分.*录制标记.*Apex/);
-  assert.match(nodes.releaseText.textContent,/战斗时间轴.*纠错学习.*评分权重/);
-  assert.match(nodes.releaseText.textContent,/补分析缺失事件.*重新分析/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.4\.0$/);
+  assert.match(nodes.releaseText.textContent,/集锦工作室 3\.0/);
+  assert.match(nodes.releaseText.textContent,/击杀覆盖率.*补回.*分集/);
+  assert.match(nodes.releaseText.textContent,/重拍.*音频工作台.*分轨试听/);
+  assert.match(nodes.releaseText.textContent,/4:3.*HUD.*导出队列/);
   english();
   assert.match(nodes.releaseText.textContent,/Auto Edit/);
-  assert.match(nodes.releaseText.textContent,/Smart Editing 6\.0/);
-  assert.match(nodes.releaseText.textContent,/R6 feed.*personal points.*recorder markers.*Apex/);
-  assert.match(nodes.releaseText.textContent,/battle timeline.*local learning.*highlight weights/);
-  assert.match(nodes.releaseText.textContent,/Analyze missing events.*analysis again/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.3\.0$/);
+  assert.match(nodes.releaseText.textContent,/Montage Studio 3\.0/);
+  assert.match(nodes.releaseText.textContent,/kill coverage.*restore missed kills.*split episodes/);
+  assert.match(nodes.releaseText.textContent,/strong beats.*audio tracks.*denoise/);
+  assert.match(nodes.releaseText.textContent,/4:3.*HUD.*Queue exports/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.4\.0$/);
 });
 
 function fixture({failSave=false}={}){

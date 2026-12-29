@@ -287,7 +287,7 @@ class MontageTests(unittest.TestCase):
 
     def test_reject_external_sources_and_clean_failed_export(self):
         for option in (dict(music="https://invalid.example/file"), dict(name="../outside"),
-                       dict(gameVolume=150), dict(fit="stretch"), dict(transition="invalid")):
+                       dict(gameVolume=150), dict(fit="invalid"), dict(transition="invalid")):
             with self.subTest(option=option), self.assertRaises(ValueError):
                 self.render([self.first], **option)
         with patch("acceleration.subprocess.Popen", side_effect=OSError), self.assertRaises(OSError):

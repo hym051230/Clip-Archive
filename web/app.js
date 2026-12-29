@@ -822,7 +822,7 @@ function showJob() {
   if (!job.state || dismissed || (mixer && !proxy && job.kind!=='montage' && job.state!=='running')) {
     host.replaceChildren();return;
   }
-  const output=job.state==='running'?`<span>${proxy?t('正在合成','Rendering'):t('正在导出')} ${Math.floor(job.progress*100)}%</span><progress max="1" value="${job.progress}"></progress>`:
+  const output=job.state==='running'?`<span>${proxy?t('正在合成','Rendering'):t('正在导出')} ${Math.floor(job.progress*100)}%${job.eta?' · '+t('剩余约 ','~')+time(job.eta):''}</span><progress max="1" value="${job.progress}"></progress>`:
     job.state==='done' && proxy?`<button class="subtle" data-proxy>${icon('play')}${t('播放上次预览','Play last preview')}</button>`:
     job.state==='done'?`<span>${t('导出完成')} · ${size(job.size)}</span><button class="subtle" data-result>${t('查看文件')} ${icon('external')}</button>`:
       `<span class="error">${esc(t(job.error))}</span>`;
@@ -956,7 +956,7 @@ async function poll() {
     setStatus(info);
     if (client.stale(info)) await window.reloadManagedLibrary();
     else if (finished && !clips.length) draw();
-    schedule(scanning || info.autoEdit?.state==='running' || currentJob.state==='running' || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
+    schedule(scanning || info.autoEdit?.state==='running' || currentJob.state==='running' || info.renderQueue?.items.length || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
       analysisState.state==='running' ? 1600 : 5000);
   } catch(error) {
     lastStatus=null;

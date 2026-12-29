@@ -188,13 +188,25 @@ class Workspace:
             raise ValueError(autoedit._INVALID)
         review = self._current(ticket)
         s = self.server
-        result, feedback = review.confirm(s.archive, s.tracks, items, self._used(review.opts))
-        key = result["sources"][0]["id"]
-        name = s.archive.get(key)["title"] if review.single else ""
-        project = self._create(review.body["mode"], name, result)
+        results, feedback = review.batch(s.archive, s.tracks, items, self._used(review.opts))
+        result = results[0]
+        if len(results) > 1:
+            if export:
+                raise ValueError(autoedit._INVALID)
+            title = "Highlights · " + datetime.now().strftime("%Y-%m-%d %H.%M")
+            sets = self.store.create_many([(f"{title} · {i:02d} of {len(results):02d}", "recent", group)
+                                           for i, group in enumerate(results, 1)])
+            self.changed()
+            project = dict(sets[0], episodes=[p["id"] for p in sets])
+        else:
+            key = result["sources"][0]["id"]
+            name = s.archive.get(key)["title"] if review.single else ""
+            project = self._create(review.body["mode"], name, result)
+        summary = review.audit(results)
         with self.lock:
             self.review = None
-            self.task.update(review=False, project=project["id"], skipped=result["skipped"])
+            self.task.update(review=False, project=project["id"], episodes=len(results), integrity=summary,
+                             skipped=len(review.rows)-sum(len(g["sources"]) for g in results))
         try:
             if not review.single:
                 s.cut_profiles.feedback(feedback)
@@ -250,7 +262,7 @@ class Workspace:
                 self.task.update(phase="saving", progress=.98)
             names = {c["id"]: c["title"] for c in rows}
             project = self._create(body["mode"], names.get(result["sources"][0]["id"]), result)
-            self._update(project=project["id"], skipped=result.get("skipped", 0))
+            self._update(project=project["id"], skipped=result.get("skipped", 0), integrity=plan.audit([result]))
             if export:
                 with s.management.serial():
                     self._try_export(project)

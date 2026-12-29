@@ -26,7 +26,7 @@ _LANES = {
     "effects": (48, {"at", "sound", "volume"}),
 }
 _DEFAULTS = dict(duration=60, aspect="16:9", fit="blur", quality="1080", transition="cut",
-                 transitionMs=350, intro="", watermark="", gameVolume=75, musicVolume=40)
+                 transitionMs=350, audioDesk=None, backdrop=None, intro="", watermark="", gameVolume=75, musicVolume=40)
 
 
 def _json(data):
@@ -204,6 +204,19 @@ class Projects:
                     duration REAL, kills INTEGER, aspect TEXT, parts INTEGER, needsMusic INTEGER,
                     sources TEXT, edit TEXT, output TEXT, stamp TEXT, outputRevision INTEGER);
                 CREATE INDEX IF NOT EXISTS recent_projects ON projects(updated DESC);
+                CREATE TABLE IF NOT EXISTS versions (
+                    id TEXT, revision INTEGER, updated REAL, duration REAL, parts INTEGER,
+                    edit TEXT, sources TEXT, PRIMARY KEY(id,revision));
+                CREATE TRIGGER IF NOT EXISTS versions_save BEFORE UPDATE OF edit ON projects
+                WHEN OLD.edit <> NEW.edit BEGIN
+                    INSERT OR REPLACE INTO versions VALUES (
+                        OLD.id,OLD.revision,OLD.updated,OLD.duration,OLD.parts,OLD.edit,OLD.sources);
+                    DELETE FROM versions WHERE id=OLD.id AND revision NOT IN (
+                        SELECT revision FROM versions WHERE id=OLD.id ORDER BY revision DESC LIMIT 8);
+                END;
+                CREATE TRIGGER IF NOT EXISTS versions_remove AFTER DELETE ON projects BEGIN
+                    DELETE FROM versions WHERE id=OLD.id;
+                END;
                 CREATE TABLE IF NOT EXISTS used_sources (
                     id TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, usedAt REAL NOT NULL,
                     PRIMARY KEY(id, size, mtime)) WITHOUT ROWID;
@@ -253,6 +266,21 @@ class Projects:
             return db.execute("DELETE FROM used_sources").rowcount
 
     def create(self, name, mode, generated):
+        return self.create_many([(name, mode, generated)])[0]
+
+    def create_many(self, episodes):
+        """Validate all drafts before saving a split reel in one transaction."""
+        rows = [self._prepare(name, mode, generated) for name, mode, generated in episodes]
+        with closing(self._connect()) as db, db:
+            for values in rows:
+                db.execute("""INSERT INTO projects
+                    (id,name,mode,revision,created,updated,matched,skipped,duration,kills,aspect,parts,needsMusic,sources,edit)
+                    VALUES (:id,:name,:mode,1,:now,:now,:matched,:skipped,:duration,:kills,:aspect,:parts,
+                            :needsMusic,:sources,:edit)""", values)
+            return [self._read(db, row["id"]) for row in rows]
+
+    @staticmethod
+    def _prepare(name, mode, generated):
         # Only server-generated, already planned timelines reach this method.
         if mode not in ("single", "recent", "background"):
             raise ValueError(_INVALID)
@@ -262,12 +290,7 @@ class Projects:
         values = _fields(edit, sources, generated["duration"], generated["kills"])
         values.update(id=uuid4().hex, name=_name(name), mode=mode, now=now,
                       matched=generated["matched"], skipped=generated["skipped"])
-        with closing(self._connect()) as db, db:
-            db.execute("""INSERT INTO projects
-                (id,name,mode,revision,created,updated,matched,skipped,duration,kills,aspect,parts,needsMusic,sources,edit)
-                VALUES (:id,:name,:mode,1,:now,:now,:matched,:skipped,:duration,:kills,:aspect,:parts,
-                        :needsMusic,:sources,:edit)""", values)
-            return self._read(db, values["id"])
+        return values
 
     @staticmethod
     def _read(db, key):
@@ -287,6 +310,22 @@ class Projects:
 
     def validate(self, project):
         _Selection(self.archive, project["sources"], verify_only=True)
+
+    def versions(self, id, revision, previous=None):
+        _check(id, revision)
+        with closing(self._connect()) as db:
+            if self._read(db, id)["revision"] != revision:
+                raise ValueError(_CONFLICT)
+            if previous is None:
+                return [dict(row) for row in db.execute(
+                    "SELECT revision,updated,duration,parts FROM versions WHERE id=? ORDER BY revision DESC", (id,))]
+            _check(id, previous)
+            row = db.execute("SELECT sources,edit FROM versions WHERE id=? AND revision=?", (id, previous)).fetchone()
+            if not row:
+                raise ValueError(_CONFLICT)
+            sources = json.loads(row["sources"])
+            _Selection(self.archive, sources, verify_only=True)
+            return dict(edit=_timeline(json.loads(row["edit"]), sources), sources=sources)
 
     def save(self, id, revision, edit, sources):
         _check(id, revision)

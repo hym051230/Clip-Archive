@@ -48,11 +48,43 @@ def pulse(samples):
     impulses[beats] = np.sqrt(peaks[beats])
     shape = np.convolve(impulses, np.hanning(9), "same")
     norm = np.dot(shape, shape)
-    scores = [np.dot(shape[:-k], shape[k:])/norm for k in range(32, 102)]
+    # Avoid spinning up a BLAS thread pool for short autocorrelation lags.
+    scores = [np.sum(shape[:-k]*shape[k:])/norm for k in range(32, 102)]
     if max(scores) < .18:
         return None, []
     period = int(np.argmax(scores)) + 32
     return round(60*RATE/STEP/period), [round(float(p*STEP+320)/RATE, 3) for p in beats]
+
+
+def accents(samples, bpm, beats):
+    """Estimate accents and one high-energy passage. Never invent a beat."""
+    if not bpm or not beats:
+        return [], None
+    # Measure transient and surrounding RMS separately. A solitary loud click
+    # may make an accent, but cannot by itself identify the loudest passage.
+    n = len(samples) // STEP
+    frames = samples[:n*STEP].reshape(n, STEP)
+    level = np.sqrt(np.mean(np.square(frames), axis=1))
+    points = np.clip(np.rint(np.array(beats)*RATE/STEP).astype(int), 0, n-1)
+    loudness = np.array([level[max(0, i-3):i+10].max() for i in points])
+    threshold = max(float(np.quantile(loudness, .72)), float(loudness.max())*.35)
+    strong = [t for t, x in zip(beats, loudness) if x >= threshold]
+    width = round(8 * 60/bpm * RATE/STEP)
+    if n < 2*width or len(beats) < 8 or not strong:
+        return strong, None
+    # An eight-beat energy window evaluated with a cumulative sum, bounded
+    # by real song samples. Don't label constant-level test pulses a climax.
+    sums = np.cumsum(np.minimum(level, np.quantile(level, .999)), dtype=float)
+    energy = sums[width:] - sums[:-width]
+    if not energy.max() > max(1e-5, 1.15*np.median(energy)):
+        return strong, None
+    first = int(energy.argmax())
+    a, b = first*STEP/RATE, (first+width)*STEP/RATE
+    candidates = [(x, t) for x, t in zip(loudness, beats) if x >= threshold and a <= t < b]
+    if len(candidates) < 2:
+        return strong, None
+    target = max(candidates, key=lambda pair: (pair[0], -abs(pair[1]-(a+b)/2)))[1]
+    return strong, dict(start=round(a, 3), end=round(b, 3), beat=target)
 
 
 def inspect(path):
@@ -66,7 +98,7 @@ def inspect(path):
                 raise ValueError
         result = subprocess.run([
             imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-protocol_whitelist", "file",
-            "-i", str(path), "-map", "0:a:0", "-vn", "-t", "180", "-ac", "1", "-ar", str(RATE),
+            "-i", str(path), "-map", "0:a:0", "-vn", "-t", "900", "-ac", "1", "-ar", str(RATE),
             "-f", "f32le", "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=50, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True)
         if len(result.stdout) < RATE:
@@ -77,14 +109,23 @@ def inspect(path):
     if not np.isfinite(samples).all():
         raise ValueError("请选取能正常解码且时长至少一秒的本地音频。")
     bpm, beats = pulse(samples)
-    # Reuse the bounded mono decode. Equal-duration bins retain brief transients.
-    bins = min(3600, max(1, round(len(samples)*20/RATE)))
-    edges = np.arange(bins, dtype=np.int64)*len(samples)//bins
-    peaks = np.maximum.reduceat(np.abs(samples), edges)
-    if peaks.max() > 0:
-        peaks /= peaks.max()
+    strong, climax = accents(samples, bpm, beats)
+    # Keep the legacy 20 Hz track waveform at full resolution. The separate
+    # condensed preview spans the entire analyzed section for longer songs.
+    def envelope(signal, bins):
+        edges = np.arange(bins, dtype=np.int64)*len(signal)//bins
+        peaks = np.maximum.reduceat(np.abs(signal), edges)
+        if peaks.max() > 0:
+            peaks /= peaks.max()
+        return [round(float(x), 4) for x in peaks]
+
+    detailed = samples[:180*RATE]
+    peaks = envelope(detailed, max(1, round(len(detailed)*20/RATE)))
     return dict(name=path.name, duration=round(duration, 3), bpm=bpm, beats=beats,
-                peaks=[round(float(x), 4) for x in peaks], peakDuration=round(len(samples)/RATE, 3))
+                accents=strong, climax=climax,
+                overview=envelope(samples, 3600) if len(samples) > len(detailed) else None,
+                analyzed=round(len(samples)/RATE, 3),
+                peaks=peaks, peakDuration=round(len(detailed)/RATE, 3))
 
 
 class Soundtracks:

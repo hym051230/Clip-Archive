@@ -5,6 +5,7 @@ from bisect import bisect_left
 from random import shuffle
 
 import autoedit
+import integrity
 from autoclip import suggestions
 from credits import kill_times
 from cut_profiles import FEATURE_TAGS as FEATURES
@@ -137,10 +138,26 @@ class Review:
 
     def public(self):
         return dict(rows=self.rows, duration=self.limit, mode=self.body["mode"],
-                    maxParts=MAX_PARTS, filters=self.opts)
+                    maxParts=MAX_PARTS, filters=self.opts, integrity=self.audit())
+
+    def audit(self, projects=None):
+        """Count credits across all screened sources, including protected footage."""
+        intervals = {}
+        if projects is None:
+            intervals = {row["id"]: row["styles"][row["style"]] for row in self.rows if row["selected"]}
+        else:
+            for result in projects:
+                for part in result["edit"]["body"]["parts"]:
+                    intervals.setdefault(part["id"], []).append(part)
+        counts = dict(total=0, kept=0, missed=0, repeated=0)
+        for row in self.rows:
+            if row.get("marks"):
+                for key, value in integrity.coverage(row["marks"], intervals.get(row["id"], [])).items():
+                    counts[key] += value
+        return counts
 
     def prepare(self, archive, clips, profiles, used, checkpoint):
-        rejected, ranked = [], []
+        rejected, ranked, reserves, unsafe = [], [], [], []
         rules = {}
         for c, why, analysis in _screened(archive, clips, self.opts, used, checkpoint):
             key, game = c["id"], c["game"]
@@ -164,13 +181,19 @@ class Review:
                 flags["teamFinish"] = True
             parts, count = autoedit.pick(c, marks, cuts, self.limit*60, MAX_PARTS,
                                          single=self.single, first=False)
-            if not parts:
+            if not parts or count < self.opts["minKills"]:
+                # Keep the automatic round filter. An explicit recovery can
+                # still meet the minimum across separate approved encounters.
                 if any(cut.get("preserved") and "map" in cut.get("decisions", []) for cut in cuts):
                     flags["mapProtected"] = True
-                rejected.append(dict(id=key, selected=False, reason="limit" if wipe else "unsafe", **flags))
-                continue
-            if count < self.opts["minKills"]:
-                rejected.append(dict(id=key, selected=False, reason="kills"))
+                recovery = integrity.recover(cuts, marks, game, [])
+                if recovery and integrity.coverage(marks, recovery["complete"])["kept"] >= self.opts["minKills"]:
+                    reserves.append((c, marks, recovery, flags, "kills" if parts else "limit"))
+                elif parts:
+                    rejected.append(dict(id=key, selected=False, reason="kills"))
+                else:
+                    unsafe.append((c, dict(id=key, selected=False, reason="limit" if wipe else "unsafe",
+                                           marks=marks, **flags)))
                 continue
             best = wipe or max(cuts, key=lambda item: (item["kills"], item["rating"]))
             if best.get("killFallback"):
@@ -181,6 +204,9 @@ class Review:
             priority = (count, c.get("damageDelta") or 0, (c.get("rating") or 0)+penalty,
                         bool(c.get("favorite")), c["recordedAt"])
             styles = _styles(parts, marks, game, wipe["protectedRanges"] if wipe else None)
+            recovery = integrity.recover(cuts, marks, game, parts)
+            if recovery:
+                flags["recovery"] = recovery
             ranked.append((priority, c, marks, styles, feedback, penalty, flags))
 
         order = self.opts["sort"]
@@ -210,42 +236,113 @@ class Review:
                 slots -= len(parts)
             hits = [t for t in marks if any(p["start"] <= t < p["end"] for p in parts)]
             row = dict(id=key, selected=selected, reason="" if selected else "limit",
-                       style=style or "auto", styles=styles, kills=len(hits), adjustment=penalty, **flags)
+                       style=style or "auto", styles=styles, kills=len(hits), adjustment=penalty, marks=marks, **flags)
             self.rows.append(row)
             self.eligible[key] = (row, dict(id=key, mtime=c["mtime"], size=c["size"]),
                                   _metadata(c), marks, feedback)
+        for c, marks, recovery, flags, reason in reserves:
+            key = c["id"]
+            identity = c.get("duplicate") or key
+            if identity in seen:
+                rejected.append(dict(id=key, selected=False, reason="duplicate"))
+                continue
+            seen.add(identity)
+            row = dict(id=key, selected=False, reason=reason, marks=marks, recovery=recovery, **flags)
+            rejected.append(row)
+            info = dict(game=c["game"], scene="duel", tags=c.get("tags", []))
+            self.eligible[key] = (row, dict(id=key, mtime=c["mtime"], size=c["size"]),
+                                  _metadata(c), marks, info)
+        for c, row in unsafe:
+            identity = c.get("duplicate") or c["id"]
+            if identity in seen:
+                rejected.append(dict(id=c["id"], selected=False, reason="duplicate"))
+            else:
+                seen.add(identity)
+                rejected.append(row)
         self.rows.extend(rejected)
         return self
 
     def initial(self):
         return [dict(id=row["id"], style=row["style"]) for row in self.rows if row["selected"]]
 
-    def confirm(self, archive, tracks, items, used):
+    def _ranges(self, item):
+        if (not isinstance(item, dict) or item.keys() != {"id", "style"}
+                or not isinstance(item["id"], str) or not isinstance(item["style"], str)
+                or item["id"] not in self.eligible):
+            raise ValueError(STALE)
+        row = self.eligible[item["id"]][0]
+        spans = row.get("styles", {}).get(item["style"]) or row.get("recovery", {}).get(item["style"])
+        if not spans:
+            raise ValueError(STALE)
+        return spans
+
+    def batch(self, archive, tracks, request, used):
+        """Check an explicit time extension or divide a reel at source boundaries."""
+        if isinstance(request, list):
+            result, votes = self.confirm(archive, tracks, request, used)
+            return [result], votes
+        if (not isinstance(request, dict) or request.keys() != {"choices", "duration", "split"}
+                or type(request["duration"]) is not int or request["duration"] not in autoedit.LENGTHS
+                or request["duration"] < self.limit or type(request["split"]) is not bool
+                or not isinstance(request["choices"], list) or not 1 <= len(request["choices"]) <= 720):
+            raise ValueError(autoedit._INVALID)
+        items, limit = request["choices"], request["duration"]
+        if not request["split"]:
+            result, votes = self.confirm(archive, tracks, items, used, limit=limit)
+            return [result], votes
+        if self.single or len(items) < 2:
+            raise ValueError(autoedit._TOO_FEW)
+        groups, keys = [[]], set()
+        span = size = 0
+        for item in items:
+            ranges = self._ranges(item)
+            if item["id"] in keys:
+                raise ValueError(STALE)
+            keys.add(item["id"])
+            length = frames(ranges)
+            if length > limit*60 or len(ranges) > MAX_PARTS:
+                raise ValueError(LIMIT)
+            if span+length > limit*60 or size+len(ranges) > MAX_PARTS:
+                if len(groups) == 20:
+                    raise ValueError(LIMIT)
+                groups.append([])
+                span = size = 0
+            groups[-1].append(item)
+            span += length
+            size += len(ranges)
+        if len(groups) < 2:
+            raise ValueError(autoedit._INVALID)
+        projects = [self.confirm(archive, tracks, episode, used, episode=True, limit=limit)[0]
+                    for episode in groups]
+        return projects, self._votes(keys)
+
+    def _votes(self, keys):
+        return [dict(info, selected=key in keys) for key, (row, _, _, _, info) in self.eligible.items()
+                if row["selected"] or key in keys]
+
+    def confirm(self, archive, tracks, items, used, *, episode=False, limit=None):
+        limit = limit or self.limit
         if not isinstance(items, list) or len(items) > MAX_PARTS:
             raise ValueError(autoedit._INVALID)
         if self.single and len(items) != 1:
             if self.rows[0]["reason"] == "limit":
                 raise ValueError(LIMIT)
             raise ValueError(autoedit._UNSAFE if self.rows[0]["reason"] == "unsafe" else autoedit._NO_KILL)
-        if not self.single and len(items) < 2:
+        if not self.single and not episode and len(items) < 2:
             raise ValueError(autoedit._TOO_FEW)
         parts, stamps, keys = [], [], set()
         for item in items:
-            if (not isinstance(item, dict) or item.keys() != {"id", "style"}
-                    or not isinstance(item["id"], str) or not isinstance(item["style"], str)
-                    or item["id"] in keys or item["id"] not in self.eligible):
-                raise ValueError(STALE)
+            spans = self._ranges(item)
             key = item["id"]
-            row, stamp, *_ = self.eligible[key]
-            spans = row["styles"].get(item["style"])
-            if not spans:
+            if key in keys:
                 raise ValueError(STALE)
+            row, stamp, *_ = self.eligible[key]
             keys.add(key)
             stamps.append(stamp)
             parts.extend(dict(p, id=key, speed=1, volume=100) for p in spans)
             if len(parts) > MAX_PARTS:
                 raise ValueError(LIMIT)
-        if frames(parts) > self.limit*60:
+        if frames(parts) > limit*60:
             raise ValueError(LIMIT)
         library = _Selection(archive, stamps)
         count = 0
@@ -257,12 +354,11 @@ class Review:
             kept = [p for p in parts if p["id"] == key]
             current = kill_times(c, library.analysis(key))
             hits = [t for t in current if any(p["start"] <= t < p["end"] for p in kept)]
-            if not hits or current != marks or len(hits) != row["kills"]:
+            if (not hits or current != marks or len(hits) < self.opts["minKills"]
+                    or integrity.coverage(current, kept)["repeated"]):
                 raise ValueError(STALE)
             count += len(hits)
         # grid_rows returns database order. The reviewed order is authoritative.
         library.rows = {s["id"]: library.rows[s["id"]] for s in stamps}
-        result = autoedit.assemble(library, tracks, self.body, parts, count, len(self.rows))
-        votes = [dict(info, selected=key in keys) for key, (row, _, _, _, info) in self.eligible.items()
-                 if row["selected"] or key in keys]
-        return result, votes
+        result = autoedit.assemble(library, tracks, dict(self.body, duration=limit), parts, count, len(self.rows))
+        return result, [] if episode else self._votes(keys)

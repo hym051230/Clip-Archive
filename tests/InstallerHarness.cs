@@ -7,7 +7,7 @@ using System.Diagnostics;
 
 #if PREVIOUS_LAUNCHER
 [assembly: AssemblyProduct("Clip Archive")]
-[assembly: AssemblyFileVersion("2.2.4.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 static class PreviousLauncher
 {
     static int Main(string[] args)
@@ -123,8 +123,8 @@ sealed class InstallerHarness : Installation
         Require(File.Exists(safe) && (string)shortcut.TargetPath == Entry &&
             (string)shortcut.Arguments == "--safe-mode", "Safe Mode shortcut missing");
         Require(Launcher.Hash(source) == Launcher.Hash(Entry), "wrong executable installed");
-        // The registered 2.2.4 launcher already has a Safe Mode link and inventory.
-        version = "2.2.4";
+        // The registered 2.3.0 launcher already has a Safe Mode link and inventory.
+        version = "2.3.0";
         var prior = Path.Combine(Root, version);
         string previousInventory = Launcher.Hash(Path.Combine(prior, "integrity.tsv"));
         string previousShortcut = Launcher.Hash(safe);
@@ -134,7 +134,7 @@ sealed class InstallerHarness : Installation
         string original = Launcher.Hash(Entry);
         failRegistration = true;
         Blocked(() => Publish(source, true));
-        Require(version == "2.2.4" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
+        Require(version == "2.3.0" && File.Exists(menu) && !HasDesktop && Launcher.Hash(Entry) == original &&
             Launcher.Hash(safe) == previousShortcut && Launcher.Hash(Path.Combine(prior, "integrity.tsv")) == previousInventory &&
             File.Exists(program) && File.Exists(Path.Combine(prior, "installed.txt")) && File.Exists(cache),
             "incomplete rollback");

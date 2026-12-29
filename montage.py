@@ -6,6 +6,10 @@ from datetime import date, datetime, timedelta
 import re
 
 import studio
+import rhythm
+import studio_plus
+from integrity import annotate
+import workbench
 from autoclip import selected_kills, suggestions
 from credits import kill_times
 from montage_render import (MAX_DURATION, MAX_PARTS, SPEEDS, TRANSITIONS, _timeline,
@@ -26,13 +30,15 @@ def _validate(body):
     for key, allowed in {
         "preset": ("custom", "today", "week", "character", "selection"),
         "game": ("all", "apex", "r6"), "duration": LENGTHS,
-        "aspect": ("16:9", "9:16", "source", "4:3"), "fit": ("blur", "contain", "cover"),
+        "aspect": ("16:9", "9:16", "source", "4:3"), "fit": ("blur", "contain", "cover", "stretch", "hud", "image"),
         "quality": ("1080", "720"),
     }.items():
         value = body.get(key, allowed[0])
         if type(value) is not type(allowed[0]) or value not in allowed:
             raise ValueError("请检查合集选项。")
         opts[key] = value
+    if opts["fit"] == "image":
+        opts["backdrop"] = studio_plus.image_key(body.get("backdrop"))
     opts["transition"] = body.get("transition", "cut")
     if opts["transition"] not in TRANSITIONS:
         raise ValueError("不支持的转场。")
@@ -414,7 +420,16 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
         return dict(parts=[], overlays=[], keyframes=[], captions=[], effects=[],
                     matched=len(library), duration=0, synced=0,
                     warning=warning)
-    synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
+    # A one-shot command produces ordinary, fully reviewable ranges and a
+    # soundtrack offset. Exports and subsequent edits never realign silently.
+    if "rhythm" in body:
+        if export or not reviewed:
+            raise ValueError("请检查合集选项。")
+        rhythm_report = rhythm.apply(parts, opts, track, library, analyses, body)
+        synced = rhythm_report["aligned"]
+    else:
+        rhythm_report = None
+        synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
     frames, overlaps, total = _timeline(parts, opts)
     duration = total/60
     if duration > MAX_DURATION:
@@ -423,6 +438,9 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
             (track and (opts["musicStart"] >= track["duration"] or opts["musicAt"] >= duration))):
         raise ValueError("请检查配乐起点和插入位置。")
     opts["overlays"] = _overlays(body.get("overlays", []), clips, total, export)
+    if body.get("audioDesk") is not None:
+        opts["audioDesk"] = workbench.validate(body["audioDesk"],
+                                               {p["id"] for p in parts} if export else None)
     edits = studio.validate(body, total)
     opts.update(edits)
     if export:
@@ -448,8 +466,9 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
         warnings.append("保留实际选段长度，不重复填充。")
     if duration > opts["duration"]:
         warnings.append("手动剪辑超出目标时长，将按实际时长导出。")
+    annotate(parts, library, analyses)
     return dict(parts=parts, overlays=opts["overlays"], duration=duration, synced=synced, matched=len(library),
-                warning=" ".join(warnings), **edits)
+                warning=" ".join(warnings), **({"rhythm": rhythm_report} if rhythm_report else {}), **edits)
 
 
 def produce(media, archive, parts, settings, progress):
@@ -466,14 +485,32 @@ def produce(media, archive, parts, settings, progress):
     # Repeated kills in the same round share a track preference. Muted
     # excerpts must never override another excerpt's choice from this source.
     audio = {}
+    desk = workbench.validate(settings.get("audioDesk"), {p["id"] for p in parts})
+    if desk:
+        # An override bypasses recorder defaults but must still check the
+        # file's current size, modification time and stream count.
+        for key, row in desk["clips"].items():
+            if len(media.export_tracks(sources[key], "custom")) != len(row["levels"]):
+                raise ValueError("录像音轨已变化，请重新打开。")
     for p in parts:
         key = p["id"]
         if not settings["gameVolume"] or not p.get("volume", 100):
             p["audio"], p["mix"] = -1, None
+            continue
+        if desk and key in desk["clips"]:
+            p["audio"], p["mix"], _ = workbench.route(desk["clips"][key])
             continue
         if key not in audio:
             clip = sources[key]
             audio[key] = media.audio_profiles.for_export(media, clip)
         selection = audio[key]
         p["audio"], p["mix"] = selection["audio"], selection["mix"]
+    # Muted or picture-in-picture sources bypass the audio probe. Check
+    # their file versions too, especially after waiting behind a long job.
+    probed = set(audio) | (set(desk["clips"]) if desk else set())
+    for key in keys - probed:
+        media.export_tracks(sources[key], "mute")
+    if settings.get("fit") == "image":
+        folder = getattr(media, "data_dir", media.exports.parent)
+        settings["_background"] = studio_plus.Backgrounds(folder).path(settings["backdrop"])
     return render_montage(media.exports, parts, settings, progress)

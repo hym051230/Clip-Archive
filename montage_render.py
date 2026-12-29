@@ -14,6 +14,7 @@ import av
 
 import acceleration
 import studio
+import workbench
 from media import Media, _command, _fit, _mix_audio, _publish_export, layout_filter, output_size, probe_video
 
 
@@ -94,6 +95,8 @@ class _Part:
     fade_out: int = 0
     mix: list[int] | None = None
     sequence: bool = False
+    focus: str = "0.5"
+    denoise: int | None = None
 
 
 def _inputs(parts, frames, settings, cancel=None):
@@ -108,10 +111,13 @@ def _inputs(parts, frames, settings, cancel=None):
             probes[path] = probe_video(path)
         ratio, tracks = probes[path]
         index = part.get("audio", 0)
+        mix, denoise = part.get("mix"), None
+        desk = settings.get("audioDesk")
+        if desk and part.get("id") in desk["clips"] and settings.get("gameVolume", 100) and part.get("volume", 100):
+            index, mix, denoise = workbench.route(desk["clips"][part["id"]])
         if type(index) is not int or not -1 <= index < max(1, tracks):
             raise ValueError("所选的游戏音轨不存在。")
-        mix = part.get("mix")
-        Media.validate_export(mix, False, index)
+        Media.validate_export(mix, False, index, denoise)
         if mix is not None:
             if len(mix) != tracks:
                 raise ValueError("录像音轨已变化，请重新打开。")
@@ -119,7 +125,7 @@ def _inputs(parts, frames, settings, cancel=None):
                 index = -1
         fade = min(fade_frames, length // 2)
         result.append(_Part(path, part["start"], length, index if tracks else -1, ratio,
-                            transition=styles[i], speed=part.get("speed", 1), mix=mix,
+                            transition=styles[i], speed=part.get("speed", 1), mix=mix, denoise=denoise,
                             volume=_volume(part, "volume", 100), source_seconds=_interval(part),
                             fade_in=fade if i > 0 and styles[i] == "fade" else 0,
                             fade_out=fade if i + 1 < len(parts) and styles[i+1] == "fade" else 0))
@@ -173,13 +179,13 @@ def _sources(graph, parts, size, fit):
         # Retime before reducing high frame rate recordings to the output rate.
         picture = (f"[{i}:v:0]settb=AVTB,setpts=PTS/{part.speed},fps=60:start_time=0,"
                    f"format=yuv420p,tpad=stop_mode=clone:stop_duration=0.5,"
-                   f"{layout_filter(i, part.ratio, size, fit)},fps=60,trim=end_frame={length}")
+                   f"{layout_filter(i, part.ratio, size, fit, part.focus)},fps=60,trim=end_frame={length}")
         samples = length * _SAMPLES
         if part.audio == -1 or not part.volume:
             sound = "anullsrc=r=48000:cl=stereo"
         else:
             if part.mix is not None:
-                _mix_audio(graph, part.mix, source=i, prefix=f"p{i}_")
+                _mix_audio(graph, part.mix, source=i, prefix=f"p{i}_", denoise_track=part.denoise)
                 sound = f"[p{i}_blend]anull"
             else:
                 sound = f"[{i}:a:{part.audio}]aresample=48000:async=1:first_pts=0"
@@ -335,17 +341,20 @@ def _music(command, graph, audio, index, settings, length):
     command += ["-protocol_whitelist", "file", "-stream_loop", "-1",
                 "-t", duration, "-vn", "-i", path]
     fade = min(48000, samples // 4)
+    fade_in = min(16800, samples // 8) if settings.get("sync") else 0
+    intro = f"afade=in:ss=0:ns={fade_in}," if fade_in else ""
     bed = "tailmusic" if delay else "music"
     graph.append(f"{source}aresample=48000,aformat=channel_layouts=stereo,"
                  f"atrim=end_sample={samples},asetpts=N/SR/TB,volume={track},"
-                 f"afade=out:ss={samples-fade}:ns={fade}[{bed}]")
+                 f"{intro}afade=out:ss={samples-fade}:ns={fade}[{bed}]")
     if delay:
         # Stream leading silence instead of allocating a stereo delay line
         # proportional to the insertion point (up to 330 MiB at 15 minutes).
         graph.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={delay},"
                      "aformat=sample_fmts=fltp[prefix]")
         graph.append("[prefix][tailmusic]concat=n=2:v=0:a=1,asettb=1/48000,asetpts=N[music]")
-    graph.append("[level][music]amix=inputs=2:duration=first:normalize=0,"
+    pair = workbench.bed(graph, settings.get("audioDesk"))
+    graph.append(pair + "amix=inputs=2:duration=first:normalize=0,"
                  "alimiter=level=0:limit=0.94:latency=1[master]")
     return "master"
 
@@ -369,12 +378,16 @@ def _block_signature(video, audio):
 def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, final, backend, cancel,
             *, signatures=None, copy_video=False):
     # All sources, including looped local music, have an independent whitelist.
-    command = _command() + ["-progress", "pipe:1", "-filter_complex_threads", "3"]
+    mode = settings.get("performance", "balanced")
+    threads = {"quiet":"1", "balanced":"3", "fast":"5"}.get(mode, "3")
+    command = _command() + ["-progress", "pipe:1", "-filter_complex_threads", threads]
     for i, part in enumerate(parts):
         if i:
             command += ["-protocol_whitelist", "file"]
         seconds = part.source_seconds or part.frames / _FPS
-        command += ["-threads", "2"]
+        command += ["-threads", "1" if mode == "quiet" else "2"]
+        if mode == "quiet" and not part.sequence:
+            command += ["-readrate", "1.25"]
         if part.sequence:
             command += ["-f", "concat", "-safe", "1"]
             if copy_video:
@@ -409,11 +422,12 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         audio = _music(command, graph, audio, index + int(has_effects), settings, length)
         if has_effects:
             audio = studio.mix_effects(graph, audio, index)
+        audio = workbench.master(graph, audio, settings.get("audioDesk"), length * _SAMPLES)
     # Crossfades and limiter latency compensation can leave packet PTS gaps
     # despite the exact sample count. Rebuild a continuous output sample clock.
     graph.append(f"[{audio}]asettb=1/48000,asetpts=N[soundout]")
     # Large keyframe expressions can exceed the Windows command-line limit.
-    if final and (settings["keyframes"] or settings["captions"]):
+    if len(";".join(graph)) > 20000 or (final and (settings["keyframes"] or settings["captions"])):
         (work / "filters.txt").write_text(";".join(graph), encoding="ascii")
         command += ["-filter_complex_script", "filters.txt"]
     else:
@@ -432,6 +446,8 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         quality = 26 if settings.get("preview") else (19 if final or signatures is not None else 16)
         args = command + (["-c:v", "copy"] if copy_video else
                           ["-r", "60", *acceleration.codec(device, quality=quality)])
+        if not copy_video and device == "cpu" and mode in ("quiet", "fast"):
+            args += ["-threads", "2" if mode == "quiet" else "8"]
         # dest is always a private draft path, never a published file.
         acceleration.encode(args + ["-y", str(dest)], length / _FPS, report, cwd=work, cancel=cancel)
         with av.open(str(dest), options={"protocol_whitelist": "file"}) as rendered:
@@ -461,8 +477,9 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     if total > MAX_DURATION * _FPS:
         raise ValueError(f"成片最长为 {MAX_DURATION // 60} 分钟。")
     settings = dict(settings, **studio.validate(settings, total))
+    settings["audioDesk"] = workbench.validate(settings.get("audioDesk"), {p.get("id") for p in parts})
     fit = settings.get("fit", "blur")
-    if fit not in ("contain", "blur", "cover"):
+    if fit not in ("contain", "blur", "cover", "hud", "image", "stretch"):
         raise ValueError("画面适配方式无效。")
     name = settings.get("name", "Clip Archive").strip(" .")
     if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or len(name) > 80:
@@ -482,6 +499,10 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     try:
         with TemporaryDirectory(dir=exports, prefix=".montage-") as tmp:
             work = Path(tmp)
+            import studio_plus
+            from studio_jobs import Blocks
+            cache = Blocks(settings.get("_blocks"))
+            clips = studio_plus.prepare(clips, settings, work, size, cancel)
             sizes = _prepare_text(work, settings, size)
             # Keep every pass (including the last one) within the same decoder
             # and command-line budget. Only overlapping joins need extra passes.
@@ -508,13 +529,20 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                     joins = overlaps[i:i+len(group)-1]
                     path = work / f"block{level}_{i}.mov"
                     weight = share * sum(c.frames for c in group) / stage_frames
-                    backend = _render(work, group, joins, size, fit, settings, {}, path,
-                                      lambda p: progress(start + weight*p), False, backend, cancel,
-                                      signatures=signatures if direct and level == levels - 2 else None)
+                    measures = signatures if direct and level == levels - 2 else None
+                    saved = cache.target(group, joins, size, fit, settings, backend, measures is not None) if not level else None
+                    acceleration.check_cancel(cancel)
+                    length = sum(c.frames for c in group) - sum(joins)
+                    if cache.recover(saved, path, length, measures, _block_signature):
+                        progress(start + weight)
+                    else:
+                        backend = _render(work, group, joins, size, fit, settings, {}, path,
+                                          lambda p: progress(start + weight*p), False, backend, cancel,
+                                          signatures=measures)
+                        cache.remember(saved, path)
                     if level:
                         for block in group:
                             Path(block.path).unlink()
-                    length = sum(c.frames for c in group) - sum(joins)
                     batches.append(_Part(str(path), 0, length, 0, size[0] / size[1],
                                          transition=group[0].transition))
                     start += weight
@@ -553,6 +581,7 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                         report, True, backend, cancel)
         acceleration.check_cancel(cancel)
         output = _publish_export(part, name)
+        cache.done()
         progress(1.)
         return output
     finally:

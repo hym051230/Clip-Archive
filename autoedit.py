@@ -41,9 +41,10 @@ def candidates(archive, body, *, now=None):
     if (not isinstance(body, dict) or body.get("mode") not in ("single", "recent")
             or type(body.get("duration", 60)) is not int or body.get("duration", 60) not in LENGTHS
             or body.get("aspect", "16:9") not in ("16:9", "9:16", "4:3", "source")
+            or body.get("fit", "blur") not in ("blur", "contain", "stretch", "cover", "hud")
             or body.get("transition", "cut") not in ("cut", "fade")):
         raise ValueError(_INVALID)
-    extra = body.keys() - {"mode", "duration", "aspect", "transition"}
+    extra = body.keys() - {"mode", "duration", "aspect", "transition", "fit"}
     if body["mode"] == "single":
         key = body.get("id")
         if extra != {"id"} or not isinstance(key, str) or not re.fullmatch("[a-f0-9]{24}", key):
@@ -156,7 +157,7 @@ def assemble(selected, tracks, body, parts, kills, matched):
     limit = body.get("duration", 60)
     draft = dict(preset="selection", ids=list(selected.rows), parts=parts, overlays=[],
                  keyframes=[], captions=[], effects=[], duration=limit, aspect=body.get("aspect", "16:9"),
-                 fit="blur", quality="1080", transition=body.get("transition", "cut"), transitionMs=350,
+                 fit=body.get("fit", "blur"), quality="1080", transition=body.get("transition", "cut"), transitionMs=350,
                  intro="", watermark="", gameVolume=100, musicVolume=40)
     review = plan_montage(selected, tracks, draft)
     stamps = [{field: clip[field] for field in ("id", "size", "mtime")} for clip in selected.clips()]

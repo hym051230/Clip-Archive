@@ -14,7 +14,7 @@ from tools import build_windows
 
 
 ROOT = build_windows.ROOT
-PREVIOUS = "2.2.4"
+PREVIOUS = "2.3.0"
 CSC = Path(os.environ.get("WINDIR", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 

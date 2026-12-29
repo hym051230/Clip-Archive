@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v2.3.0</title>
+<title>Clip Archive · 高光库 v2.4.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/scoring.css">
@@ -41,6 +41,14 @@
 <script defer src="/tracks.js"></script>
 <script defer src="/live.js"></script>
 <script defer src="/layers.js"></script>
+<script defer src="/studio-plus.js"></script>
+<link rel="stylesheet" href="/studio-plus.css">
+<script defer src="/integrity.js"></script>
+<link rel="stylesheet" href="/integrity.css">
+<script defer src="/rhythm.js"></script>
+<link rel="stylesheet" href="/rhythm.css">
+<script defer src="/workbench.js"></script>
+<link rel="stylesheet" href="/workbench.css">
 <script defer src="/montage.js"></script>
 <script defer src="/scoring.js"></script>
 <script defer src="/settings.js"></script>
@@ -87,7 +95,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.3.0　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.4.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -200,7 +208,7 @@
 <dialog id="manager" aria-label="智能管理"></dialog>
 <dialog id="montage" aria-labelledby="mixTitle">
   <div class="dialog-head">
-    <i data-icon="film"></i><b id="mixTitle">集锦工作室 2.0</b>
+    <i data-icon="film"></i><b id="mixTitle">集锦工作室 3.0</b>
     <span id="mixSummary"></span>
     <button id="mixUndo" class="subtle" disabled>撤销</button>
     <button id="mixRedo" class="subtle" disabled>重做</button>
@@ -270,10 +278,11 @@
         <legend>画面与包装</legend>
         <div class="mix-two">
           <label>画幅<select id="mixAspect"><option>16:9</option><option>9:16</option><option>4:3</option><option value="source">首段原比例</option></select></label>
-          <label>适配方式<select id="mixFit"><option value="blur">等比 · 模糊背景</option><option value="contain">等比 · 黑边</option><option value="cover">居中裁剪</option></select></label>
+          <label>适配方式<select id="mixFit"><option value="blur">等比 · 模糊背景</option><option value="contain">等比 · 黑边</option><option value="cover">居中裁剪</option><option value="stretch">拉伸铺满</option><option value="hud">HUD 保护</option><option value="image">自定义背景</option></select></label>
           <label>清晰度<select id="mixQuality"><option value="1080">1080p</option><option value="720">720p</option></select></label>
           <label>转场时长<select id="mixTransitionMs"><option>150</option><option>250</option><option selected>350</option><option>500</option><option>750</option><option>1000</option></select></label>
         </div>
+        <div id="mixFraming"></div>
         <label>全局转场<select id="mixTransition"></select></label>
         <div id="mixTemplates"></div>
         <label>片头标题<input id="mixIntro" maxlength="48" placeholder="填写后添加 2 秒片头"></label>
@@ -287,12 +296,12 @@
         </div>
         <div class="row"><label class="mix-check"><input type="checkbox" id="mixSync" disabled>自动踩点</label><div class="spacer"></div><span id="mixBeat"></span></div>
         <div class="mix-two" id="mixTiming" hidden>
-          <label>配乐起点（秒）<input id="mixMusicStart" type="number" min="0" step="0.01" value="0"></label>
+          <label>配乐起点（秒）<input id="mixMusicStart" type="number" min="0" step="0.0001" value="0"></label>
           <label>插入位置（秒）<input id="mixMusicAt" type="number" min="0" step="0.01" value="0"></label>
         </div>
         <label class="mix-volume">原声<input type="range" id="mixGameVolume" min="0" max="100" value="80"><output id="mixGameValue" for="mixGameVolume">80%</output></label>
         <label class="mix-volume">配乐<input type="range" id="mixMusicVolume" min="0" max="100" value="30" disabled><output id="mixMusicValue" for="mixMusicVolume">30%</output></label>
-        <p>自动踩点在重新选段时生效。配乐播放到末尾后从头循环。</p>
+        <div id="mixRhythm"></div>
         <p>仅使用你拥有或已获授权的本地音乐。配乐只在本机处理。</p>
       </fieldset>
     </section>
@@ -438,7 +447,7 @@
         <h2>导出到本机</h2>
         <div class="mix-two export-frame">
           <label>导出画幅<select id="clipAspect"><option value="source">原始比例</option><option>16:9</option><option>9:16</option><option>4:3</option></select></label>
-          <label>适配方式<select id="clipFit" disabled><option value="blur">模糊背景</option><option value="contain">保留黑边</option><option value="cover">居中裁剪</option></select></label>
+          <label>适配方式<select id="clipFit" disabled><option value="blur">模糊背景</option><option value="contain">保留黑边</option><option value="cover">居中裁剪</option><option value="stretch">拉伸铺满</option><option value="hud">HUD 保护</option></select></label>
         </div>
         <div class="pair">
           <label>音频<select id="audio"><option value="0">默认音轨</option></select></label>

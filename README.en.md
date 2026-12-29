@@ -8,7 +8,18 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v2.3.0 stable** · [Smart Editing 6.0](#smart-editing-60) · [Ranked and unranked Apex edits](#ranked-and-unranked-apex-edits) · [Three-tier Apex editing](#three-tier-apex-editing) · [GPU acceleration](#gpu-acceleration) · [Smart Editing 5.0](#smart-editing-50) · [Auto Edit](#auto-edit-and-my-projects) · [Batch removal](#removing-originals-by-filter) · [Desktop workspace 2.0](#desktop-workspace-20) · [Kill-based highlights](#kill-based-highlights) · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v2.4.0 stable** · [Montage Studio 3.0](#montage-studio-30) · [Smart Editing 6.0](#smart-editing-60) · [Ranked and unranked Apex edits](#ranked-and-unranked-apex-edits) · [Three-tier Apex editing](#three-tier-apex-editing) · [GPU acceleration](#gpu-acceleration) · [Smart Editing 5.0](#smart-editing-50) · [Auto Edit](#auto-edit-and-my-projects) · [Batch removal](#removing-originals-by-filter) · [Desktop workspace 2.0](#desktop-workspace-20) · [Kill-based highlights](#kill-based-highlights) · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+
+### Montage Studio 3.0
+
+**Check the kills before adding music.** Suppose an R6 recording opens with a single kill and ends with a double. If the review shows 2/3, jump to the missed time in the source and choose **Restore missing**. Keep both fights and trim the wait between them.
+
+1. **Auto Edit review** counts confirmed, kept, missed and repeated kills by source time. Lock important cuts or compress gaps. If the timeline is too long, extend the budget or split it into separate projects at recording boundaries. Each episode supports 15 minutes and 180 cuts, with up to 20 episodes per batch. Open and export or queue each episode separately. Restore skips manual exclusions and unsafe ranges.
+2. **Studio audit** covers recordings still on the main track. Review coverage after trimming, retiming or duplicating a cut. Replays never increase coverage. The audit compares confirmed event markers against the timeline. If a kill has no marker, correct it in the original battle timeline first.
+3. **Sound → Smart beat sync** reads a local track you have permission to use. Inspect beats, accents and the high-energy section. Pick Competitive, Montage, Cinematic, Funny or Minimal, then choose **Apply style and sync**. The editor favors strong beats for key kills and can slow short highlights to 0.75× or 0.5×. Undo is available. Unclear rhythm, a tight budget or timed layers such as captions can restrict adjustments. No music account is required.
+4. **Framing** can follow the first 4:3 recording or pad it with bars, blur, a local picture or a built-in theme. Stretch fills the canvas and changes proportions. In 9:16, **HUD protection** retains full-width strips at the top and bottom and enlarges the fight between them. The render follows motion near the reticle within a limited range. Pixels lost before import cannot be recovered.
+5. **Sound → Audio workbench** shows per-track waveforms with short auditions, solo, mute, 0–150% levels, mic denoising and local presets by recorder and track count. All cuts of a recording share its mix. Optional leveling, peak limiting and music ducking apply during rendering. Any source activity, including gunfire, can trigger ducking. Voices already mixed into game audio cannot be isolated. Source playback uses the default track. Use a **rendered preview** to check the full mix, transitions and vertical framing.
+6. **Delivery and recovery** let you pick a frame, edit a byline and chapters, and save a JPG cover and TXT description in Exports. Nothing is posted automatically. Auto Edit projects keep up to eight previous revisions. Reconnect music after reopening. Choose Quiet, Balanced or Performance and queue up to 12 waiting projects. No new queued item starts during gameplay. Closing the app clears waiting items. On retry, exports with more than five cuts can reuse valid, completed render blocks.
 
 ### Smart Editing 6.0
 
@@ -138,7 +149,7 @@ Times follow the finished montage, including the intro and transition overlaps, 
 
 v1.1.2 fixes a Windows issue that could leave Clip Archive off-screen after minimizing to the system tray. Double-click the desktop shortcut or tray icon to bring back the running window. It keeps its previous size, position and maximized state. If the previous position is off-screen, Clip Archive brings the window back into view.
 
-**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v2.3.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v2.3.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
+**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v2.4.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v2.4.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
 
 ### Audio preferences
 
@@ -185,17 +196,17 @@ Open **Settings & updates → Cut preferences**, or use **Cut preferences** in t
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v2.3.0-windows-x64.exe` under **Assets** on the [v2.3.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v2.3.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v2.3.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v2.4.0-windows-x64.exe` under **Assets** on the [v2.4.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v2.4.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v2.4.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Review detected folders and click **Import selected**. To add other paths later, open **Folders** and choose **Save and scan** after adding them. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v2.0.0, v2.1.0, v2.1.1, v2.2.0, v2.2.1, v2.2.2, v2.2.3 or v2.2.4?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v2.0.0, v2.1.0, v2.1.1, v2.2.0, v2.2.1, v2.2.2, v2.2.3, v2.2.4 or v2.3.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v2.3.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v2.4.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -387,7 +398,7 @@ Placement times on V2 and A2 count from the start of the reel, including the opt
 
 Choose a global transition template, framing, optional title and watermark. You can override the incoming transition on any individual segment. Cuts and fades leave the reel length unchanged. Crossfade, wipe left, slide right, circle open, dip to black and dip to white overlap adjacent segments by 150–1,000 ms, with a default of 350 ms. Each overlap is capped at half the shorter segment and reduces the total running time.
 
-Select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file you have permission to use and share. Music starts at the chosen source position, then loops from the beginning of the file. Waveform and beat analysis cover the first 180 seconds of the file. Enable **Sync cuts to beats** and choose **Sources → Regenerate** to align cuts or transition midpoints with nearby beats. The editor skips adjustments if the rhythm is unclear or a change would alter a segment's kill count. Export preserves the times you edited.
+Select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file you have permission to use and share. Music starts at the chosen source position, then loops from the beginning of the file. Beat analysis and the overview cover the first 15 minutes. The detailed waveform covers the first 180 seconds. Enable **Sync cuts to beats** and choose **Sources → Regenerate** to align cuts or transition midpoints with nearby beats. The editor skips adjustments if the rhythm is unclear or a change would alter a segment's kill count. Export preserves the times you edited.
 
 ### Preview and export
 
@@ -395,7 +406,7 @@ Select a local WAV, MP3, OGG, Opus, M4A, AAC or FLAC file you have permission to
 2. Choose **Render preview** to check speed, overlays, transitions, zoom, captions and the audio mix together. The studio creates a low-resolution MP4 in a local temporary directory outside the exports folder. Render again after making changes.
 3. **Export montage** renders from the original files at 720p or 1080p, using 60 fps H.264 video and AAC audio. Keep the recordings and soundtrack in place until it finishes. Montages have no Discord size cap. Check the file size and listen for voices in the game audio before sharing.
 
-You can use a 16:9, 9:16 or 4:3 canvas, or match the first segment. A blurred background or black bars preserve the whole image. A center crop fills the canvas and can cut off HUD elements.
+You can use a 16:9, 9:16 or 4:3 canvas, or match the first segment. A blurred background or black bars preserve the whole image. Stretch and HUD protection are also available, with custom backgrounds in Studio. A center crop fills the canvas and can cut off HUD elements.
 
 ## Analyze and correct tags
 
@@ -506,7 +517,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v2.3.0`. Attach the matching `Clip-Archive-v2.3.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v2.4.0`. Attach the matching `Clip-Archive-v2.4.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 

@@ -116,6 +116,7 @@
   });
   function showPane(id) {
     controls?.stop();
+    if(id!=='mixSound')desk?.stop();
     cancelTest();
     for(const button of all('#mixSettings [data-pane]')) {
       const visible=button.dataset.pane===id;
@@ -124,6 +125,8 @@
     }
     $('mixSettings').scrollTop=0;
     if(id==='mixInspector')inspect();
+    if(id==='mixSound')desk?.refresh();
+    if(id==='mixVisuals')plus?.sync();
     if(id==='mixLayers'){
       if(ready && !live)enableLive();
       refreshLayers();
@@ -169,6 +172,35 @@
   let ready=false, planning=false, importing=false, exporting=false;
   let projectSession=null, studioActive=false;
   let current=-1, continuous=false, sourceRatio=0;
+  const desk=window.StudioWorkbench?.mount({
+    current:()=>({parts,current,head}),lookup:clipById,
+    pause:()=>stopPreview(),
+    change:()=>{
+      if(!ready||planning||!saved)return;
+      history.push(saved);if(history.length>55)history.shift();
+      redo=[];saved=snapshot();persist();updateActions();
+      if(live&&!testing)live.load(liveModel());
+    }
+  });
+  window.clipRhythm?.mount(rhythm=>plan(true,0,null,true,rhythm));
+  const plus=window.StudioPlus?.mount({
+    model:()=>({parts,duration,lookup:clipById,options:options(),project:projectSession?.project,head}),
+    replan:()=>{if(ready&&!planning)plan(true);},
+    enqueue:()=>render(false,true),
+    restore:async previous=>{
+      if(planning||!projectSession||!previous)return;
+      const session=projectSession;
+      if(session.pending&&!await session.pending)return;
+      const {id,revision}=session.project;
+      const old=await api('auto-project',{action:'revision',id,revision,previous});
+      if(session!==projectSession||revision!==session.project.revision||!validSources(old.edit,old.sources))throw Error(sourceError());
+      const initial=session.project.sources;
+      session.project.sources=old.sources;
+      try{await recoverDraft(old.edit,'mixVisuals');persist();}
+      catch(e){session.project.sources=initial;throw e;}
+    },
+    draw:()=>{sizeFrame();if(live)live.load(liveModel());}
+  });
   const options=()=>{
     const mode=preset();
     const manualMode=mode==='manual', selection=manualMode || mode==='filtered';
@@ -182,6 +214,7 @@
       favorite:$('mixFavorite').checked,
       ids:selection?(manualMode?manual:filtered):[],
       duration:secondsLimit, aspect:value('mixAspect'), fit:value('mixFit'),
+      backdrop:plus?.key(),audioDesk:desk?.value(),
       quality:value('mixQuality'), transition:value('mixTransition'),
       intro:value('mixIntro').trim(), watermark:value('mixWatermark').trim(),
       music:music?.token||'', sync:!!music && $('mixSync').checked,
@@ -191,6 +224,9 @@
   function updateActions() {
     const locked=planning || invalidLimit();
     const enabled=ready && parts.length>0 && !locked && !importing && !exporting;
+    window.clipRhythm?.lock(!enabled);
+    plus?.lock(!enabled);
+    if($('audioWorkbench'))$('audioWorkbench').inert=locked||importing||exporting;
     $('mixExport').dataset.ready=String(enabled);
     $('mixTracks').inert=inspector.inert=$('mixLayers').inert=locked;
     $('mixAdd').disabled=!enabled || overlays.length>=6;
@@ -242,6 +278,8 @@
       restore(saved);showJob();return;
     }
     saved=null;history=[];redo=[];sheet=readLayers();
+    if(value('mixFit')==='image')$('mixFit').value='blur';
+    desk?.restore();plus?.restore();
     filtered=rows.map(c=>c.id);
     manual=manual.filter(id=>library.has(id));
     if (!$('mixFrom').value) {
@@ -344,6 +382,7 @@
     bar.remove();
     ({saved,history,redo,filtered,manual,music,pendingMusic,secondsLimit,hasIntro}=parked);
     for(const [id,val] of Object.entries(parked.fields)) $(id).value=val;
+    desk?.restore(saved?.audioDesk);plus?.restore(saved?.backdrop);
     for(const type of ['Game','Music']) $('mix'+type+'Value').textContent=value('mix'+type+'Volume')+'%';
     $('mixFavorite').checked=parked.favorite;
     $('mixSync').checked=parked.sync;
@@ -356,6 +395,7 @@
   // focus to the close button. Finish that validation before dismissing.
   function deferClose(e){
     if(!projectSession || projectSession.loading)return;
+    if(delayedSave)persist();
     if(!planning && !projectSession.saving && projectSession.retry.hidden)return;
     e.preventDefault();e.stopPropagation();
     if(planning || projectSession.saving)projectSession.closeRequested=true;
@@ -365,6 +405,7 @@
   dialog.addEventListener('click',e=>{if(e.target.closest('[data-close]'))deferClose(e);});
   dialog.onclose=()=>{
     studioActive=false;
+    desk?.stop();
     controls?.stop();
     useLive=false;
     if(projectSession)leaveProject();
@@ -406,6 +447,7 @@
       return {id,size,mtime};
     });
     return {parts:copyItems(parts),overlays:copyItems(overlays),...readLayers(sheet),duration,selection:{...selection},head,
+      audioDesk:desk?.value(),backdrop:plus?.key(),
       fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),music,pendingMusic,manual,secondsLimit,sources,
       sync:$('mixSync').checked,favorite:$('mixFavorite').checked,matched};
   }
@@ -415,6 +457,7 @@
     selection={...s.selection};head=s.head;music=s.music;manual=s.manual;secondsLimit=s.secondsLimit;
     pendingMusic=s.pendingMusic;
     for(const [id,val] of Object.entries(s.fields)) $(id).value=val;
+    desk?.restore(s.audioDesk);plus?.restore(s.backdrop);
     for(const type of ['Game','Music']) $('mix'+type+'Value').textContent=value('mix'+type+'Volume')+'%';
     $('mixFavorite').checked=s.favorite;
     $('mixSync').checked=s.sync;
@@ -429,7 +472,9 @@
     summary();
     if(!planning) refreshEditor();
   }
+  let delayedSave;
   function persist() {
+    clearTimeout(delayedSave);delayedSave=null;
     if(!saved?.parts.length) return;
     saved.head=head;
     const edit=studioDraft(saved);
@@ -485,6 +530,7 @@
       music=null;pendingMusic=relink;manual=body.ids;secondsLimit=body.duration;
       selection={lane:'main',index:0};
       const item=snapshot();
+      item.audioDesk=body.audioDesk;item.backdrop=body.backdrop;
       Object.assign(item.fields,{
         mixPreset:'manual',mixGame:'all',mixCharacter:'',mixTransition:body.transition,
         mixTransitionMs:body.transitionMs,mixIntro:body.intro,mixWatermark:body.watermark,
@@ -508,8 +554,9 @@
     $('mixScope').textContent=t(`匹配 ${num(matched)} 条`,`${num(matched)} matched`);
     $('mixSummary').textContent=parts.length?
       `${segmentLabel(parts.length)} · ${duration.toFixed(2)} / ${secondsLimit} ${t('秒')}`:t('未选出片段');
+    window.clipIntegrity?.studio(parts,(i,at)=>{selection={lane:'main',index:i};seekHead(at);});
   }
-  function plan(keep=false,delay=0,focus=null,remember=true) {
+  function plan(keep=false,delay=0,focus=null,remember=true,rhythm=null) {
     if(invalidLimit()){
       showPane('mixSources');
       $('mixMinutes').focus();
@@ -532,6 +579,7 @@
     updateActions();
     timer=setTimeout(async()=>{
       const body=options();
+      if(rhythm)body.rhythm=rhythm;
       if(keep && parts.length) body.parts=compact(parts);
       const problem=validate(body);
       try {
@@ -540,6 +588,7 @@
         if(seq!==request || !dialog.open) return;
         if(projectSession && !result.parts.length)throw Error(t(result.warning)||t('未选出片段'));
         parts=result.parts;overlays=result.overlays;sheet=readLayers(result);
+        window.clipRhythm?.applied(result.rhythm);if(result.rhythm)templates();
         duration=result.duration;
         ready=parts.length>0;
         if(!keep) head=parts[0]?.offset||0;
@@ -579,6 +628,8 @@
       music,selection,time:head,transition});
   }
   function refreshEditor() {
+    if(!$('mixSound').hidden)desk?.refresh();
+    plus?.sync();
     sourceRatio=ratios.get(parts[0]?.id)||0;
     stopPreview(true);
     $('mixPlaceholder').querySelector('strong').textContent=t('暂时没有选段');
@@ -799,7 +850,8 @@
     frame.style.width=width+'px';
     frame.style.height=width/ratio+'px';
     const fit=value('mixFit');
-    video.style.objectFit=fit==='cover'?'cover':'contain';
+    video.style.objectFit=fit==='cover'?'cover':fit==='stretch'?'fill':'contain';
+    frame.style.background=fit==='image'&&plus?.key()?`center / cover url("/studio-bg/${plus.key()}")`:'';
     backdrop.hidden=fit!=='blur';
     $('mixMark').textContent=value('mixWatermark').trim();
     $('mixMark').style.fontSize=Math.max(9,width*.021)+'px';
@@ -839,6 +891,7 @@
     const seq=++previewGeneration;
     const part=parts[i], src='/video/'+encodeURIComponent(part.id);
     current=i;
+    if(!$('mixSound').hidden)desk?.refresh();
     finished=false;
     continuous=chain;
     if(at==null) {head=part.offset;tracks.seek(head);}
@@ -974,14 +1027,20 @@
   $('mixSync').onchange=()=>{if(saved) saved.sync=$('mixSync').checked;};
   // These controls don't change cut boundaries and need no server round trip.
   for(const id of ['mixFit','mixAspect','mixQuality','mixWatermark','mixIntro','mixGameVolume','mixMusicVolume','mixSync']) {
-    $(id).addEventListener($(id).tagName==='SELECT' || id==='mixSync'?'change':'input',()=>{
+    const direct=$(id).tagName==='SELECT'||id==='mixSync';
+    if(!direct)$(id).addEventListener('change',()=>{if(delayedSave)persist();});
+    $(id).addEventListener(direct?'change':'input',()=>{
       if(!ready || planning || !saved) return;
+      if(id==='mixFit'&&value('mixFit')==='image'&&!plus?.key())return;
       if(id!=='mixSync') saved.fields[id]=value(id);
-      if(live && id!=='mixSync') {
+      if(live) {
         clearTimeout(liveTimer);
         liveTimer=setTimeout(()=>{if(live&&!testing)live.load(liveModel());},80);
       }
-      persist();
+      if(projectSession&&!direct){
+        clearTimeout(delayedSave);
+        delayedSave=setTimeout(persist,450);
+      }else persist();
     });
   }
 
@@ -1083,6 +1142,7 @@
   }
 
   function musicInfo() {
+    window.clipRhythm?.music(music);
     const track=music?.name||(pendingMusic?t('重新选择草稿配乐','Reconnect draft music'):t('选择本地配乐'));
     const button=$('mixMusic');
     button.querySelector('span').textContent=importing?t('读取音乐与节拍…'):track;
@@ -1130,10 +1190,11 @@
     };
   }
 
-  async function render(proxy) {
-    if(!ready || !parts.length || planning || importing || exporting || invalidLimit() || currentJob.state==='running') return;
+  async function render(proxy,enqueue=false) {
+    if(!ready || !parts.length || planning || importing || exporting || invalidLimit() || (!enqueue&&currentJob.state==='running')) return;
     const session=projectSession;
-    if(session && pendingMusic){
+    if(delayedSave)persist();
+    if(pendingMusic){
       showPane('mixSound');
       $('mixMusic').focus();
       return notice(t('请先重新选择本地配乐，或点 × 移除配乐。','Reconnect your local music or choose × to remove it.'),true);
@@ -1148,6 +1209,7 @@
     updateActions();
     try {
       const body={...options(),parts:compact(parts)};
+      body.performance=plus?.performance();
       if(session && !proxy){
         const serial=session.serial;
         if(session.pending && !await session.pending)return;
@@ -1155,6 +1217,10 @@
         if(!validSources(studioDraft(saved),saved.sources))throw Error(sourceError());
         body.autoProject=session.project.id;
         body.autoRevision=session.project.revision;
+      }
+      if(enqueue){
+        const queue=await api('studio-queue',{action:'add',edit:body});
+        plus?.queued(queue);schedule(200);return;
       }
       currentJob=await api(proxy?'montage-preview':'montage',body);
       renderId=proxy?currentJob.id:'';

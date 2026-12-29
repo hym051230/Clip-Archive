@@ -47,8 +47,15 @@
   })[k]||'';
   const excludedReason=row=>row.mapProtected?
     t('交火时打开了地图，已保留原片并跳过自动截取。','Map opened during combat. Original kept intact and auto-cut skipped.'):
+    row.manual?reason('removed'):
+    row.reason==='kills'&&row.recovery?t('单回合未达门槛，可跨回合补齐','Combine rounds to meet the minimum'):
     reason(row.reason||'removed');
-  const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
+  const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast'),
+    complete:t('完整','All cuts'),packed:t('去空隙','No gaps')})[k];
+  const selectStyle=(row,key)=>{
+    if(window.clipIntegrity)window.clipIntegrity.choose(row,key);
+    else row.style=key;
+  };
   // Only the original ranked-only review format guaranteed three personal RP credits.
   const legacyWipe=row=>!row.feedMode&&!row.teamFinish&&
     (row.kills==null||row.kills>=3*row.verifiedWipes);
@@ -98,11 +105,12 @@
 
   function show({modal,data,ticket,index,send,poster,header,saved,exportNow,refresh}){
     if(cached?.ticket!==ticket){
-      const rows=data.rows.map(row=>({...row}));
+      const rows=data.rows.map(row=>window.clipIntegrity?.init(row)||{...row});
       cached={ticket,rows,picked:rows.filter(r=>r.selected),exportNow};
     }
     const {rows,picked}=cached, byId=new Map(rows.map(r=>[r.id,r]));
     const single=data.mode==='single';
+    const ceiling=()=>cached.duration||data.duration;
     const canInspect=row=>row.styles||(['zero','unsafe','limit','kills'].includes(row.reason)&&index.has(row.id));
     let current=picked[0]||rows.find(r=>r.styles)||rows.find(canInspect),tab=picked.length?'picked':'rest',
         limit=pageSize,busy=false,drag='',run=0,loop=0,conversion=0;
@@ -122,6 +130,7 @@
           <small>${t('按原片选段预览。切换重剪风格会保留击杀，转场和混音可在工作室预览。','Source ranges only. Recutting retains kills. Preview transitions and audio mixing in Studio.')}</small>
         </div>
         <div class="rv-queue">
+          <button id="rv-integrity" hidden></button>
           <div class="rv-tabs row"><div class="ae-switch"><button id="rv-picked"></button><button id="rv-rest"></button></div>
             <span class="spacer"></span><button id="rv-reset" class="subtle">${t('恢复推荐','Reset picks')}</button></div>
           <div class="row rv-meta"><small id="rv-help"></small>
@@ -136,6 +145,15 @@
       </div>`;
     const list=$('rv-list'),video=$('rv-video'),note=$('rv-note');
     let chart=null,loadedClip=null,sourceSeek=null;
+    const audit=window.clipIntegrity?.controls({
+      rows,picked,data,cache:cached,index,
+      rebuild(){render();watch(current||picked[0]);},
+      jump(row,t){
+        changeTab(row.selected?'picked':'rest');
+        watch(row);sourceSeek?.(Math.max(0,t-2),t+2);
+      }
+    });
+    if(audit)$('rv-integrity').hidden=false;
     function invalidate(){
       if(!cached||cached.ticket!==ticket)return;
       cached.dirty=true;
@@ -282,7 +300,7 @@
         c?.game==='apex'&&c.damageDelta!=null?'+'+c.damageDelta+t(' 伤害',' damage'):'',
         ...tags.slice(0,4).map(k=>t(k))].filter(Boolean).join(' · ');
       if(!current.styles)return;
-      $('rv-styles').innerHTML=Object.keys(current.styles).map(s=>`<button data-style="${s}" aria-pressed="${s===current.style}">${styleName(s)}</button>`).join('');
+      $('rv-styles').innerHTML=Object.keys(current.styles).map(s=>`<button ${current.locked?'disabled':''} data-style="${s}" aria-pressed="${s===current.style}">${styleName(s)}</button>`).join('');
       $('rv-ranges').innerHTML=ranges(current).map((p,i)=>`<button data-piece="${i}" aria-pressed="${!i}">${clock(p.start)} – ${clock(p.end)}</button>`).join('');
     }
     function render(){
@@ -293,7 +311,7 @@
       $('rv-rest').setAttribute('aria-pressed',String(!chosen));
       $('rv-help').textContent=chosen?t('拖动排序，取消选择不会删除原片。','Drag to reorder. Deselecting keeps the original.'):
         t('取消部分选择后可补入其他候选。','Make room to include other candidates.');
-      const matches=single?[]:fit(picked,other,data);
+      const matches=single?[]:fit(picked,other,{...data,duration:ceiling()});
       $('rv-fit').hidden=!matches.length;
       if(matches.length){
         const n=matches.length,shorter=matches.some(({row,style})=>style!==row.style);
@@ -301,12 +319,12 @@
       }
       list.innerHTML=pool.slice(0,limit).map((row,i)=>{
         const c=index.get(row.id),selectable=!!row.styles,checked=row.selected;
-        const badge=planLabel(row);
+        const badge=[row.locked?t('已锁定','Locked'):'',planLabel(row)].filter(Boolean).join(' · ');
         const label=sourceLabel(c),meta=[c&&gameName(c),modeName(row.feedMode||c?.matchType),c?.character,
           selectable?row.kills+'K':null,selectable?clock(frames(row)/60):null,
           row.adjustment<0?t('偏好降权','Lower priority'):null].filter(Boolean);
         return `<div class="rv-row ${row===current?'current':''}" data-row="${row.id}" draggable="${checked}">
-          <input aria-label="${esc(label)}" type="checkbox" ${checked?'checked':''} ${selectable?'':'disabled'}>
+          <input aria-label="${esc(label)}" type="checkbox" ${checked?'checked':''} ${selectable&&!row.locked?'':'disabled'}>
           <button class="rv-clip" data-view ${canInspect(row)?'':'disabled'}>${poster(c)}
             <span><b title="${esc(label)}">${checked?String(i+1).padStart(2,'0')+'　':''}${esc(label)}</b>
             <small>${esc(meta.join(' · '))}</small>
@@ -318,12 +336,18 @@
       }).join('')||`<p>${chosen?t('可从「未入选」添加候选。','Add candidates from Excluded.'):t('没有未入选素材','No exclusions')}</p>`;
       if(pool.length>limit)list.insertAdjacentHTML('beforeend',`<button class="outline" id="rv-more">${t('加载更多','Load more')}</button>`);
       const sum=totals(picked);
-      const invalid=sum.frames>data.duration*60||sum.parts>data.maxParts;
+      const series=audit?.update()||0;
+      const invalid=!series&&(sum.frames>ceiling()*60||sum.parts>data.maxParts);
       const few=picked.length<(single?1:2);
       $('rv-summary').textContent=[picked.length+t(' 条录像',picked.length===1?' recording':' recordings'),segmentLabel(sum.parts),killLabel(sum.kills),
-        clock(sum.frames/60)+' / '+clock(data.duration)].join('  ·  ');
+        clock(sum.frames/60)+' / '+clock(ceiling())].join('  ·  ');
+      $('rv-meter').max=ceiling()*60;
       $('rv-meter').value=sum.frames;
-      $('rv-alert').textContent=invalid?t('超出时长或 180 段上限，请精简选段。','Over time or 180 segments. Shorten the selection.'):
+      $('rv-confirm').textContent=series?t('保存 '+series+' 集','Save '+series+' episodes'):t('确认生成','Create project');
+      $('rv-export').disabled=!!series;
+      $('rv-export').checked=!series&&cached.exportNow;
+      $('rv-alert').textContent=series?t('分集保存为独立工程，请分别导出。','Separate projects. Export each individually.'):
+        invalid?t('超出上限，请点「击杀核对」压缩空隙、延长时长或分集。','Over budget. Open Kill coverage to compress gaps, extend or split.'):
         few?(single?t('请选择一条录像。','Choose one recording.'):t('合集至少需要两条不同录像。','Select at least two recordings.')):'';
       $('rv-confirm').disabled=busy||few||invalid;
       $('rv-play').disabled=!picked.length;
@@ -334,17 +358,18 @@
     $('rv-reset').onclick=()=>{
       const original=new Map(data.rows.map(row=>[row.id,row]));
       picked.length=0;
+      cached.duration=data.duration;cached.split=false;
       for(const row of rows){
         const base=original.get(row.id);
-        row.selected=base.selected;row.style=base.style;
+        Object.assign(row,window.clipIntegrity?.init(base)||base,{manual:false,locked:false});
         if(row.selected)picked.push(row);
       }
       changeTab('picked');watch(picked[0]||rows.find(r=>r.styles));
     };
     $('rv-fit').onclick=()=>{
-      const matches=fit(picked,rest(),data);
+      const matches=fit(picked,rest(),{...data,duration:ceiling()});
       for(const {row,style} of matches){
-        row.selected=true;row.style=style;picked.push(row);
+        row.selected=true;row.manual=false;selectStyle(row,style);picked.push(row);
       }
       changeTab('picked');watch(matches[0]?.row||picked[0]);
     };
@@ -352,7 +377,7 @@
     $('rv-one').onclick=()=>watch(current,true);
     $('rv-styles').onclick=e=>{
       const style=e.target.closest('button')?.dataset.style;
-      if(style){current.style=style;render();watch(current,true);}
+      if(style&&!current.locked){selectStyle(current,style);render();watch(current,true);}
     };
     $('rv-ranges').onclick=e=>{
       const i=e.target.closest('button')?.dataset.piece;
@@ -361,7 +386,7 @@
     list.onchange=e=>{
       if(!e.target.matches('input'))return;
       const row=byId.get(e.target.closest('[data-row]').dataset.row);
-      row.selected=e.target.checked;
+      row.selected=e.target.checked;row.manual=!row.selected;
       if(row.selected)picked.push(row);else picked.splice(picked.indexOf(row),1);
       render();watch(row.selected?row:picked[0]||row);
     };
@@ -402,7 +427,10 @@
       modal.querySelector('.rv-main').inert=true;
       $('rv-confirm').disabled=true;
       try{
-        const project=await send({action:'confirm',ticket,items:request(picked),export:cached.exportNow});
+        const choices=request(picked);
+        const items=cached.split||ceiling()!==data.duration?
+          {choices,duration:ceiling(),split:!!cached.split}:choices;
+        const project=await send({action:'confirm',ticket,items,export:!cached.split&&cached.exportNow});
         cached=null;
         if(modal.open&&modal.contains(list))modal.close();
         saved(project);

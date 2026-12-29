@@ -40,6 +40,8 @@ from cut_profiles import CutProfiles, padding, corrected_padding_profile
 from diagnostics import save_diagnostics
 from updater import version_key
 import timeline
+import studio_plus
+from studio_jobs import RenderQueue
 import battle_score
 import credits
 import audition
@@ -49,7 +51,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 PORT = 17877
 
 
@@ -113,6 +115,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, data_dir: Path, port: int = PORT):
         self.archive = Archive(data_dir)
         self.media = Media(data_dir)
+        self.backgrounds = studio_plus.Backgrounds(data_dir)
         self.recorders = self.media.recorders
         self.discovery = Discovery(data_dir)
         self.watcher = Watcher(self)
@@ -147,6 +150,7 @@ class Server(ThreadingHTTPServer):
         self.upgrade_channel = False
         self.closing = threading.Event()
         self.workspace = Workspace(self, data_dir)
+        self.renders = RenderQueue(self)
         self.removal = Removal(self.archive, self.workspace.store)
         self.automation.on_export = self.workspace.record_background
         self.last_access = time.monotonic()
@@ -174,10 +178,11 @@ class Server(ThreadingHTTPServer):
                     "welcome": self.onboarding, "safeMode": self.safe_mode, "watching": self.watcher.count,
                     "newFolders": len(self.watcher.candidates),
                     "autoEdit": self.workspace.status(),
+                    "renderQueue": self.renders.status(),
                     "revision": self.revision, "epoch": self.epoch, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
                     "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
-                    "upgradeBusy": bool(self.scanning or self.workspace.active() or self.management.busy or self.management.search.active()
+                    "upgradeBusy": bool(self.renders.pending or self.scanning or self.workspace.active() or self.management.busy or self.management.search.active()
                                         or self.discovery.status()["state"] == "running"
                                         or self.job.get("state") == "running" or analysis["state"] == "running"
                                         or self.media.playback_busy() or self.automation.current or automation["gamePaused"]
@@ -376,7 +381,10 @@ class Server(ThreadingHTTPServer):
                              kwargs={"sources": [clip]}, daemon=False).start()
             return self.job.copy()
 
-    def montage(self, body, *, preview=False):
+    def montage(self, body, *, preview=False, profiles=None):
+        performance = body.get("performance", "balanced")
+        if performance not in ("quiet", "balanced", "fast"):
+            raise ValueError("请检查导出任务。")
         project = None
         if not preview and "autoProject" in body:
             project = self.workspace.store.get(body["autoProject"])
@@ -397,6 +405,9 @@ class Server(ThreadingHTTPServer):
                 body.update(music=token, musicAt=offsets["at"], musicStart=offsets["start"],
                             sync=offsets["sync"])
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
+        settings["performance"] = performance
+        if not preview and len(parts) > 5:
+            settings["_blocks"] = self.media.data_dir / "render-blocks"
         sources = None
         if not preview:
             if project:
@@ -413,7 +424,8 @@ class Server(ThreadingHTTPServer):
         with self.lock:
             if self.job.get("state") == "running":
                 raise ValueError("已有导出任务运行中。")
-            media = self.media
+            media = copy(self.media)
+            media.audio_profiles = profiles or self.audio_profiles.snapshot()
             kind = "preview" if preview else "montage"
             if preview:
                 # Keep just one temporary proxy outside the user's export folder.
@@ -421,17 +433,16 @@ class Server(ThreadingHTTPServer):
                     self.preview_dir.cleanup()
                 self.preview_dir = TemporaryDirectory(prefix="clip-preview-", ignore_cleanup_errors=True)
                 self.preview_file = None
-                media = copy(media)
                 media.exports = Path(self.preview_dir.name)
                 settings.update(preview=True, name="Preview")
             self.job = dict(id=uuid4().hex if preview else kind, kind=kind,
                             title="合成预览" if preview else "高光合集", state="running", progress=0)
             if project:
                 self.job.update(project=project["id"], projectRevision=project["revision"], title=project["name"])
-                def on_encoder(backend):
-                    with self.lock:
-                        self.job["encoder"] = backend
-                settings["_onEncoder"] = on_encoder
+            def on_encoder(backend):
+                with self.lock:
+                    self.job["encoder"] = backend
+            settings["_onEncoder"] = on_encoder
             threading.Thread(target=self._run_export, args=(produce, media, self.archive, parts, settings),
                              kwargs={"sources": sources}, daemon=False).start()
             return self.job.copy()
@@ -482,9 +493,13 @@ class Server(ThreadingHTTPServer):
         return path
 
     def _run_export(self, action, *args, sources=None):
+        begin = time.monotonic()
         def progress(value):
             with self.lock:
                 self.job["progress"] = value
+                elapsed = time.monotonic() - begin
+                if elapsed > 2 and .02 < value < 1:
+                    self.job["eta"] = round(elapsed * (1-value) / value)
         try:
             path = action(*args, progress)
             if self.job.get("project"):
@@ -507,11 +522,13 @@ class Server(ThreadingHTTPServer):
                     self.job["url"] = "/preview/" + self.job["id"]
                 else:
                     self.job["path"] = str(path)
+                self.renders.complete(self.job)
         except Exception as exc:
             logging.exception("Export failed")
             message = str(exc) if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError)) else ""
             with self.lock:
                 self.job.update(state="error", error=message or "导出失败，请检查源文件及可用空间。")
+                self.renders.complete(self.job)
         finally:
             self.last_access = time.monotonic()
 
@@ -627,6 +644,14 @@ class Handler(BaseHTTPRequestHandler):
                   "/audio-profiles.css": ("audio-profiles.css", "text/css; charset=utf-8"),
                   "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
                   "/manage.css": ("manage.css", "text/css; charset=utf-8"),
+                  "/studio-plus.js": ("studio-plus.js", "application/javascript; charset=utf-8"),
+                  "/studio-plus.css": ("studio-plus.css", "text/css; charset=utf-8"),
+                  "/integrity.js": ("integrity.js", "application/javascript; charset=utf-8"),
+                  "/integrity.css": ("integrity.css", "text/css; charset=utf-8"),
+                  "/rhythm.js": ("rhythm.js", "application/javascript; charset=utf-8"),
+                  "/rhythm.css": ("rhythm.css", "text/css; charset=utf-8"),
+                  "/workbench.js": ("workbench.js", "application/javascript; charset=utf-8"),
+                  "/workbench.css": ("workbench.css", "text/css; charset=utf-8"),
                   "/montage.js": ("montage.js", "application/javascript; charset=utf-8"),
                   "/live.js": ("live.js", "application/javascript; charset=utf-8"),
                   "/layers.js": ("layers.js", "application/javascript; charset=utf-8"),
@@ -653,6 +678,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in static:
             file, mime = static[path]
             return self.send_file(STATIC / file, mime)
+        background = re.fullmatch(r"/studio-bg/([0-9a-f]{64})", path)
+        if background:
+            return self.send_file(server.backgrounds.path(background[1]), "image/jpeg")
         music = re.fullmatch(r"/studio-music/([0-9a-f]{32})", path)
         if music:
             try:
@@ -771,6 +799,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auto-project":
             action, key, rev = body.get("action"), body.get("id"), body.get("revision")
             store = server.workspace.store
+            if action == "versions":
+                return store.versions(key, rev)
+            if action == "revision":
+                return store.versions(key, rev, body.get("previous"))
             if action == "preview":
                 return server.workspace.preview(body.get("ticket"))
             if action == "confirm":
@@ -879,6 +911,12 @@ class Handler(BaseHTTPRequestHandler):
             if not server.automation.status()["gamePaused"]:
                 server.preferences.probe()
             return server.status()
+        if path == "/api/studio-background":
+            return server.backgrounds.store(body)
+        if path == "/api/studio-cover":
+            return server.backgrounds.cover(body, server.media.exports)
+        if path == "/api/studio-queue":
+            return server.renders.action(body)
         if path == "/api/music":
             if body:
                 raise ValueError("请在本地文件选择器中选择音乐。")
@@ -998,7 +1036,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请求长度无效。")
                 return self.send_json(self.server.management.action(path, data))
             limit = 1048576 if path in ("/api/montage-plan", "/api/montage", "/api/montage-preview",
-                                        "/api/events", "/api/queue", "/api/similarity") else 65536
+                                        "/api/events", "/api/queue", "/api/studio-background", "/api/studio-queue",
+                                        "/api/studio-cover", "/api/auto-project", "/api/similarity") else 65536
             if path == "/api/report":
                 limit = 4 * 1024 * 1024
             if not 0 < length <= limit:
@@ -1006,7 +1045,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("请求体无效。")
-            if path in ("/api/auto-edit", "/api/auto-project",
+            if path in ("/api/auto-edit", "/api/auto-project", "/api/studio-queue",
                         "/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
                         "/api/export", "/api/report", "/api/updates", "/api/download-update",

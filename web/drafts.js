@@ -24,7 +24,7 @@
     const {ranges,aspect,fit,limit,audio,normalize,mix,sourceFps}=edit;
     if(edit.denoiseTrack!=null && !integer(edit.denoiseTrack,0,11)) return null;
     if(!Array.isArray(ranges) || !ranges.length || ranges.length>16 ||
-       !['source','16:9','9:16','4:3'].includes(aspect) || !['blur','contain','cover'].includes(fit) ||
+       !['source','16:9','9:16','4:3'].includes(aspect) || !['blur','contain','cover','hud','stretch'].includes(fit) ||
        ![10,25,50,100,500].includes(limit) || !(audio===null || integer(audio,-1,255)) ||
        typeof normalize!=='boolean' || typeof sourceFps!=='boolean' ||
        !(mix===null || (Array.isArray(mix) && mix.length>=1 && mix.length<=12 &&
@@ -54,6 +54,22 @@
       transitionMs:+f.mixTransitionMs,intro:text(f.mixIntro,48),watermark:text(f.mixWatermark,32),
       gameVolume:+f.mixGameVolume,musicVolume:+f.mixMusicVolume
     };
+    if(f.mixFit==='image'&&/^[0-9a-f]{64}$/.test(s.backdrop)) body.backdrop=s.backdrop;
+    else if(f.mixFit==='image') body.fit='contain';
+    if(s.audioDesk!=null){
+      const {duck,level,limit,clips}=s.audioDesk;
+      if(![duck,level,limit].every(v=>typeof v==='boolean')||!clips||
+        typeof clips!=='object'||Array.isArray(clips))return null;
+      const safe={};
+      for(const key of body.ids){
+        if(!Object.hasOwn(clips,key))continue;
+        const {levels,mic,denoise}=clips[key]||{};
+        if(!Array.isArray(levels)||!integer(levels.length,1,12)||!levels.every(n=>integer(n,0,150))||
+          !integer(mic,-1,levels.length-1)||typeof denoise!=='boolean'||(denoise&&mic<0))return null;
+        safe[key]={levels:[...levels],mic,denoise};
+      }
+      body.audioDesk={clips:safe,duck,level,limit};
+    }
     // Drafts can be edited outside this app. Copy only the compositor's
     // numeric fields and user-facing text, never runtime handles or paths.
     for(const [lane,max,fields] of [
@@ -86,8 +102,8 @@
   }
   function reviewStudio({body:b,head,music}) {
     // Rebuild the same allowlist, ignoring extra options in a modified draft.
-    return studioDraft({parts:b.parts,overlays:b.overlays,keyframes:b.keyframes,captions:b.captions,effects:b.effects,
-      head,secondsLimit:b.duration,pendingMusic:music,
+    return studioDraft({backdrop:b.backdrop,parts:b.parts,overlays:b.overlays,keyframes:b.keyframes,captions:b.captions,effects:b.effects,
+      head,secondsLimit:b.duration,pendingMusic:music,audioDesk:b.audioDesk,
       fields:{mixAspect:b.aspect,mixFit:b.fit,mixQuality:b.quality,mixTransition:b.transition,
         mixTransitionMs:b.transitionMs,mixIntro:b.intro,mixWatermark:b.watermark,
         mixGameVolume:b.gameVolume,mixMusicVolume:b.musicVolume}});

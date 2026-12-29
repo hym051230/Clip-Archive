@@ -45,6 +45,7 @@
   }
 
   const panel=document.createElement('details');
+  window.decodeClipPCM=decode;
   panel.id='audition';
   panel.hidden=true;
   panel.innerHTML='<summary><span></span><small></small></summary>'+
