@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  magic:'M4 17l10-10 3 3L7 20H4ZM11 10l3 3M6 2v6M3 5h6M19 14v6m-3-3h6M19 2v4m-2-2h4',
   rail:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1M9 3v18',
   command:'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V9',
   checklist:'M9 6h12M9 12h12M9 18h12M2 6l1.5 1.5L6 4M2 12l1.5 1.5L6 10M2 18l1.5 1.5L6 16',
@@ -79,7 +81,7 @@ const sections = {all:'全部高光',favorite:'我的收藏',vision:'画面补�
 const recorders=['Medal','Outplayed','NVIDIA'];
 sections.pending='待确认标签';
 sections.weekly='每周最佳高光';
-const fields = ['game','source','map','character','rank','kills'];
+const fields = ['game','source','map','character','rank','kills','lengthFilter','bytesFilter'];
 const rankTiers = ['新秀','青铜','白银','黄金','铂金','钻石','大师','猎杀者'];
 // The filter groups all divisions. The editor and search keep the full rank.
 const rankText = c => c.game==='apex' ? (c.rank||'') : '';
@@ -108,7 +110,7 @@ const imageUrl = (c,kind) => `/${kind}/${c.id}?v=${c.mtime}`;
 function updateSidebar() {
   all('[data-nav]').forEach(b => {
     const key = b.dataset.nav;
-    b.classList.toggle('current', key === section);
+    b.classList.toggle('current', key === section && $('autoPage').hidden);
     const items=clips.filter(c => matchesSection(c,key));
     b.querySelector('small').textContent = num(key==='weekly'?pickCount(weeklyPicks(items)):items.length);
   });
@@ -279,6 +281,10 @@ function draw() {
     if (insightIds && !insightIds.has(c.id)) return false;
     if (!matchesSection(c,section)) return false;
     if (filters.some(([k,value])=>{
+      if (k==='kills' && value==='none') return !c.analyzed || c.clipKills!==0;
+      if (k==='lengthFilter') return !c.duration || (value.startsWith('short') ?
+        c.duration>=Number(value.slice(5)) : c.duration<=Number(value.slice(4)));
+      if (k==='bytesFilter') return c.size<=Number(value)*1000000;
       if (k==='kills') return value==='unknown' ? c.kills!=null : c.kills==null || c.kills<Number(value);
       if (k==='rank') return c.game!=='apex' || (value==='__empty__' ? !!rankText(c) : tier(c)!==value);
       return value!==c[k];
@@ -301,6 +307,8 @@ function draw() {
   filteredClips=weekly?entries.flatMap(([,items])=>items):entries;
   $('cleanDuplicates').hidden=section!=='duplicate';
   $('montageFiltered').disabled=!filteredClips.length;
+  $('removeFiltered').disabled=revision<0||!filteredClips.length;
+  $('removeFiltered').querySelector('small').textContent=num(filteredClips.length);
   const perPage=weekly?8:pageSize;
   const pages = Math.max(1,Math.ceil(entries.length/perPage));
   page = Math.max(1,Math.min(page,pages));
@@ -356,6 +364,7 @@ function refreshView() {
   draw();
 }
 function navigate(key, selection=null) {
+  window.autoWorkspace?.close();
   window.clipHub?.close();
   insightIds=selection;
   $('hubReturn').hidden=!selection;
@@ -921,7 +930,7 @@ async function poll() {
     setStatus(info);
     if (client.stale(info)) await window.reloadManagedLibrary();
     else if (finished && !clips.length) draw();
-    schedule(scanning || currentJob.state==='running' || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
+    schedule(scanning || info.autoEdit?.state==='running' || currentJob.state==='running' || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
       analysisState.state==='running' ? 1600 : 5000);
   } catch(error) {
     lastStatus=null;

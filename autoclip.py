@@ -275,6 +275,45 @@ class AnalysisQueue:
                         done=self.batch.get("done", 0), total=self.batch.get("total", 0),
                         eta=self.estimate.seconds(remaining, active, progress) if busy else None)
 
+    def discard_sources(self, ids):
+        """Drop every queued analysis pass for recycled sources during maintenance."""
+        ids = frozenset(ids)
+        with self.lock:
+            pending = [key for key, item in self.jobs.items() if item["id"] in ids]
+            failed = [key for key, item in self.failures.items() if item["id"] in ids]
+            if pending or failed:
+                batch = self.batch.copy()
+                if batch:
+                    # Pending work is removed, not counted as successfully analysed.
+                    batch["total"] = max(batch["done"], batch["total"] - len(pending))
+                    batch["failed"] = max(0, batch["failed"] - len(failed))
+                    if pending and len(pending) == len(self.jobs):
+                        batch = {}
+                self.store.save(batch, remove=pending + failed)
+                self.batch = batch
+                for key in pending:
+                    del self.jobs[key]
+                for key in failed:
+                    del self.failures[key]
+                if self.state.get("batch"):
+                    if batch:
+                        self.state.update(total=batch["total"], failed=batch["failed"])
+                    else:
+                        self.state = {"state": "idle"}
+            if self.priority in ids:
+                self.priority = None
+                self.state["priority"] = None
+            if self.state.get("failedId") in ids:
+                self.state.pop("failedId")
+                self.state["error"] = ""
+            if self.state.get("last") in ids:
+                self.state["last"] = None
+            if self.state.get("id") in ids:
+                if self.state.get("batch"):
+                    self.state.update(id=None, title="", progress=0)
+                else:
+                    self.state = {"state": "idle"}
+
     def control(self, action, ticket=None):
         with self.lock:
             if action == "pause" and self.batch:

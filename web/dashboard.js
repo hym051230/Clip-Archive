@@ -256,6 +256,7 @@
     }
   }
   function show(year,back=false){
+    window.autoWorkspace?.close();
     if(hub.hidden&&!back)scroll=0;
     annual=year;
     entry.classList.add('current');

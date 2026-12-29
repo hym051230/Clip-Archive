@@ -88,7 +88,12 @@ header #railToggle{margin-left:-7px}
 #cards article .clip-peek{right:78px}
 #cards article .clip-pick{right:111px;border-radius:7px}
 #cards.grid article .clip-pick{left:10px;top:42px;right:auto}
-#viewActions{grid-column:1/-1;flex-basis:100%;border-top:1px solid var(--line);padding-top:6px}
+#viewActions{grid-column:1/-1;flex-basis:100%;border-top:1px solid var(--line);padding-top:6px;flex-wrap:wrap}
+.remove-control:hover,.subtle.remove-control{color:#ff9393}
+#removeFiltered small{font-size:12px}
+@media(min-width:1201px){#filters label{flex-basis:20%}}
+@media(max-width:1200px) and (min-width:701px){#filters{grid-template-columns:repeat(4,minmax(0,1fr))}#filters #reset{grid-column:auto;grid-row:auto}}
+@media(max-width:600px){#removePicks{font-size:0;padding:0;gap:0}#viewActions{gap:2px}}
 #viewDialog{width:min(500px,94vw)}
 #viewForm{display:flex;align-items:flex-end;gap:12px;margin:18px 22px 0}
 #viewForm label{min-width:0;flex:1}

@@ -26,6 +26,8 @@
       }};
   }
   const criteria=['game','source','map','character','rank','kills'];
+  const extraFilters={lengthFilter:['short15','short60','long180','long600'],bytesFilter:['100','500','1000','5000']};
+  const allCriteria=[...criteria,...Object.keys(extraFilters)];
   function cleanView(row){
     if(!row || typeof row.name!=='string' || !row.name.trim() || row.name.length>36 ||
        !['all','apex','r6','weekly','favorite','duplicate','vision','pending','Medal','Outplayed','NVIDIA'].includes(row.section) ||
@@ -35,9 +37,15 @@
        criteria.some(k=>typeof row.fields?.[k]!=='string'||row.fields[k].length>240))return null;
     if(!['','apex','r6'].includes(row.fields.game) ||
        !['','Medal','Outplayed','NVIDIA','本地'].includes(row.fields.source) ||
-       !['','1','2','3','4','5','unknown'].includes(row.fields.kills))return null;
+       !['','1','2','3','4','5','unknown','none'].includes(row.fields.kills))return null;
+    const fields=Object.fromEntries(criteria.map(k=>[k,row.fields[k]]));
+    for(const [key,choices] of Object.entries(extraFilters)){
+      if(!row.fields[key])continue;
+      if(!choices.includes(row.fields[key]))return null;
+      fields[key]=row.fields[key];
+    }
     return {name:row.name.trim(),section:row.section,query:row.query,sort:row.sort,
-      tags:[...new Set(row.tags)],fields:Object.fromEntries(criteria.map(k=>[k,row.fields[k]]))};
+      tags:[...new Set(row.tags)],fields};
   }
   if(typeof module==='object'){module.exports={picks,same,cleanView};return;}
 
@@ -90,6 +98,7 @@
     const n=shelf.items.size;
     $('chosen').textContent=n?t('已选 '+n+' / 24',n+' / 24 selected'):t('选择片段 · Shift 连选','Choose clips · Shift for a range');
     $('clearPicks').hidden=!n;
+    $('removePicks').hidden=!n;
     $('sendSelection').disabled=!n;
     strip.replaceChildren();
     for(const id of shelf.items.keys()){
@@ -114,6 +123,25 @@
   $('pickMode').onclick=()=>{if(picking)finish();else{picking=true;paint();}};
   $('pickEnd').onclick=finish;
   $('clearPicks').onclick=()=>{shelf.clear();paint();};
+  $('removeFiltered').onclick=()=>window.reviewRemoval(filteredClips.slice());
+  $('removePicks').onclick=()=>window.reviewRemoval([...shelf.items.values()].filter(s=>same(s,index.get(s.id))).map(s=>index.get(s.id)));
+  window.removalApplied=result=>{
+    for(const id of result.deleted||[])shelf.remove(id);
+    if(!shelf.items.size)picking=false;
+    paint();
+  };
+  $('removeOriginal').onclick=()=>{
+    const c=active;
+    if(!c)return;
+    $('editor').close();
+    window.reviewRemoval([c]);
+  };
+  $('quickRemove').onclick=()=>{
+    const c=quick;
+    if(!c)return;
+    view.close();
+    window.reviewRemoval([c]);
+  };
   $('sendSelection').onclick=()=>{
     const rows=[...shelf.items.keys()].map(id=>index.get(id)).filter(Boolean);
     if(rows.length) window.mixHandpicked(rows);
@@ -198,7 +226,7 @@
     if(e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.repeat||document.querySelector('dialog[open]')||
        e.target.closest('input,select,textarea,[contenteditable=true]'))return;
     if(e.key==='/'){
-      e.preventDefault();window.clipHub?.close();$('query').select();return;
+      e.preventDefault();window.autoWorkspace?.close();window.clipHub?.close();$('query').select();return;
     }
     if($('libraryPage').hidden)return;
     if(e.key==='Escape'&&picking){e.preventDefault();finish();return;}
@@ -244,8 +272,8 @@
     $('sort').value=v.sort;
     $('game').value=v.fields.game;
     choices();
-    for(const k of criteria){
-      const control=$(k), value=v.fields[k];
+    for(const k of allCriteria){
+      const control=$(k), value=v.fields[k]||'';
       if(control.disabled)continue;
       if(value && ![...control.options].some(o=>o.value===value))control.add(new Option(value,value));
       control.value=value;
@@ -263,7 +291,9 @@
       open.className='view-item';
       const title=document.createElement('b'),detail=document.createElement('small');
       title.textContent=v.name;
-      detail.textContent=[t(sections[v.section]),v.query,...Object.values(v.fields).filter(x=>x && x!==v.section),...v.tags].filter(Boolean).join(' · ');
+      const labels=Object.entries(v.fields).filter(([,x])=>x && x!==v.section).map(([k,x])=>
+        [...$(k).options].find(o=>o.value===x)?.textContent||x);
+      detail.textContent=[t(sections[v.section]),v.query,...labels,...v.tags].filter(Boolean).join(' · ');
       open.append(title,detail);open.onclick=()=>useView(v);
       remove.className='square';remove.innerHTML=icon('x');
       remove.setAttribute('aria-label',t('移除筛选 ','Remove filter ')+v.name);
@@ -290,7 +320,7 @@
   $('viewForm').onsubmit=e=>{
     e.preventDefault();
     const v=cleanView({name:$('viewName').value,section,query:$('query').value.trim(),sort:$('sort').value,
-      tags:[...selectedTags],fields:Object.fromEntries(criteria.map(k=>[k,$(k).value]))});
+      tags:[...selectedTags],fields:Object.fromEntries(allCriteria.map(k=>[k,$(k).value]))});
     if(!v)return toast(t('请填写名称并缩短搜索条件。','Enter a name and shorten the filters.'));
     readViews();
     if(views.length>=20)return toast(t('最多保存 20 组筛选。','You can save up to 20 filters.'));

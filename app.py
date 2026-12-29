@@ -25,6 +25,8 @@ from uuid import uuid4
 
 from archive import Archive
 from library_snapshot import LibrarySnapshot
+from auto_workspace import Workspace
+from removal import Removal
 from backup import MAX_BYTES
 from management import Management
 from autoclip import AnalysisQueue, selected_kills, suggestions
@@ -45,7 +47,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 PORT = 17877
 
 
@@ -140,6 +142,9 @@ class Server(ThreadingHTTPServer):
         self.desktop = False
         self.upgrade_channel = False
         self.closing = threading.Event()
+        self.workspace = Workspace(self, data_dir)
+        self.removal = Removal(self.archive, self.workspace.store)
+        self.automation.on_export = self.workspace.record_background
         self.last_access = time.monotonic()
         self.last_scan = 0
         super().__init__(("127.0.0.1", port), Handler)
@@ -163,10 +168,11 @@ class Server(ThreadingHTTPServer):
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "welcome": self.onboarding, "safeMode": self.safe_mode, "watching": self.watcher.count,
                     "newFolders": len(self.watcher.candidates),
+                    "autoEdit": self.workspace.status(),
                     "revision": self.revision, "epoch": self.epoch, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
                     "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
-                    "upgradeBusy": bool(self.scanning or self.management.busy or self.management.search.active()
+                    "upgradeBusy": bool(self.scanning or self.workspace.active() or self.management.busy or self.management.search.active()
                                         or self.discovery.status()["state"] == "running"
                                         or self.job.get("state") == "running" or analysis["state"] == "running"
                                         or self.media.playback_busy() or self.automation.current or automation["gamePaused"]
@@ -241,6 +247,7 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         self.closing.set()
+        self.workspace.close()
         self.watcher.close()
         self.discovery.close()
         self.management.close()
@@ -364,7 +371,29 @@ class Server(ThreadingHTTPServer):
             return self.job.copy()
 
     def montage(self, body, *, preview=False):
+        project = None
+        if not preview and "autoProject" in body:
+            project = self.workspace.store.get(body["autoProject"])
+            if type(body.get("autoRevision")) is not int or project["revision"] != body["autoRevision"]:
+                raise ValueError("作品已在其他窗口更新或移除，请刷新后再试。")
+            self.workspace.store.validate(project)
+            # A linked render uses the saved frame ranges and audio levels.
+            # Only the local music handle and offsets live outside the timeline.
+            original = project["edit"]
+            if any(body.get(k) != original["body"][k] for k in ("parts", "overlays")):
+                raise ValueError("作品时间轴无效，请重新检查选段。")
+            token = body.get("music")
+            body = dict(original["body"])
+            if original.get("music"):
+                if not token:
+                    raise ValueError("请先在声音面板重新选择配乐。")
+                offsets = original["music"]
+                body.update(music=token, musicAt=offsets["at"], musicStart=offsets["start"],
+                            sync=offsets["sync"])
         parts, settings = plan_montage(self.archive, self.tracks, body, export=True)
+        if project:
+            title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", project["name"])
+            settings["name"] = ("Clip Archive-" + title)[:80].strip(" .")
         settings["encoder"] = self.preferences.encoder
         with self.lock:
             if self.job.get("state") == "running":
@@ -382,6 +411,8 @@ class Server(ThreadingHTTPServer):
                 settings.update(preview=True, name="Preview")
             self.job = dict(id=uuid4().hex if preview else kind, kind=kind,
                             title="合成预览" if preview else "高光合集", state="running", progress=0)
+            if project:
+                self.job.update(project=project["id"], projectRevision=project["revision"], title=project["name"])
             threading.Thread(target=self._run_export, args=(produce, media, self.archive, parts, settings),
                              daemon=False).start()
             return self.job.copy()
@@ -437,6 +468,13 @@ class Server(ThreadingHTTPServer):
                 self.job["progress"] = value
         try:
             path = action(*args, progress)
+            if self.job.get("project"):
+                try:
+                    self.workspace.attach(self.job["project"], path, self.job["projectRevision"])
+                except Exception:
+                    logging.exception("Could not link exported MP4")
+                    with self.lock:
+                        self.job["unlinked"] = True
             with self.lock:
                 self.job.update(state="done", size=path.stat().st_size, progress=1)
                 if self.job.get("kind") == "preview":
@@ -540,6 +578,10 @@ class Handler(BaseHTTPRequestHandler):
                   "/library.js": ("library.js", "application/javascript; charset=utf-8"),
                   "/desktop.js": ("desktop.js", "application/javascript; charset=utf-8"),
                   "/desktop.css": ("desktop.css", "text/css; charset=utf-8"),
+                  "/auto-edit.js": ("auto-edit.js", "application/javascript; charset=utf-8"),
+                  "/auto-edit.css": ("auto-edit.css", "text/css; charset=utf-8"),
+                  "/removal.js": ("removal.js", "application/javascript; charset=utf-8"),
+                  "/removal.css": ("removal.css", "text/css; charset=utf-8"),
                   "/command.js": ("command.js", "application/javascript; charset=utf-8"),
                   "/command.css": ("command.css", "text/css; charset=utf-8"),
                   "/playback.js": ("playback.js", "application/javascript; charset=utf-8"),
@@ -611,6 +653,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise FileNotFoundError
                 preview = server.preview_file
             return self.send_file(preview, "video/mp4")
+        if path.startswith("/auto-output/"):
+            return self.send_file(server.workspace.store.file(path[len("/auto-output/"):]), "video/mp4")
+        if path == "/api/auto-projects":
+            return self.send_json(server.workspace.store.list())
         if path == "/api/status":
             return self.send_json(server.status())
         if path == "/api/discovery":
@@ -687,6 +733,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def write(self, path, body):
         server = self.server
+        if path == "/api/removal-review" and set(body) == {"items"}:
+            return server.removal.review(body["items"])
+        if path == "/api/removal-apply":
+            return server.management.action(path, body)
+        if path == "/api/auto-edit":
+            return server.workspace.start(body)
+        if path == "/api/auto-project":
+            action, key, rev = body.get("action"), body.get("id"), body.get("revision")
+            store = server.workspace.store
+            if action == "cancel":
+                return server.workspace.cancel(body.get("ticket"))
+            if action == "read":
+                return store.get(key)
+            if action == "reveal":
+                reveal(store.file(key))
+                return {}
+            if action == "export":
+                project = store.get(key)
+                if type(rev) is not int or project["revision"] != rev:
+                    raise ValueError("作品已在其他窗口更新或移除，请刷新后再试。")
+                return server.workspace.export(project)
+            if action == "rename":
+                result = store.rename(key, rev, body.get("name"))
+            elif action == "remove":
+                result = store.remove(key, rev)
+            elif action == "save":
+                result = store.save(key, rev, body.get("edit"), body.get("sources"))
+            else:
+                raise ValueError("请检查自动剪辑选项。")
+            server.workspace.changed()
+            return result
         if path == "/api/audition":
             return audition.preview(self.clip(body.get("id")), body, paused=bool(server.automation.game))
         if path == "/api/discovery":
@@ -875,7 +952,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("请求体无效。")
-            if path in ("/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
+            if path in ("/api/auto-edit", "/api/auto-project",
+                        "/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
                         "/api/export", "/api/report", "/api/updates", "/api/download-update",
                         "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback",
@@ -968,6 +1046,7 @@ def main():
             now = time.monotonic()
             if (not opts.stay_open and not server.desktop and now - server.last_access > 600
                     and not server.automation.busy()
+                    and not server.workspace.active()
                     and not server.management.search.active()
                     and server.preferences.status()["download"]["state"] != "running"
                     and server.job.get("state") != "running"

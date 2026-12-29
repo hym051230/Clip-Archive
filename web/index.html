@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v2.0.0</title>
+<title>Clip Archive · 高光库 v2.1.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/settings.css">
@@ -23,6 +23,8 @@
 <link rel="stylesheet" href="/audio-profiles.css">
 <link rel="stylesheet" href="/desktop.css">
 <link rel="stylesheet" href="/command.css">
+<link rel="stylesheet" href="/auto-edit.css">
+<link rel="stylesheet" href="/removal.css">
 <script src="/themes.js"></script>
 <script defer src="/i18n.js"></script>
 <script defer src="/virtual.js"></script>
@@ -48,10 +50,12 @@
 <script defer src="/manage.js"></script>
 <script defer src="/desktop.js"></script>
 <script defer src="/command.js"></script>
+<script defer src="/auto-edit.js"></script>
+<script defer src="/removal.js"></script>
 </head>
 <body>
 <aside>
-  <div class="brand"><img src="/mark.svg" alt=""><b>Clip Archive</b><small>2.0</small></div>
+  <div class="brand"><img src="/mark.svg" alt=""><b>Clip Archive</b><small>2.1</small></div>
   <nav>
     <h3>片段库</h3>
     <button data-nav="all" class="current"><i data-icon="library"></i>全部高光<small></small></button>
@@ -60,6 +64,7 @@
     <button data-nav="weekly"><i data-icon="trophy"></i>每周最佳高光<small></small></button>
     <button id="hubOpen"><i data-icon="chart"></i>数据中心</button>
     <h3>创作与管理</h3>
+    <button id="autoOpen"><i data-icon="magic"></i>自动剪辑<small hidden></small></button>
     <button id="montageOpen"><i data-icon="film"></i>集锦工作室</button>
     <button id="manageOpen"><i data-icon="organize"></i>智能管理</button>
     <button data-nav="vision"><i data-icon="bolt"></i>画面补全<small></small></button>
@@ -78,7 +83,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.0.0　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.1.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -130,10 +135,14 @@
       <label>地图<select id="map"></select></label>
       <label>角色 / 干员<select id="character"></select></label>
       <label id="rankFilter">Apex 段位<select id="rank"></select></label>
-      <label>击杀数<select id="kills"><option value="">不限</option><option value="1">至少 1 杀</option><option value="2">至少 2 杀</option><option value="3">至少 3 杀</option><option value="4">至少 4 杀</option><option value="5">至少 5 杀</option><option value="unknown">未标注</option></select></label>
+      <label>击杀数<select id="kills"><option value="">不限</option><option value="1">至少 1 杀</option><option value="2">至少 2 杀</option><option value="3">至少 3 杀</option><option value="4">至少 4 杀</option><option value="5">至少 5 杀</option><option value="none">已分析 · 未识别到击杀</option><option value="unknown">未标注</option></select></label>
+      <label>时长筛选<select id="lengthFilter"><option value="">不限</option><option value="short15">短于 15 秒</option><option value="short60">短于 1 分钟</option><option value="long180">超过 3 分钟</option><option value="long600">超过 10 分钟</option></select></label>
+      <label>文件大小<select id="bytesFilter"><option value="">不限</option><option value="100">超过 100 MB</option><option value="500">超过 500 MB</option><option value="1000">超过 1 GB</option><option value="5000">超过 5 GB</option></select></label>
       <button id="reset" class="outline">重置</button>
       <div class="row" id="viewActions">
         <button id="saveView" class="subtle"><i data-icon="bookmark"></i>保存当前筛选</button>
+        <span class="spacer"></span>
+        <button id="removeFiltered" class="subtle remove-control"><i data-icon="trash"></i>批量删除筛选结果<small></small></button>
       </div>
     </div>
     <div id="tagBar" hidden>
@@ -147,6 +156,7 @@
       <div id="chosen" aria-live="polite"></div>
       <div id="selectionStrip"></div>
       <button class="subtle" id="clearPicks">清空选择</button>
+      <button class="subtle remove-control" id="removePicks"><i data-icon="trash"></i>删除所选</button>
       <button class="solid" id="sendSelection"><i data-icon="film"></i>制作合集</button>
       <button class="square" id="pickEnd" aria-label="退出多选" title="退出多选"><i data-icon="x"></i></button>
     </div>
@@ -154,7 +164,9 @@
     <footer hidden><button id="prevPage" class="outline"><i data-icon="left"></i>上一页</button><span id="page"></span><button id="nextPage" class="outline">下一页<i data-icon="right"></i></button></footer>
   </div>
   <section id="hub" hidden aria-label="数据中心"></section>
+  <section id="autoPage" hidden aria-label="自动剪辑"></section>
 </main>
+<dialog id="autoDialog"></dialog>
 <dialog id="viewDialog" aria-labelledby="viewTitle">
   <div class="dialog-head"><b id="viewTitle">已存筛选</b><span class="spacer"></span><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <form id="viewForm">
@@ -175,6 +187,7 @@
   <div id="quickActions" class="row">
     <div><b id="quickStats"></b><p id="quickInfo"></p></div><span class="spacer"></span>
     <button class="square" id="quickHeart" aria-label="收藏"></button>
+    <button class="square remove-control" id="quickRemove" aria-label="删除原片" title="删除原片"><i data-icon="trash"></i></button>
     <button class="outline" id="quickEdit"><i data-icon="cut"></i>裁剪导出</button>
     <button class="solid" id="quickFull"><i data-icon="play"></i>播放片段</button>
   </div>
@@ -303,7 +316,7 @@
   </div>
 </dialog>
 <dialog id="editor" aria-label="查看与编辑片段">
-  <div class="dialog-head"><b id="clipTitle"></b><button id="fav" class="square" title="收藏"></button><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <div class="dialog-head"><b id="clipTitle"></b><button id="fav" class="square" title="收藏"></button><button id="autoFromPlayer" class="square" title="自动剪辑" aria-label="自动剪辑"><i data-icon="magic"></i></button><button id="removeOriginal" class="square remove-control" title="删除原片" aria-label="删除原片"><i data-icon="trash"></i></button><button class="square" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <div class="workspace">
     <div class="screen">
       <video id="player" controls playsinline preload="metadata"></video>

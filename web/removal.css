@@ -1,0 +1,60 @@
+/* Recycle Bin review: leave the warning and actions visible while scrolling a batch. */
+#removalReview {
+  width:min(880px,95vw);max-height:94dvh;overflow:hidden;
+  background:var(--panel);font-size:13px;font-variant-numeric:tabular-nums;
+  --rm-warn:#ffb7ac;--rm-pad:22px
+}
+#removalReview[open]{display:flex;flex-direction:column}
+#removalReview .dialog-head{height:54px;flex:none;padding:0 var(--rm-pad)}
+#removalReview .dialog-head .square{width:32px;height:32px}
+#rmMain{display:flex;flex-direction:column;min-height:0;overflow:auto}
+#rmPanel{padding:16px var(--rm-pad);border-bottom:1px solid var(--line)}
+#rmWarning{font-size:13px;color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
+#rmOptions>div,.rm-confirm,#rmActions,#removalReview label,.rm-file{display:flex;align-items:center;gap:12px}
+#rmOptions>div,.rm-confirm,#rmActions{flex-wrap:wrap}
+#rmOptions>*{margin-top:12px}
+#rmOptions .rm-tools{gap:8px}
+#rmSearch{flex:1 1 230px;min-width:0;font-size:13px}
+#rmOptions span,#rmList small,#rmList>p{font-size:12px;color:var(--dim)}
+#rmOptions .subtle{min-height:30px;height:auto}
+#rmOptions label{gap:7px;font-size:13px;cursor:pointer}
+#removalReview input[type=checkbox] {
+  flex:none;min-height:0;width:16px;height:16px;accent-color:var(--accent);
+  padding:0;margin:0;cursor:pointer
+}
+#removalReview input:disabled{cursor:default;opacity:.5}
+#rmList{min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#rmList:focus-visible{outline-offset:-3px}
+#rmList:not(:empty){min-height:min(80px,12dvh);padding:0 var(--rm-pad)}
+#rmList>p,#rmList:not(:has(.rm-file)):not(:empty){padding-block:16px}
+.rm-file{padding:12px 2px;line-height:1.5;content-visibility:auto;contain-intrinsic-size:auto 67px}
+.rm-file+.rm-file{border-top:1px solid var(--line)}
+.rm-file>div{min-width:0;flex:1}
+.rm-file strong,.rm-file small{overflow-wrap:anywhere;user-select:text}
+.rm-file small{display:block;unicode-bidi:plaintext}
+.rm-file>span{font-size:12px;white-space:nowrap}
+.rm-file:has(input:checked)>span{color:var(--accent)}
+.rm-file[data-blocked] strong{color:var(--dim)}
+.rm-file em,.rm-alert{font-size:12px;font-style:normal;color:var(--rm-warn)}
+.rm-file em{margin-left:8px}
+.rm-alert{display:block}
+#rmCountConfirm{width:78px;text-align:center;letter-spacing:.1em;font-weight:600}
+#rmActions{background:var(--sidebar);border-top:1px solid var(--line);padding:12px var(--rm-pad);flex:none}
+#rmTotal{font-weight:600;margin-right:auto;overflow-wrap:anywhere}
+#rmApprove{color:var(--rm-warn);border-color:#b96c635c;background:#b96c6319}
+#rmApply{background:var(--rm-warn);color:#351410;font-weight:600}
+#rmApply:hover:not(:disabled){background:#ffd3cc}
+@media(max-width:680px){
+  #removalReview{--rm-pad:14px}
+  #rmTotal,#rmSearch{flex-basis:100%}
+  #rmActions{gap:8px}
+  #rmActions button{flex:auto;padding:0 8px}
+  #rmOptions>div{gap:7px}
+}
+@media(max-height:535px){
+  #rmPanel{padding-block:9px}
+  #rmOptions>*{margin-top:6px}
+  #rmPanel,#rmList{flex:none}
+  #rmList{max-height:56dvh}
+  #rmActions{padding-block:8px}
+}

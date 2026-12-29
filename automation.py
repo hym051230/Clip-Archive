@@ -115,6 +115,7 @@ class Automation:
     def __init__(self, analysis, archive, media, data_dir, changed, get_encoder=lambda: "auto", rescan=None,
                  get_profile=None, audio_profiles=None, recorders=None):
         self.analysis, self.archive, self.media = analysis, archive, media
+        self.on_export = None
         self.recorders = recorders
         self.audio_profiles = audio_profiles if audio_profiles is not None else AudioProfiles(data_dir)
         self.get_profile = get_profile
@@ -189,13 +190,34 @@ class Automation:
             self._save()
             self.wake.set()
 
-    def _save(self, receipt=None):
-        meta = dict(mode=self.mode, paused=self.held, last=self.last, done=self.done,
+    def _meta(self):
+        return dict(mode=self.mode, paused=self.held, last=self.last, done=self.done,
                     roots=self.roots or ())
+
+    def _save(self, receipt=None):
         items = {k: asdict(v) for group in (self.pending, self.failed) for k, v in group.items()}
-        self.store.save(meta, items, reset=True, receipt=receipt)
+        self.store.save(self._meta(), items, reset=True, receipt=receipt)
         if receipt:
             self.completed.add(receipt)
+
+    def discard_sources(self, ids):
+        """Prune both idle queues under Management._maintenance, retaining export receipts."""
+        keys = frozenset(ids)
+        if not keys:
+            return
+        self.analysis.discard_sources(keys)
+        with self.lock:
+            removed = (keys & self.pending.keys()) | (keys & self.failed.keys())
+            if not removed:
+                return
+            self.store.save(self._meta(), remove=removed)
+            for key in removed:
+                self.pending.pop(key, None)
+                self.failed.pop(key, None)
+            self.state = "waiting" if self.pending else "error" if self.failed else "idle"
+            if not self.failed:
+                self.error = ""
+            self.wake.set()
 
     def start(self):
         if self.threads:
@@ -573,3 +595,9 @@ class Automation:
                                  encoder=self.get_encoder(), cancel=lambda: self._cancel(job))
         with self.lock:
             self.last = Path(path).name
+        if self.on_export:
+            try:
+                self.on_export(clip, best, path)
+            except Exception:
+                # The MP4 was committed. Never encode a duplicate if indexing fails.
+                logging.exception("Could not index the automatic export")

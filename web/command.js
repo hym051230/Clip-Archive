@@ -18,6 +18,7 @@
       !target?.closest?.('input,textarea,select,video,audio,[role="textbox"],[role="combobox"]');
   }
   const commands=[
+    ['autoOpen','magic','自动剪辑','Auto Edit','近期合集 配乐 我的作品 auto clip recent highlights bilibili'],
     ['favorite','heart','我的收藏','Favorites','喜欢 星标 starred saved'],
     ['montageOpen','film','集锦工作室','Montage Studio','合集 剪辑 特效 字幕 reel edit'],
     ['openDrafts','cut','剪辑草稿','Drafts','恢复 resume'],

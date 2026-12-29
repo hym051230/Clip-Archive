@@ -14,8 +14,8 @@ test('release notes are text, not markup, and are replaced after upgrade',()=>{
   assert.equal(nodes.releaseText.html,undefined);
   info.settings.newer=false;
   refresh();
-  assert.match(nodes.releaseText.textContent,/桌面工作区 2.0/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.0\.0$/);
+  assert.match(nodes.releaseText.textContent,/自动剪辑/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.1\.0$/);
 });
 
 function fixture({failSave=false}={}){

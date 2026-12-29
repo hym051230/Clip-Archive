@@ -149,6 +149,7 @@
   let library=new Map(), filtered=[], manual=[], checked=new Set(), browsePage=1;
   let parts=[], history=[], music=null, pendingMusic=null, secondsLimit=60, request=0, timer;
   let ready=false, planning=false, importing=false, exporting=false;
+  let projectSession=null, studioActive=false;
   let current=-1, continuous=false, sourceRatio=0;
   const options=()=>{
     const mode=preset();
@@ -201,6 +202,8 @@
     }
   }
   function launch(filteredMode, rows=filteredClips, handpicked=false) {
+    if(dialog.open || studioActive)return;
+    studioActive=true;
     library=new Map(clips.map(c=>[c.id,c]));
     templates();
     showPane('mixSources');
@@ -246,11 +249,109 @@
   $('montageFiltered').onclick=()=>launch(true);
   window.mixHighlights=rows=>launch(true,rows);
   window.mixHandpicked=rows=>launch(true,rows,true);
+
+  // Auto Edit owns a separate timeline per project. Park the normal Studio
+  // session (including an uncommitted draft and its live music handle) while
+  // editing one of them. Never open or overwrite the shared draft slot here.
+  function validSources(edit,sources){
+    if(!edit || !Array.isArray(sources))return false;
+    const ids=new Set([...edit.body.parts,...edit.body.overlays].map(p=>p.id));
+    if(ids.size!==sources.length)return false;
+    const current=projectSession?.libraryRef===clips?library:new Map(clips.map(c=>[c.id,c]));
+    return sources.every(s=>{
+      const c=current.get(s?.id);
+      return c && ids.delete(c.id) && s.mtime===c.mtime && s.size===c.size;
+    });
+  }
+  function projectStatus(session,message,failed=false){
+    if(session!==projectSession)return;
+    session.label.textContent=session.project.name+' · '+message;
+    session.retry.hidden=session.discard.hidden=!failed;
+    session.bar.classList.toggle('pending',failed);
+  }
+  const projectSaved=()=>t('已保存到自动剪辑','Saved to Auto Edit');
+  const sourceError=()=>t('原片缺失或已更改，请重新扫描。','Source missing or changed. Rescan your library.');
+  window.mixAutoProject=async(project,pane='edit')=>{
+    // HTML closes a dialog synchronously, then dispatches close on the next
+    // frame. Reopening immediately must wait for the old session's teardown.
+    if(!dialog.open && studioActive)await new Promise(done=>dialog.addEventListener('close',done,{once:true}));
+    if(dialog.open || studioActive || importing || exporting)return false;
+    let reviewed;
+    try {reviewed=window.clipDrafts.reviewStudio(project.edit);} catch {throw Error(sourceError());}
+    if(!/^[0-9a-f]{32}$/.test(project.id) || !validSources(reviewed,project.sources))throw Error(sourceError());
+    const parked={saved,history,redo,filtered,manual,music,pendingMusic,secondsLimit,hasIntro,
+      fields:Object.fromEntries(draftFields.map(id=>[id,value(id)])),
+      sync:$('mixSync').checked,favorite:$('mixFavorite').checked};
+    const bar=document.createElement('div'), label=document.createElement('span'), retry=document.createElement('button');
+    bar.id='mixProjectStatus';bar.className='draft-status';
+    label.setAttribute('role','status');
+    retry.textContent=t('重试保存','Retry save');
+    retry.onclick=()=>{if(!planning)persist();};
+    const discard=document.createElement('button');
+    discard.textContent=t('放弃更改并关闭','Close without saving');
+    discard.onclick=()=>{if(!planning)dialog.close();};
+    bar.append(label,retry,discard);
+    inspector.before(bar);
+    studioActive=true;
+    const session=projectSession={project,parked,bar,label,retry,discard,serial:0,loading:true,libraryRef:clips};
+    projectStatus(session,t('正在打开…','Opening…'));
+    library=new Map(clips.map(c=>[c.id,c]));
+    saved=music=pendingMusic=null;
+    ready=false;parts=[];overlays=[];history=[];redo=[];sheet=readLayers();
+    filtered=filteredClips.map(c=>c.id);
+    templates();showPane('mixInspector');notice('');
+    $('mixSummary').textContent='';
+    $('mixPlaceholder').querySelector('strong').textContent=t('正在整理选段…');
+    dialog.showModal();
+    dialog.scrollTop=0;
+    try{
+      await recoverDraft(reviewed,pane==='audio'?'mixSound':'mixInspector');
+      if(session!==projectSession || !dialog.open)return false;
+      session.loading=false;
+      projectStatus(session,projectSaved());
+      if(!pendingMusic)notice('');
+      showJob();
+      return true;
+    }catch(error){
+      if(session!==projectSession || !dialog.open)return false;
+      dialog.close();
+      throw error;
+    }
+  };
+  function leaveProject(){
+    const {bar,parked}=projectSession;
+    projectSession=null;
+    bar.remove();
+    ({saved,history,redo,filtered,manual,music,pendingMusic,secondsLimit,hasIntro}=parked);
+    for(const [id,val] of Object.entries(parked.fields)) $(id).value=val;
+    for(const type of ['Game','Music']) $('mix'+type+'Value').textContent=value('mix'+type+'Volume')+'%';
+    $('mixFavorite').checked=parked.favorite;
+    $('mixSync').checked=parked.sync;
+    for(const b of all('[data-seconds]'))b.setAttribute('aria-pressed',String(Number(b.dataset.seconds)===secondsLimit));
+    parts=[];overlays=[];duration=head=0;sheet=readLayers();ready=false;
+    selection={lane:'main',index:0};
+    musicInfo();notifyMusic();
+  }
+  // An inline trim can trigger a server validation when the field loses
+  // focus to the close button. Finish that validation before dismissing.
+  function deferClose(e){
+    if(!projectSession || projectSession.loading)return;
+    if(!planning && !projectSession.saving && projectSession.retry.hidden)return;
+    e.preventDefault();e.stopPropagation();
+    if(planning || projectSession.saving)projectSession.closeRequested=true;
+    else projectSession.retry.focus();
+  }
+  dialog.addEventListener('cancel',deferClose);
+  dialog.addEventListener('click',e=>{if(e.target.closest('[data-close]'))deferClose(e);});
   dialog.onclose=()=>{
+    studioActive=false;
     controls?.stop();
     useLive=false;
-    if(!planning && studio.saved && saved?.persisted) persist();
-    studio.close();
+    if(projectSession)leaveProject();
+    else {
+      if(!planning && studio.saved && saved?.persisted) persist();
+      studio.close();
+    }
     request++;planning=false;
     $('mixSettings').inert=false;
     tracks.clear();waves.clear();
@@ -311,10 +412,40 @@
   function persist() {
     if(!saved?.parts.length) return;
     saved.head=head;
-    studio.save(studioDraft(saved));
+    const edit=studioDraft(saved);
+    if(projectSession){
+      const session=projectSession, serial=++session.serial;
+      const sources=saved.sources;
+      session.saving=true;
+      projectStatus(session,t('正在保存…','Saving…'));
+      session.pending=(async()=>{
+        try {
+          if(!validSources(edit,sources))throw Error(sourceError());
+          if(edit.body.intro!==saved.fields.mixIntro || edit.body.watermark!==saved.fields.mixWatermark)
+            throw Error(t('片头和水印中不能包含文件路径。','Remove file paths from the intro and watermark.'));
+          await window.autoEditSave(session.project,edit,sources);
+          if(session.serial===serial && projectSession===session){
+            session.saving=false;
+            projectStatus(session,projectSaved());
+            if(session.closeRequested && !planning)dialog.close();
+          }
+          return true;
+        }catch(error){
+          if(session.serial===serial){
+            session.saving=session.closeRequested=false;
+            const message=t('作品未保存。','Project not saved. ')+error.message;
+            if(projectSession===session)projectStatus(session,message,true);
+            else toast(message);
+          }
+          return false;
+        }
+      })();
+      return;
+    }
+    studio.save(edit);
     saved.persisted=studio.saved;
   }
-  async function recoverDraft(edit) {
+  async function recoverDraft(edit,pane='mixSources') {
     // Re-run the normal server validation before putting anything from WebView
     // storage on the timeline. Titles and exact frame offsets come from here.
     const seq=++request;
@@ -324,9 +455,11 @@
     $('mixSettings').inert=true;
     updateActions();
     try {
-      const {body,head:cursor,music:relink}=window.clipDrafts.reviewStudio(edit);
+      const reviewed=window.clipDrafts.reviewStudio(edit);
+      const {body,head:cursor,music:relink}=reviewed;
       const result=await api('montage-plan',body);
       if(!dialog.open || seq!==request || !result.parts.length) throw Error();
+      if(projectSession && !validSources(reviewed,projectSession.project.sources)) throw Error(sourceError());
       parts=result.parts;overlays=result.overlays;sheet=readLayers(result);
       duration=result.duration;matched=result.matched;head=Math.min(cursor,duration);
       music=null;pendingMusic=relink;manual=body.ids;secondsLimit=body.duration;
@@ -340,7 +473,7 @@
       });
       history=[];redo=[];
       restore({...item,sync:false,favorite:false,persisted:true});
-      showPane('mixSources');
+      showPane(pane);
       notice(relink?t('草稿已恢复。请在「声音」中重新选择本地配乐。','Draft restored. Reconnect local music under Audio.'):
         t('已按原始剪辑顺序恢复草稿。','Draft restored in the original clip order.'));
     } finally {
@@ -380,6 +513,7 @@
         if(problem) throw Error(problem);
         const result=await api('montage-plan',body);
         if(seq!==request || !dialog.open) return;
+        if(projectSession && !result.parts.length)throw Error(t(result.warning)||t('未选出片段'));
         parts=result.parts;overlays=result.overlays;sheet=readLayers(result);
         duration=result.duration;
         ready=parts.length>0;
@@ -402,6 +536,7 @@
         if(remember && ready) persist();
       } catch(error) {
         if(seq!==request || !dialog.open) return;
+        if(projectSession)projectSession.closeRequested=false;
         if(saved && (keep || (!problem && saved.parts.length))) restore(saved);
         else $('mixSummary').textContent=t('请调整选片');
         notice(error.message,true);
@@ -919,12 +1054,13 @@
   }
   $('mixMusic').onclick=async()=>{
     if(importing) return;
+    const owner=projectSession;
     stopPreview();
     importing=true;
     musicInfo();
     try {
       const track=await api('music',{});
-      if(track.cancelled || !dialog.open) return;
+      if(track.cancelled || !dialog.open || owner!==projectSession) return;
       music=track;
       $('mixMusicStart').value=pendingMusic?.start<track.duration?pendingMusic.start:0;
       $('mixMusicAt').value=pendingMusic?.at<duration?pendingMusic.at:0;
@@ -952,6 +1088,12 @@
 
   async function render(proxy) {
     if(!ready || !parts.length || planning || importing || exporting || currentJob.state==='running') return;
+    const session=projectSession;
+    if(session && pendingMusic){
+      showPane('mixSound');
+      $('mixMusic').focus();
+      return notice(t('请先重新选择本地配乐，或点 × 移除配乐。','Reconnect your local music or choose × to remove it.'),true);
+    }
     if(controls?.dirty){
       $('fxApply').focus();
       return toast(t('请先添加、应用或取消特效修改。','Add, apply or cancel the FX edit first.'));
@@ -961,7 +1103,16 @@
     exporting=true;
     updateActions();
     try {
-      currentJob=await api(proxy?'montage-preview':'montage',{...options(),parts:compact(parts)});
+      const body={...options(),parts:compact(parts)};
+      if(session && !proxy){
+        const serial=session.serial;
+        if(session.pending && !await session.pending)return;
+        if(!dialog.open || projectSession!==session || session.serial!==serial || planning)return;
+        if(!validSources(studioDraft(saved),saved.sources))throw Error(sourceError());
+        body.autoProject=session.project.id;
+        body.autoRevision=session.project.revision;
+      }
+      currentJob=await api(proxy?'montage-preview':'montage',body);
       renderId=proxy?currentJob.id:'';
       dismissed=false;
       showJob();

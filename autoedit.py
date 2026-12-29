@@ -1,0 +1,163 @@
+"""Create editable, path-free Studio projects from local recording timestamps."""
+from __future__ import annotations
+
+from bisect import bisect_left
+from datetime import date, datetime
+import re
+
+from autoclip import suggestions
+from credits import kill_times
+from montage import _priority, _window, plan_montage
+
+
+_INVALID = "请检查自动剪辑选项。"
+_DATES = "请选择有效的起止日期。"
+_NO_KILL = "没有可靠的击杀时间，请先分析画面或标记击杀。"
+_UNSAFE = "无法安全截取该片段，请延长时长或手动剪辑。"
+_TOO_FEW = "合集至少需要两条有可靠击杀且能安全剪辑的不同录像，请调整时间范围或先分析画面。"
+_WINDOWS = {"24h": 1, "7d": 7, "30d": 30}
+
+
+def _day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError(_DATES)
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(_DATES) from None
+
+
+def candidates(archive, body, *, now=None):
+    """Validate every input before scheduling analysis. Keep unanalysed clips in scope."""
+    if (not isinstance(body, dict) or body.get("mode") not in ("single", "recent")
+            or type(body.get("duration", 60)) is not int or body.get("duration", 60) not in (30, 60, 180)
+            or body.get("aspect", "16:9") not in ("16:9", "9:16", "4:3", "source")
+            or body.get("transition", "cut") not in ("cut", "fade")):
+        raise ValueError(_INVALID)
+    extra = body.keys() - {"mode", "duration", "aspect", "transition"}
+    if body["mode"] == "single":
+        key = body.get("id")
+        if extra != {"id"} or not isinstance(key, str) or not re.fullmatch("[a-f0-9]{24}", key):
+            raise ValueError(_INVALID)
+        clip = archive.get(key)
+        if not clip:
+            raise ValueError("找不到这条录像，请重新扫描。")
+        return [clip]
+
+    period = body.get("period", "7d")
+    game, favorite = body.get("game", "all"), body.get("favorite", False)
+    extra -= {"period", "game", "favorite"}
+    if (extra - ({"from", "to"} if period == "custom" else set())
+            or game not in ("all", "apex", "r6") or type(favorite) is not bool
+            or period not in ("today", "custom", *_WINDOWS)):
+        raise ValueError(_INVALID)
+    now = now or datetime.now()
+    current = now.timestamp()
+    if period == "custom":
+        first, last = _day(body.get("from")), _day(body.get("to"))
+        if first > last:
+            raise ValueError(_DATES)
+    elif period == "today":
+        first = last = now.date()
+
+    def in_scope(clip):
+        if game not in ("all", clip["game"]) or (favorite and not clip["favorite"]):
+            return False
+        stamp = clip["recordedAt"]
+        if period in _WINDOWS:
+            return current - _WINDOWS[period] * 86400 <= stamp <= current
+        return first <= datetime.fromtimestamp(stamp, now.tzinfo).date() <= last and stamp <= current
+
+    return sorted(filter(in_scope, archive.iter_clips()), key=_priority, reverse=True)
+
+
+def _ranges(clip, analysis, times, profile, budget):
+    """Prioritize confirmed kills within each disjoint range, never its bounding box."""
+    cuts = suggestions(clip, analysis, profile=profile)["cuts"]
+    choices = []
+    for cut in cuts:
+        if cut.get("preserved"):
+            continue
+        for part in cut["ranges"]:
+            a, b = part["start"], part["end"]
+            hits = times[bisect_left(times, a):bisect_left(times, b)]
+            if not hits or b - a < .1 - 1e-8:
+                continue
+            start, end = _window(hits, a, b, budget / 60, 3 if clip["game"] == "apex" else 1.5)
+            count = bisect_left(times, end) - bisect_left(times, start)
+            if count:
+                choices.append((count, cut["rating"], start, end))
+    return sorted(choices, key=lambda row: (-row[0], -row[1], row[2]))
+
+
+class _Selection:
+    """Give Studio only the selected source snapshot, without re-reading the entire library."""
+    def __init__(self):
+        self.rows = {}
+        self.analyses = {}
+
+    def clips(self):
+        return list(self.rows.values())
+
+    def analysis(self, key):
+        return self.analyses[key]
+
+
+def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, checkpoint=None):
+    """Return a reviewed, editable Studio draft. No paths, music tokens or output files.
+
+    Only a worker's own unmodified candidates() result from the same validated
+    request can be reused. If an analysis changed, read a fresh snapshot.
+    """
+    if rows is None:
+        rows = candidates(archive, body, now=now)
+    single = body["mode"] == "single"
+    limit = body.get("duration", 60)
+    frames = limit * 60
+    selected, parts, seen = _Selection(), [], set()
+    kills = 0
+    for clip in rows:
+        if len(parts) >= 24 or frames < 120:
+            break
+        if checkpoint:
+            checkpoint()
+        key = clip["id"]
+        identity = clip.get("duplicate") or key
+        if identity in seen or clip.get("clipKills") == 0 or not .1 <= (clip.get("duration") or 0) <= 86401:
+            continue
+        analysis = archive.analysis(key)
+        times = kill_times(clip, analysis)
+        if not times:
+            continue
+        # Reserve room for a second source even on a 30-second reel.
+        budget = frames if single else min(frames, limit * 30, 18 * 60)
+        profile = get_profile(clip["game"]) if get_profile else None
+        for count, _, start, end in _ranges(clip, analysis, times, profile, budget):
+            length = round((end - start) * 60)
+            if length > frames or any(p["id"] == key and p["start"] < end and start < p["end"] for p in parts):
+                continue
+            selected.rows[key] = clip
+            selected.analyses[key] = analysis
+            seen.add(identity)
+            parts.append(dict(id=key, start=start, end=end, speed=1, volume=100))
+            frames -= length
+            kills += count
+            if not single or len(parts) == 24 or frames < 120:
+                break
+        if single and not parts:
+            raise ValueError(_UNSAFE)
+
+    if single:
+        if not parts:
+            raise ValueError(_NO_KILL)
+        parts.sort(key=lambda p: p["start"])
+    elif len(seen) < 2:
+        raise ValueError(_TOO_FEW)
+    draft = dict(preset="selection", ids=list(selected.rows), parts=parts, overlays=[],
+                 keyframes=[], captions=[], effects=[], duration=limit, aspect=body.get("aspect", "16:9"),
+                 fit="blur", quality="1080", transition=body.get("transition", "cut"), transitionMs=350,
+                 intro="", watermark="", gameVolume=100, musicVolume=40)
+    review = plan_montage(selected, tracks, draft)
+    stamps = [{field: clip[field] for field in ("id", "size", "mtime")} for clip in selected.clips()]
+    return dict(edit=dict(body=draft, head=0, music=None), sources=stamps, duration=review["duration"],
+                kills=kills, matched=len(rows), skipped=len(rows) - len(stamps))

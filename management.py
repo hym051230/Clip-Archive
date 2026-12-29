@@ -159,7 +159,8 @@ class Management:
         s = self.server
         with s.automation.lock:
             if (s.scanning or s.media.playback_busy() or s.automation.current or s.job.get("state") == "running" or
-                    s.analysis.status()["state"] == "running"):
+                    s.analysis.status()["state"] == "running" or
+                    (getattr(s, "workspace", None) and s.workspace.active())):
                 raise ValueError(_BUSY)
             self.busy = s.automation.maintenance = True
         try:
@@ -209,6 +210,15 @@ class Management:
                     return self.copies.inspect(body)
                 if path == "/api/backup-apply" and set(body) == {"token", "overwrite"}:
                     result = self.copies.apply(body["token"], body["overwrite"])
+                elif path == "/api/removal-apply":
+                    if self.search.active():
+                        raise ValueError("请先结束或取消相似检测。")
+                    if set(body) != {"token", "ids", "includeFavorites", "includeUsed"}:
+                        raise ValueError(_INVALID)
+                    result = s.removal.apply(**body)
+                    if result["deleted"]:
+                        s.automation.discard_sources(result["deleted"])
+                        self.search.prune()
                 elif path in ("/api/hold", "/api/restore-held"):
                     if self.search.active():
                         raise ValueError("请先结束或取消相似检测。")
