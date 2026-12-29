@@ -457,6 +457,7 @@
         // The server treats every submitted marker as manually verified. Apply
         // the edit by index first so stacked and same-tick kills stay distinct.
         const updated=await api('events',{id:target.id,events:action==='reset'?null:events.filter(e=>!pendingKill(e))});
+        if(typeof client!=='undefined')client.edited();
         const row=clips.find(c=>c.id===target.id);
         if(row) {
           const kills=$('editKills');

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import marshal
 import os
 import re
 import sqlite3
@@ -545,6 +546,28 @@ class Archive:
         with closing(self._connect()) as db:
             for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id LIMIT ?", (-1 if limit is None else limit,)):
                 yield self.profiles.attach(_clip(row))
+
+    def grid_rows(self, previous, keys=None, edited=()):
+        """Read one SQLite snapshot. Materialize tags and cut scores only for changed rows."""
+        query, args = _SELECT, ()
+        if keys:
+            args = tuple(keys)
+            query += " AND c.id IN (" + ",".join("?" for _ in args) + ")"
+        with closing(self._connect()) as db:
+            for row in db.execute(query + " ORDER BY c.modified DESC, c.id", args):
+                key = row["id"]
+                # SQLite scalar values only. The in-process fingerprint accounts for
+                # event corrections, duplicates and background analyses as well as
+                # recording timestamps. Never persist or load marshalled objects.
+                stamp = hashlib.sha256(marshal.dumps(tuple(row), 2)).digest()
+                item = None
+                # Explicitly edited rows must replace the UI's optimistic
+                # copies, including edits that returned to the original value.
+                if key in edited or previous.get(key) != stamp:
+                    # The grid never uses the private HUD calibration attached by get().
+                    item = _clip(row)
+                    item.pop("_hud", None)
+                yield key, stamp, item
 
     def source_counts(self):
         with closing(self._connect()) as db:

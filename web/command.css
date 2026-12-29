@@ -1,0 +1,82 @@
+#commandPalette {
+  width:min(608px,calc(100vw - 24px));
+  max-height:min(646px,84dvh);
+  margin:min(11dvh,100px) auto auto;
+  border-radius:16px;
+  background:var(--panel);
+  color:var(--ink);
+  border:1px solid var(--skin-edge);
+  box-shadow:0 22px 90px #0008;
+  overflow:hidden;
+}
+#commandPalette[open] {display:flex;flex-direction:column}
+#commandPalette::backdrop {background:#05070aad;backdrop-filter:blur(4px)}
+.cmd-search,.cmd-foot,.cmd-option,.cmd-thumb {display:flex;align-items:center}
+.cmd-search {gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.cmd-search>.icon {color:var(--accent);width:21px;height:21px}
+#cmdQuery {flex:1;padding:0;border:0;outline:0;background:none;font-size:16px;color:var(--ink)}
+#commandPalette kbd {
+  border:1px solid var(--skin-edge);
+  background:var(--skin-field);
+  color:var(--dim);
+  font-size:12px;
+  border-radius:5px;
+  padding:2px 6px;
+}
+#cmdClose,#cmdClear {border-radius:5px;min-height:26px;font-size:12px;color:var(--dim)}
+#cmdClose:hover kbd,#cmdClear:hover {color:var(--accent)}
+#cmdOptions {
+  padding:0 8px 8px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scroll-padding:8px;
+}
+#cmdOptions:empty {min-height:64px}
+#cmdOptions p {padding:32px 16px;color:var(--dim);text-align:center}
+.cmd-group {padding:13px 12px 6px;color:var(--dim);font-size:12px;font-weight:600}
+.cmd-option {gap:12px;min-height:42px;cursor:pointer;padding:8px 12px;border-radius:9px}
+.cmd-option>.icon {color:var(--dim)}
+.cmd-option>.right {opacity:0;width:15px;height:15px}
+.cmd-option[aria-selected=true] {background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-edge)}
+.cmd-option[aria-selected=true]>.icon {opacity:1;color:var(--accent)}
+.cmd-option strong,.cmd-option small {
+  display:block;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.cmd-option strong {font-weight:500;font-size:14px}
+.cmd-option small {color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+.cmd-option>strong,.cmd-label {min-width:0;flex:1}
+.cmd-label small {margin-top:3px}
+.cmd-thumb {
+  position:relative;
+  justify-content:center;
+  background:var(--skin-field);
+  color:var(--dim);
+  flex:none;
+  width:68px;
+  height:40px;
+  border-radius:5px;
+  overflow:hidden;
+}
+.cmd-thumb img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cmd-foot {
+  padding:7px 18px;
+  min-height:44px;
+  border-top:1px solid var(--line);
+  background:var(--sidebar);
+  color:var(--dim);
+  font-size:12px;
+}
+#cmdKeys kbd+kbd {margin-right:3px;margin-left:3px}
+#cmdKeys kbd:last-child {margin-left:12px}
+@media (max-width:520px) {
+  #commandPalette {margin-top:5dvh;max-height:88dvh}
+  .cmd-search {gap:8px;padding:8px 12px}
+  #cmdQuery {font-size:14px}
+  .cmd-option {gap:9px;padding:7px 8px}
+  .cmd-option>.right,#cmdKeys {display:none}
+  .cmd-thumb {width:52px;height:36px}
+}

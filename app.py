@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from copy import copy
 import errno
 import http.client
@@ -23,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from archive import Archive
+from library_snapshot import LibrarySnapshot
 from backup import MAX_BYTES
 from management import Management
 from autoclip import AnalysisQueue, selected_kills, suggestions
@@ -43,7 +45,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "1.5.0"
+VERSION = "2.0.0"
 PORT = 17877
 
 
@@ -121,8 +123,10 @@ class Server(ThreadingHTTPServer):
         self.scanning = False
         self.error = ""
         self.revision = 0
+        self.epoch = uuid4().hex
+        self._edited = deque(maxlen=128)
         self._snapshot_lock = threading.Lock()
-        self._snapshot = (-1, None)
+        self._snapshot = LibrarySnapshot()
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
         self.preferences = Preferences(data_dir, VERSION)
         self.cut_profiles = CutProfiles(data_dir)
@@ -142,9 +146,11 @@ class Server(ThreadingHTTPServer):
         self.host = f"127.0.0.1:{self.server_port}"
         self.url = "http://" + self.host
 
-    def refresh(self):
+    def refresh(self, edited=None):
         with self.lock:
             self.revision += 1
+            if edited is not None:
+                self._edited.append((self.revision, edited))
             self.last_access = time.monotonic()
 
     def status(self):
@@ -157,7 +163,7 @@ class Server(ThreadingHTTPServer):
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
                     "welcome": self.onboarding, "safeMode": self.safe_mode, "watching": self.watcher.count,
                     "newFolders": len(self.watcher.candidates),
-                    "revision": self.revision, "job": self.job.copy(),
+                    "revision": self.revision, "epoch": self.epoch, "job": self.job.copy(),
                     "analysis": analysis, "automation": automation, "settings": settings, "desktop": self.desktop,
                     "upgradeReady": self.desktop and self.upgrade_channel and not self.closing.is_set(),
                     "upgradeBusy": bool(self.scanning or self.management.busy or self.management.search.active()
@@ -247,35 +253,22 @@ class Server(ThreadingHTTPServer):
                 self.preview_dir.cleanup()
 
     def library_info(self):
-        return dict(revision=self.revision, roots=self.archive.roots(),
+        return dict(revision=self.revision, epoch=self.epoch, roots=self.archive.roots(),
                     rootSources=self.archive.root_sources(), exports=str(self.media.exports))
 
-    def library_snapshot(self):
-        """Cache only the compressed view. Live progress is read separately via /status."""
+    def library_snapshot(self, since=None):
+        """Use targeted reads only when every intervening revision was a single edit."""
         with self._snapshot_lock:
-            if self._snapshot[0] == self.revision:
-                return self._snapshot[1]
             info = self.library_info()
-            encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
-            compressor = zlib.compressobj(level=1, wbits=31)
-            result = bytearray()
-            block = bytearray(encoder.encode(info)[:-1].encode() + b',"clips":[')
-            for i, item in enumerate(self.archive.iter_clips()):
-                item.pop("_hud", None)
-                if i:
-                    block.extend(b",")
-                block.extend(encoder.encode(item).encode())
-                if len(block) >= 65536:
-                    result.extend(compressor.compress(block))
-                    block.clear()
-            block.extend(b"]}")
-            result.extend(compressor.compress(block))
-            result.extend(compressor.flush())
-            if len(result) <= 4 * 1024 * 1024:
-                self._snapshot = (info["revision"], result)
-            else:
-                self._snapshot = (-1, None)
-            return result
+            start, stop = self._snapshot.revision, info["revision"]
+            with self.lock:
+                edits = [key for rev, key in self._edited if start < rev <= stop]
+                if len(self._edited) == self._edited.maxlen and start + 1 < self._edited[0][0]:
+                    # A local edit may already be visible in the window even
+                    # when another window has since restored its former value.
+                    since = None
+            return self._snapshot.render(self.archive, info, since, set(edits),
+                                         only_edits=len(edits) == stop - start)
 
     def rescan(self, roots=None, sources=None):
         if self.automation.game and not (self.onboarding and roots == []):
@@ -544,6 +537,11 @@ class Handler(BaseHTTPRequestHandler):
         static = {"/": ("index.html", "text/html; charset=utf-8"),
                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                   "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                  "/library.js": ("library.js", "application/javascript; charset=utf-8"),
+                  "/desktop.js": ("desktop.js", "application/javascript; charset=utf-8"),
+                  "/desktop.css": ("desktop.css", "text/css; charset=utf-8"),
+                  "/command.js": ("command.js", "application/javascript; charset=utf-8"),
+                  "/command.css": ("command.css", "text/css; charset=utf-8"),
                   "/playback.js": ("playback.js", "application/javascript; charset=utf-8"),
                   "/playback.css": ("playback.css", "text/css; charset=utf-8"),
                   "/audition.js": ("audition.js", "application/javascript; charset=utf-8"),
@@ -633,8 +631,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/queue":
             return self.send_json(server.automation.queue_status())
         if path == "/api/library":
-            if (urlsplit(self.path).query == "view=grid" and
-                    "gzip" in self.headers.get("Accept-Encoding", "").lower().replace(" ", "").split(",")):
+            query = parse_qs(urlsplit(self.path).query, max_num_fields=8, keep_blank_values=True)
+            zipped = "gzip" in self.headers.get("Accept-Encoding", "").lower().replace(" ", "").split(",")
+            if query.get("view") == ["sync"]:
+                since = None
+                cursor = query.get("since", [])
+                if (query.get("epoch") == [server.epoch] and len(cursor) == 1 and
+                        re.fullmatch("[0-9]{1,16}", cursor[0])):
+                    since = int(cursor[0])
+                payload = server.library_snapshot(since)
+                if not zipped:
+                    payload = zlib.decompress(payload, wbits=31)
+                return self.send_payload(payload, compressed=zipped)
+            if query == {"view": ["grid"]} and zipped:
                 return self.send_payload(server.library_snapshot(), compressed=True)
             info = dict(server.status(), **server.library_info())
             clips = server.archive.clips()
@@ -800,7 +809,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请提供事件列表。")
             result = server.archive.correct_events(clip, body["events"])
             result.setdefault("eventEdits", None)
-            server.refresh()
+            server.refresh(clip["id"])
             return result
         if path == "/api/cuts":
             analysis = server.archive.analysis(clip["id"])
@@ -823,8 +832,7 @@ class Handler(BaseHTTPRequestHandler):
                 server.analysis._trained = None
             if result is None:
                 raise FileNotFoundError
-            with server.lock:
-                server.revision += 1
+            server.refresh(clip["id"])
             return result
         if path == "/api/export":
             return server.export(clip, body)

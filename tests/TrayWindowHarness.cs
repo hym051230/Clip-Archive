@@ -167,6 +167,79 @@ sealed class TrayWindowHarness : Form
                 window.Quit();
                 Require(view.IsDisposed && !tray.Visible, "upgrade handoff must exit");
             }
+            string placement = Path.Combine(Environment.CurrentDirectory, "desktop-window.json");
+            Rectangle saved;
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                var window = new TrayWindow(view, tray, path);
+                view.Show();
+                var area = Screen.PrimaryScreen.WorkingArea;
+                view.Bounds = new Rectangle(area.X + 30, area.Y + 30,
+                    Math.Min(620, area.Width - 60), Math.Min(398, area.Height - 60));
+                Application.DoEvents();
+                saved = view.NativeBounds();
+                view.WindowState = FormWindowState.Maximized;
+                Application.DoEvents();
+                view.MinimizeToTray(tray);
+                window.Quit();
+            }
+            string original = File.ReadAllText(placement);
+            Require(!original.Contains("-32000"), "minimized HWND coordinates escaped");
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                var window = new TrayWindow(view, tray, path, true);
+                view.Show();
+                Application.DoEvents();
+                Require(view.WindowState == FormWindowState.Normal && view.NativeBounds() != saved,
+                        "safe mode used ordinary placement");
+                window.Quit();
+                Require(original == File.ReadAllText(placement), "safe mode replaced ordinary placement");
+            }
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                var window = new TrayWindow(view, tray, path);
+                view.Show();
+                view.CheckRestored(tray, FormWindowState.Maximized, "relaunch maximized");
+                view.WindowState = FormWindowState.Normal;
+                Application.DoEvents();
+                Require(view.NativeBounds() == saved, "maximized relaunch lost restore rectangle");
+                window.Quit();
+            }
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                var window = new TrayWindow(view, tray, path);
+                view.Show();
+                view.CheckRestored(tray, FormWindowState.Normal, "relaunch normal");
+                Require(view.NativeBounds() == saved, "normal relaunch lost saved rectangle");
+                window.Quit();
+            }
+            foreach (string malformed in new[] {
+                "{", "null", "{\"X\":99}", new string('x', 2100),
+                "{\"X\":9999999999999999999,\"Y\":40,\"Width\":410,\"Height\":210,\"Maximized\":true}",
+                "{\"X\":40,\"Y\":40,\"Width\":-1,\"Height\":210,\"Maximized\":true}" })
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                File.WriteAllText(placement, malformed);
+                var initial = view.Bounds;
+                var window = new TrayWindow(view, tray, path);
+                Require(view.WindowState == FormWindowState.Normal && view.Bounds == initial,
+                        "bad placement must use defaults");
+            }
+            using (var view = new TrayWindowHarness())
+            using (var tray = new NotifyIcon())
+            {
+                File.WriteAllText(placement,
+                    "{\"X\":-32000,\"Y\":-32000,\"Width\":60000,\"Height\":60000,\"Maximized\":false}");
+                var window = new TrayWindow(view, tray, path);
+                var bounds = view.Bounds;
+                Require(Screen.FromRectangle(bounds).WorkingArea.Contains(bounds),
+                        "oversized rectangle did not fit connected screen");
+            }
             foreach (var text in new[] { "{}", "{\"closeToTray\":1}", "{\"closeToTray\":\"true\"}",
                                          "{\"closeToTray\":false}", "null", "{", "invalid" })
             {

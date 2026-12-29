@@ -4,6 +4,12 @@
 // attributes, never filenames, user labels, form values or generated HTML.
 (() => {
   const messages=new Map([
+    ["创作与管理","Workspace"],["切换侧栏","Toggle sidebar"],["快速查找","Quick find"],["快速查找 · Ctrl+K","Quick find · Ctrl+K"],
+    ["搜索片段、角色、武器或标签","Search clips, characters, weapons or tags"],["任务管理","Task manager"],
+    ["多选片段","Select multiple clips"],["多选","Select"],["清空选择","Clear"],["制作合集","Make montage"],["退出多选","Exit selection"],
+    ["已存筛选","Saved filters"],["保存当前筛选","Save current filters"],["筛选名称","Filter name"],["例如 R6 收藏 · 三杀以上","e.g. R6 favorites · 3+ kills"],
+    ["只在本机记录筛选条件和排序，新增录像会自动匹配。","Filters and sort order stay on this device. New recordings are matched automatically."],
+    ["无法快速预览，请打开播放器。","Quick preview unavailable. Open the full player."],
     ["集锦工作室 2.0","Montage Studio 2.0"],["实时预览","Live preview"],["特效","FX"],
     ["关键帧最多 32 个，请检查时间、缩放比例和中心位置。","Use up to 32 keyframes. Check the time, zoom and center position."],
     ["同一帧只能设置一个关键帧。","Use only one keyframe per frame."],

@@ -3,6 +3,13 @@
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  rail:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1M9 3v18',
+  command:'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V9',
+  checklist:'M9 6h12M9 12h12M9 18h12M2 6l1.5 1.5L6 4M2 12l1.5 1.5L6 10M2 18l1.5 1.5L6 16',
+  tasks:'M3 12a9 9 0 1 0 9-9M3 4v4h4M4 8a9 9 0 0 1 8-5M12 7v5l3 2',
+  peek:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  bookmark:'M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z',
+  tick:'m4 12 5 5L20 6',
   organize:'M3 5h18v4H3z M5 9v10q0 1 1 1h12q1 0 1-1V9 M9 13h6',
   chart:'M3 3v18h18M8 16v-5m5 5V4m5 12V8',
   palette:'M12 3a9 9 0 0 0 0 18c4 0-1-5 4-5 4 0 5-2 5-5a9 9 0 0 0-9-8ZM7 11h.5M10 7h.5M15 7h.5M17 11h.5',
@@ -126,7 +133,10 @@ function choices() {
     }
     select.replaceChildren(new Option(t(title),''), ...values.map(s=>new Option(key==='rank'?t(s):s,s)));
     if (key==='rank' && !select.disabled) select.add(new Option(t('未标注'),'__empty__'));
-    if (!select.disabled && (values.includes(previous) || (key==='rank' && previous==='__empty__'))) select.value=previous;
+    if (!select.disabled && previous) {
+      if(![...select.options].some(o=>o.value===previous))select.add(new Option(previous,previous));
+      select.value=previous;
+    }
   }
 }
 function renderHero(results) {
@@ -144,13 +154,15 @@ function renderHero(results) {
     <div class="hero-body">
       <div class="eyebrow">${icon('bolt')}${t('高光回放')}<span></span>${sourceIcon(c)}${esc(t(c.source))}</div>
       <div class="hero-title ${c.game}">${gameName(c)}</div>
-      <div class="hero-meta">${meta}<em>·</em><span class="stat">${icon('target')}${clipStats(c)}</span><em>·</em>${icon('clock')}${time(c.duration)}</div>
+      <div class="hero-performance"><span class="stat">${icon('target')}${clipStats(c)}</span><em>·</em>${icon('clock')}${time(c.duration)}</div>
+      <div class="hero-meta">${meta}</div>
       <div class="row">
         <button class="solid" data-play="${c.id}">${icon('play')}${t('播放片段')}</button>
         <button class="glass" data-trim="${c.id}">${icon('cut')}${t('裁剪导出')}</button>${heart(c)}
       </div>
     </div>
-    ${group.length>1?`<div class="carousel"><div class="dots">${group.map((_,i)=>`<button aria-label="${t('第 '+(i+1)+' 条回放','Clip '+(i+1))}" class="${i===featured?'active':''}" data-slide="${i}"></button>`).join('')}</div>
+    ${group.length>1?`<div class="carousel"><div class="dots">${group.map((r,i)=>`<button aria-label="${t('第 '+(i+1)+' 条回放','Clip '+(i+1))}" class="${i===featured?'active':''}" aria-pressed="${i===featured}" title="${esc(r.title)}" data-slide="${i}"><img alt="" src="${imageUrl(r,'thumb')}"><small>${r.clipKills}K</small></button>`).join('')}</div>
+      <span class="hero-index">${two(featured+1)} <em>/ ${two(group.length)}</em></span>
       <button class="glass" data-slide="${(featured+group.length-1)%group.length}" aria-label="${t('上一条')}">${icon('left')}</button>
       <button class="glass" data-slide="${(featured+1)%group.length}" aria-label="${t('下一条')}">${icon('right')}</button></div>`:''}`;
 }
@@ -160,7 +172,7 @@ function card(c,place=0) {
   const group = section==='duplicate' ? `<span>${t('组','Group')} ${esc(c.duplicate.slice(0,6))}</span>` : '';
   const tags=(c.tags||[]).filter(tag=>tag!==c.kills+'杀').map(tag=>c.tagEdits==null?t(tag):tag);
   const ribbon=place?`<strong class="place" aria-label="${t('当周第 '+place+' 名','Weekly rank '+place)}">#${place}</strong>`:'';
-  return `<article>
+  return `<article data-clip="${c.id}">
     <button class="card" data-play="${c.id}">
       <span class="still">
         <img loading="lazy" decoding="async" src="${imageUrl(c,'thumb')}" alt="">
@@ -175,6 +187,8 @@ function card(c,place=0) {
       </span>
     </button>
     ${heart(c)}
+    <button class="clip-pick" data-pick="${c.id}" aria-label="${t('多选片段')}" title="${t('多选片段')}">${icon('tick')}</button>
+    <button class="clip-peek" data-peek="${c.id}" title="${t('快速预览 · 空格','Quick view · Space')}" aria-label="${t('快速预览','Quick view')}">${icon('peek')}</button>
     <button class="clip-cut" data-trim="${c.id}" title="${t('裁剪导出')}" aria-label="${t('裁剪导出')}">${icon('cut')}</button>
   </article>`;
 }
@@ -300,9 +314,12 @@ function draw() {
   renderHero(rows);
   $('cards').classList.toggle('weekly',weekly);
   const continuous=!weekly && entries.length>pageSize*2 && !!window.clipGrid;
-  window.clipGrid?.clear();
   if(continuous) window.clipGrid.show($('cards'),entries,card);
-  else $('cards').innerHTML=entries.slice((page-1)*perPage,page*perPage).map(item=>weekly?weekBlock(item):card(item)).join('');
+  else {
+    window.clipGrid?.clear();
+    $('cards').innerHTML=entries.slice((page-1)*perPage,page*perPage).map(item=>weekly?weekBlock(item):card(item)).join('');
+  }
+  window.clipDesktop?.paint();
   $('empty').hidden = !!rows.length;
   if (!rows.length) {
     const empty = !clips.length, filtered = n || terms.length || selected.length;
@@ -362,7 +379,10 @@ $('filter').onclick = () => {
   draw();
 };
 for(const key of [...fields,'sort']) $(key).onchange = () => {
-  if (key==='game') choices();
+  if (key==='game') {
+    for(const name of ['map','character','rank']) $(name).value='';
+    choices();
+  }
   refreshView();
 };
 let searchDelay;
@@ -374,11 +394,6 @@ $('query').oninput = () => {
 $('reset').onclick = resetFilters;
 $('prevPage').onclick = () => {page--;draw();window.scrollTo(0,0);};
 $('nextPage').onclick = () => {page++;draw();window.scrollTo(0,0);};
-document.addEventListener('keydown',e => {
-  if (!document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
-    e.preventDefault(); window.clipHub?.close(); $('query').select();
-  }
-});
 document.addEventListener('click', event => {
   const b = event.target.closest('button');
   if (!b) return;
@@ -389,7 +404,7 @@ document.addEventListener('click', event => {
   if ('back' in d) navigate('all');
   if ('clear' in d) resetFilters();
   if ('openFolders' in d) openSettings();
-  if ('slide' in d) {featured=Number(d.slide);draw();}
+  if ('slide' in d) {featured=Number(d.slide);renderHero(filteredClips);}
   if ('close' in d) b.closest('dialog').close();
   if (d.fav) favorite(d.fav).catch(handle);
   if (d.play || d.trim) openClip(d.play || d.trim, !!d.trim);
@@ -404,6 +419,7 @@ document.addEventListener('error', e => {
 // Only modified fields become local overrides. The recording software may add more tags later.
 async function edit(c,fields) {
   const updated = await api('edit',{id:c.id, fields});
+  client.edited();
   Object.assign(c, updated);
   const row = clips.find(v=>v.id===c.id);
   if (row) {Object.assign(row,updated);searchIndex.delete(row);}
@@ -411,12 +427,16 @@ async function edit(c,fields) {
   if ('map' in fields || 'character' in fields || 'rank' in fields) choices();
   draw();
 }
+const savingFavorites=new Set();
 async function favorite(key) {
   const c=clips.find(v=>v.id===key);
-  if (!c) return;
-  await edit(c,{favorite:!c.favorite});
-  if (active?.id===key) {active.favorite=c.favorite;setHeart();}
-  toast(c.favorite?t('已加入收藏'):t('已取消收藏'));
+  if (!c || savingFavorites.has(key)) return;
+  savingFavorites.add(key);
+  try {
+    await edit(c,{favorite:!c.favorite});
+    if (active?.id===key) {active.favorite=c.favorite;setHeart();}
+    toast(c.favorite?t('已加入收藏'):t('已取消收藏'));
+  } finally { savingFavorites.delete(key); }
 }
 function setHeart() {
   $('fav').innerHTML=icon('heart');
@@ -868,6 +888,17 @@ function setStatus(info) {
     showJob();
   }
 }
+const client=window.ClipLibrary.connect(api,data=>{
+  clips=data.clips;
+  roots=data.roots;
+  rootSources=data.rootSources;
+  $('openExports').title=data.exports;
+  revision=data.revision;
+  updateSidebar();
+  choices();
+  draw();
+  window.dispatchEvent(new Event('librarychange'));
+});
 window.reloadManagedLibrary=async()=>{
   if(revision<0 && !clips.length && !lastStatus?.welcome) {
     const recent=await api('recent');
@@ -876,19 +907,11 @@ window.reloadManagedLibrary=async()=>{
       roots=recent.roots;
       rootSources=recent.rootSources;
       draw();
+      window.clipDesktop?.sync();
       await new Promise(done=>setTimeout(done,20));
     }
   }
-  const data=await api('library?view=grid');
-  if(data.revision<=revision) return;
-  clips=data.clips;
-  roots=data.roots;
-  rootSources=data.rootSources;
-  $('openExports').title=data.exports;
-  updateSidebar();
-  choices();
-  draw();
-  revision=data.revision;
+  await client.refresh();
 };
 $('cleanDuplicates').onclick=()=>window.openManager('clean');
 async function poll() {
@@ -896,7 +919,7 @@ async function poll() {
     const info=await api('status');
     const finished=scanning && !info.scanning;
     setStatus(info);
-    if (revision!==info.revision) await window.reloadManagedLibrary();
+    if (client.stale(info)) await window.reloadManagedLibrary();
     else if (finished && !clips.length) draw();
     schedule(scanning || currentJob.state==='running' || waiting || info.settings?.download?.state==='running' || info.settings?.checking ? 500 :
       analysisState.state==='running' ? 1600 : 5000);

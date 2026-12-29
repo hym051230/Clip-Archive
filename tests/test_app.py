@@ -236,6 +236,44 @@ class HTTPTests(unittest.TestCase):
         self.assertNotIn("Content-Encoding",self.request("/api/library?view=grid",
                                                        headers={"Accept-Encoding":"gzip;q=0"})[0])
 
+    def test_desktop_sync_roundtrip_restart_and_legacy_grid(self):
+        route = "/api/library?view=sync"
+        first = self.api(route)
+        self.assertNotIn("base", first)
+        self.assertEqual(first["clips"], self.api("/api/library")["clips"])
+        self.assertEqual(first["epoch"], self.api("/api/status")["epoch"])
+        self.assertEqual(first["epoch"], self.api("/api/recent")["epoch"])
+        cursor = route + "&since={revision}&epoch={epoch}".format(**first)
+        unchanged = self.api(cursor)
+        self.assertEqual(unchanged["base"], first["revision"])
+        self.assertEqual(unchanged["clips"], [])
+        self.assertEqual(unchanged["removed"], [])
+        self.assertNotIn("order", unchanged)
+
+        self.api("/api/edit", {"id": self.clip_id, "fields": {"favorite": True}})
+        self.api("/api/events", {"id": self.clip_id, "events": [dict(kind="kill", t=.5)]})
+        headers, body = self.request(cursor, headers={"Accept-Encoding": "br, gzip"})
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        diff = json.loads(gzip.decompress(body))
+        self.assertEqual(diff["base"], first["revision"])
+        self.assertEqual(diff["revision"], first["revision"] + 2)
+        self.assertNotIn("order", diff)
+        clip, = diff["clips"]
+        self.assertNotIn("_hud", clip)
+        self.assertTrue(clip["favorite"])
+        self.assertEqual(clip["clipKills"], 1)
+        self.assertEqual(self.api(cursor), diff)
+
+        # A reader with no valid baseline must never see a cached patch.
+        for url in (cursor.replace(first["epoch"], "previous-process"),
+                    cursor + "&since=0", route + "&since=0", route + "&epoch=" + first["epoch"] + "&since=-1"):
+            full = self.api(url)
+            self.assertNotIn("base", full)
+            self.assertEqual(full["clips"], [clip])
+        headers, body = self.request("/api/library?view=grid", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(json.loads(gzip.decompress(body)), full)
+        self.request(cursor, headers={"Sec-Fetch-Site": "cross-site"}, expected=403)
+
     def test_update_actions_never_take_a_client_path_or_url(self):
         self.request("/api/download-update", {"url":"file:///external"}, expected=400)
         self.request("/api/reveal-update", {"path":"external.exe"}, expected=400)
@@ -516,7 +554,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(response["cuts"], [])
 
     def test_modes_and_validated_audio_and_ranges(self):
-        self.assertEqual(self.api("/api/status")["version"], "1.5.0")
+        self.assertEqual(self.api("/api/status")["version"], "2.0.0")
         choices = self.api(f"/audio-options/{self.clip_id}")
         self.assertEqual([o["index"] for o in choices], [0])
         for mode in ("full", "highlights", "clutch"):

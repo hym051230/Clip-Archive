@@ -1,0 +1,184 @@
+/* Desktop workspace. Respect the selected theme and the virtual grid's 16:9 pitch. */
+@media(min-width:961px){
+  :root{--side:clamp(218px,15.8vw,258px);--pad:clamp(22px,2.25vw,48px);--bar:68px}
+  aside{padding:0 12px 12px;scrollbar-width:thin}
+  aside nav{padding:0 2px}
+  aside .brand{height:var(--bar);gap:8px;padding:0 9px;letter-spacing:-.75px;font-size:20px}
+  aside .brand img{width:32px;height:32px}
+  .brand small{font:650 10px 'Segoe UI',sans-serif;letter-spacing:.15px;color:var(--accent);padding:2px 5px;border:1px solid var(--accent-edge);border-radius:5px}
+  aside nav button{height:clamp(32px,4.12vh,43px);margin:1px 0;padding:0 10px;gap:11px;font-size:13px;border-radius:8px;position:relative}
+  aside nav button.current:before{content:"";width:3px;height:16px;border-radius:4px;position:absolute;left:-3px;background:var(--accent)}
+  .insights-open nav [data-nav].current:before{display:none}
+  aside nav h3,aside nav h3:first-child{font:600 11px 'Segoe UI','Microsoft YaHei UI',sans-serif;letter-spacing:1px;text-transform:uppercase;padding:clamp(9px,1.75vh,22px) 10px 6px}
+  aside nav h3:first-child{padding-top:8px}
+  aside nav .icon{width:17px;height:17px}
+  aside nav .game{width:18px;height:18px}
+  .storage{padding:19px 11px 12px}
+  .storage .meter{margin:10px 0 7px}
+  #used{height:4px}
+  aside .side-link{height:42px;padding:0 11px;flex-shrink:0;font-size:13px}
+  body.rail{--side:70px}
+  .rail aside{padding-inline:9px;scrollbar-width:none}
+  .rail aside .brand b,.rail aside .brand small,.rail aside nav small,.rail .storage,.rail aside .credit,.rail aside .side-link .external{display:none}
+  .rail aside .brand,.rail aside nav button,.rail aside .side-link{font-size:0;gap:0;justify-content:center;padding:0}
+  .rail aside nav h3{font-size:0;margin:10px 9px;padding:0;border-top:1px solid var(--line)}
+  .rail aside nav h3:first-child{display:none}
+  .rail .side-link{margin-top:auto}
+}
+@media(min-width:961px) and (max-height:810px){
+  aside .brand{height:52px}
+  aside nav h3{padding-top:8px}
+  aside nav button{height:31px}
+  aside .storage{padding-block:10px}
+}
+header{gap:8px}
+header .square,header .outline,#commandOpen{height:35px;font-size:13px}
+header .square{width:34px}
+header .outline{padding:0 12px}
+header label.search{width:clamp(185px,27vw,510px);height:37px;min-width:105px}
+.search input{min-width:0}
+header #railToggle{margin-left:-7px}
+#language{padding:0 8px;border-color:transparent;background:transparent;color:var(--dim)}
+#rescan{margin-left:-4px}
+#tasksOpen{position:relative}
+#tasksOpen small{position:absolute;top:-2px;right:-4px;min-width:16px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-size:10px;line-height:16px;padding-inline:3px}
+#tasksOpen.paused small{background:#efbf80;color:#231807}
+#commandOpen{font-size:12px;padding:0 9px;color:var(--dim);gap:6px;border-color:transparent;background:transparent}
+#commandOpen:hover{background:var(--skin-hover);color:var(--ink)}
+#commandOpen kbd{font-size:11px}
+#libraryPage{padding-top:clamp(16px,1.55vw,28px)}
+#spotlight{min-height:clamp(250px,19vw,360px);border-radius:16px;background:linear-gradient(110deg,var(--sidebar),var(--accent-soft))}
+#spotlight:before{background:linear-gradient(90deg,#060b12f7,#080e18bc 24%,#10182228 68%,#10182218),linear-gradient(0deg,#0408109c,transparent 55%);box-shadow:inset 0 0 0 1px #ffffff16}
+.hero-body{padding:clamp(24px,2.3vw,52px)}
+.hero-title,.hero-title.r6{font-size:clamp(40px,4vw,76px);margin:12px 0}
+.hero-title.r6{font-size:clamp(34px,3.45vw,67px)}
+.hero-body .eyebrow{color:#ebeff4;font-size:12px;letter-spacing:.4px}
+.eyebrow>.bolt{color:var(--accent)}
+.hero-performance{display:flex;align-items:center;gap:8px;font:600 15px 'Segoe UI','Microsoft YaHei UI',sans-serif;font-variant-numeric:tabular-nums}
+.hero-performance .target,.hero-performance .clock{color:var(--accent);height:16px;width:16px}
+.hero-performance em{font-style:normal;color:#ffffff68}
+.hero-meta{color:#c0c7d0;gap:7px;font-size:12px;margin-top:6px}
+.hero-body .row{margin-top:22px}
+.hero-body button{height:38px;font-size:13px}
+.hero-body .heart-btn{width:38px}
+#spotlight .carousel{display:flex;gap:7px;bottom:clamp(24px,2.3vw,52px);right:clamp(20px,2vw,40px)}
+.hero-index{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:#fff;margin-inline:5px}
+.hero-index em{color:#ccd1d6;font-style:normal}
+#spotlight .dots{display:flex;gap:8px;margin-right:6px}
+#spotlight .dots button{position:relative;overflow:hidden;width:clamp(57px,4.8vw,94px);height:auto;aspect-ratio:1.6;border:1px solid #ffffff55;border-radius:6px;box-shadow:0 2px 9px #0005;opacity:.76}
+#spotlight .dots button:before{display:none}
+.dots img{width:100%;height:100%;object-fit:cover}
+.dots small{position:absolute;bottom:2px;right:3px;font-size:10px;text-shadow:0 1px 3px black;font-weight:700;color:white}
+#spotlight .dots button.active{outline:2px solid var(--accent);outline-offset:2px;opacity:1}
+#spotlight .dots button:hover{opacity:1;transform:translateY(-2px)}
+#spotlight:not([hidden])+.library-head{margin-top:clamp(21px,1.8vw,35px)}
+.library-head{gap:8px;margin-bottom:16px}
+.library-head h1{font-size:23px;letter-spacing:-.6px}
+#count{font-size:12px;font-variant-numeric:tabular-nums}
+.library-head .outline,.library-head .views{height:35px}
+.library-head .outline:not(.sort){padding-inline:12px}
+.library-head .views button{height:27px}
+#cards.grid:not(.weekly){gap:18px 16px;grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(228px,17vw,340px)),1fr))}
+#cards article .card{border-radius:11px;box-shadow:inset 0 0 0 1px var(--line)}
+#cards .caption{padding:12px 13px;gap:8px}
+#cards .caption b{font-size:13px}
+#cards article:hover .card{box-shadow:inset 0 0 0 1px var(--skin-edge)}
+#cards .still .source-tag{font-size:11px;border-radius:5px}
+#cards article .clip-peek,#cards article .clip-pick{opacity:0;pointer-events:none}
+#cards article .clip-peek{right:78px}
+#cards article .clip-pick{right:111px;border-radius:7px}
+#cards.grid article .clip-pick{left:10px;top:42px;right:auto}
+#viewActions{grid-column:1/-1;flex-basis:100%;border-top:1px solid var(--line);padding-top:6px}
+#viewDialog{width:min(500px,94vw)}
+#viewForm{display:flex;align-items:flex-end;gap:12px;margin:18px 22px 0}
+#viewForm label{min-width:0;flex:1}
+#viewForm input{width:100%}
+#viewHelp{font-size:13px;line-height:1.5;color:var(--dim);margin:16px 22px}
+#viewList{overflow:auto;max-height:47vh;padding:0 16px 12px}
+#viewList:empty{display:none}
+#viewList .row{border-top:1px solid var(--line);padding:5px 0}
+.view-item{flex:1;min-width:0;height:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:5px;text-align:left;padding:9px}
+.view-item:hover{background:var(--line)}
+.view-item small{color:var(--dim)}
+.view-item>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cards .list article .card,#cards.list .card{padding-right:152px}
+#cards.list article .clip-peek{right:90px}
+#cards.list article .clip-pick{right:125px}
+#cards article:is(:hover,:focus-within) :is(.clip-peek,.clip-pick),.picking #cards article .clip-pick{opacity:1;pointer-events:auto}
+#cards article .clip-peek svg,#cards article .clip-pick svg{width:16px;height:16px}
+.picking #cards article .clip-pick{background:#0d131be3;border:1px solid #ffffff9c}
+.picking #cards article:not(.is-picked) .clip-pick svg{visibility:hidden}
+#cards article.is-picked .clip-pick,#pickMode[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+#cards article.is-picked .card{outline:2px solid var(--accent);outline-offset:1px}
+.picking #libraryPage{padding-bottom:110px}
+#selectionBar{position:fixed;bottom:20px;left:calc(var(--side) + var(--pad));right:var(--pad);z-index:4;margin:auto;max-width:905px;display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--accent-edge);border-radius:14px;box-shadow:0 10px 50px #030608bb;padding:12px 14px}
+#chosen{color:var(--accent);font-weight:600;font-size:13px}
+#selectionStrip{display:flex;align-items:center;gap:6px;flex:1;overflow-x:auto;scrollbar-width:thin;min-height:38px}
+#selectionStrip button{flex:0 0 60px;height:35px;overflow:hidden;border-radius:5px;position:relative}
+#selectionStrip img{width:100%;height:100%;object-fit:cover}
+#selectionStrip button:is(:hover,:focus-visible):after{content:'×';display:grid;place-items:center;position:absolute;inset:0;color:white;background:#10161cb3;font-size:20px}
+#quickView{width:min(1100px,94vw);border-radius:14px}
+#quickTitle{min-width:0}
+#quickPosition,#quickInfo{font-size:12px;color:var(--dim)}
+#quickInfo{margin-top:6px;line-height:1.6}
+.quick-stage{position:relative;background:#04060a}
+#quickPlayer{display:block;width:100%;height:min(60dvh,53vw);max-height:none;object-fit:contain}
+#quickFailure{position:absolute;top:45%;width:100%;text-align:center;color:white;background:#000a;padding:10px}
+.quick-stage .glass{position:absolute;top:calc(50% - 21px);height:42px;width:42px;padding:0;border-radius:50%}
+#quickPrev{left:15px}
+#quickNext{right:15px}
+#quickActions{padding:16px 21px;flex-wrap:wrap}
+@media(max-width:1370px){
+  #commandOpen span{display:none}
+  #spotlight .dots button{width:52px}
+  #spotlight .dots{gap:6px}
+}
+@media(max-width:1190px){
+  #commandOpen kbd,#sync,#spotlight .dots{display:none}
+  #commandOpen{padding:0 7px}
+  #folders,#aiOpen{font-size:0;gap:0;padding:0;width:34px}
+  header label.search{flex:1}
+  .library-head .outline:not(.sort){padding-inline:9px}
+  #montageFiltered span{display:none}
+}
+@media(max-width:960px){
+  #railToggle,.mobile-brand{display:none}
+  header{gap:4px;padding-right:var(--pad)}
+  #selectionBar{left:var(--pad)}
+  #openExports{position:static;width:40px;height:37px;padding:0;display:flex;font-size:0;gap:0;border:0}
+  #openExports .icon{display:block;width:18px}
+  #openExports .external{display:none}
+  aside{flex-direction:row;align-items:center;gap:4px}
+  aside nav{flex:1}
+  aside .credit{display:none}
+}
+@media(max-width:700px){
+  #libraryPage{padding-top:7px}
+  header{height:auto;min-height:48px;flex-wrap:wrap;gap:2px}
+  header .square,header #commandOpen,header #aiOpen,header #folders,header #language{width:30px;padding:0;font-size:0;gap:0;border:none}
+  header #language{font-size:12px}
+  .hero-title,.hero-title.r6{font-size:clamp(26px,6.7vw,39px)}
+  .hero-body{padding:21px 16px}
+  .hero-performance{font-size:12px}
+  .hero-meta{font-size:11px}
+  .hero-index{display:none}
+  #spotlight .carousel{bottom:23px;right:12px}
+  .library-head{flex-wrap:wrap}
+  .section-name{width:100%}
+  .library-head .outline:not(.sort){font-size:0;gap:0;padding:0 8px}
+  .library-head .views button{width:28px}
+  .library-head .sort select{padding:0 22px 0 25px;font-size:12px}
+  .library-head .sort .icon.sort{left:6px}
+  #cards.list .card{padding-right:44px}
+  #cards.list article .clip-pick{right:8px}
+  #cards.list article .clip-peek,#cards.list article:not(.is-picked) .clip-pick,.picking #cards.list .heart-btn{display:none}
+  .picking #cards.list article .clip-pick{display:flex}
+  #selectionBar{gap:6px;bottom:10px;padding:10px;flex-wrap:wrap}
+  #selectionStrip{flex-basis:100%;order:-1}
+  #selectionStrip:empty{display:none}
+  #chosen{flex:1;font-size:12px}
+  #sendSelection,#clearPicks{padding:0 6px;font-size:12px}
+  #quickActions{padding:10px;gap:5px}
+  #quickActions div{width:100%}
+}
+@media(max-width:415px){#spotlight .carousel{top:12px;bottom:auto}}

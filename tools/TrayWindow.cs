@@ -18,13 +18,27 @@ internal sealed class TrayWindow
         public object CloseToTray { get; set; }
     }
 
+    [DataContract]
+    sealed class Placement
+    {
+        [DataMember(IsRequired = true)] public int X;
+        [DataMember(IsRequired = true)] public int Y;
+        [DataMember(IsRequired = true)] public int Width;
+        [DataMember(IsRequired = true)] public int Height;
+        [DataMember(IsRequired = true)] public bool Maximized;
+    }
+
     readonly Form window;
     readonly NotifyIcon tray;
     readonly string preferences;
+    readonly string placement;
+    readonly Size minimum;
     bool exiting;
     bool restoring;
     FormWindowState previous = FormWindowState.Normal;
     Rectangle normalBounds;
+    Rectangle savedBounds;
+    bool savedMaximized;
 
     [DllImport("user32.dll")]
     static extern bool IsIconic(IntPtr handle);
@@ -34,13 +48,26 @@ internal sealed class TrayWindow
 
     internal bool Upgrading { get; set; }
 
-    internal TrayWindow(Form window, NotifyIcon tray, string preferences)
+    internal TrayWindow(Form window, NotifyIcon tray, string preferences, bool safeMode = false)
     {
         this.window = window;
         this.tray = tray;
         this.preferences = preferences;
+        minimum = window.MinimumSize;
+        FitMinimum(Screen.PrimaryScreen.WorkingArea);
+        if (!safeMode)
+        {
+            placement = Path.Combine(Path.GetDirectoryName(preferences), "desktop-window.json");
+            LoadPlacement();
+        }
         tray.DoubleClick += (s, e) => Restore();
-        window.Shown += (s, e) => RememberPlacement();
+        window.Shown += (s, e) => {
+            RememberPlacement();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
+        };
+        window.Disposed += (s, e) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged;
+        window.ResizeEnd += (s, e) => SavePlacement();
+        window.FormClosed += (s, e) => SavePlacement();
         window.LocationChanged += (s, e) => RememberPlacement();
         window.Resize += (s, e) => {
             if (restoring || exiting) return;
@@ -60,7 +87,9 @@ internal sealed class TrayWindow
         foreach (var screen in Screen.AllScreens)
         {
             var visible = Rectangle.Intersect(bounds, screen.WorkingArea);
-            if (visible.Width >= 80 && visible.Height >= 40) return true;
+            // A visible bottom edge alone is useless if the title bar cannot be reached.
+            if (visible.Width >= 80 && visible.Height >= 40 &&
+                bounds.Top >= screen.WorkingArea.Top - 12) return true;
         }
         return false;
     }
@@ -75,10 +104,97 @@ internal sealed class TrayWindow
 
     Rectangle RecoveryBounds()
     {
-        if (OnScreen(normalBounds)) return normalBounds;
-        // A formerly connected monitor may be gone.
         var area = Screen.FromRectangle(normalBounds).WorkingArea;
-        return Centered(area, normalBounds.Size);
+        FitMinimum(area);
+        var size = new Size(Math.Min(area.Width, Math.Max(normalBounds.Width, window.MinimumSize.Width)),
+                            Math.Min(area.Height, Math.Max(normalBounds.Height, window.MinimumSize.Height)));
+        if (normalBounds.IsEmpty || !OnScreen(normalBounds))
+            return Centered(area, normalBounds.IsEmpty ? Size.Empty : size);
+        return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - size.Width, normalBounds.X)),
+                             Math.Max(area.Top, Math.Min(area.Bottom - size.Height, normalBounds.Y)),
+                             size.Width, size.Height);
+    }
+
+    void FitMinimum(Rectangle area)
+    {
+        // A small monitor must still expose the entire title bar, including X.
+        window.MinimumSize = new Size(Math.Min(area.Width, minimum.Width), Math.Min(area.Height, minimum.Height));
+    }
+
+    void DisplayChanged(object sender, EventArgs args)
+    {
+        if (!window.IsHandleCreated || window.IsDisposed) return;
+        try {
+            window.BeginInvoke((Action)delegate {
+                if (exiting || restoring || !window.Visible || window.WindowState != FormWindowState.Normal) return;
+                window.Bounds = RecoveryBounds();
+            });
+        }
+        catch (InvalidOperationException) { } // Window closed while the monitor changed.
+    }
+
+    // Save logical state, never Windows' minimized coordinates. Keep this
+    // separate from preferences.json, which is owned by the local service.
+    void LoadPlacement()
+    {
+        Placement record;
+        try
+        {
+            using (var stream = File.OpenRead(placement))
+            {
+                if (stream.Length == 0 || stream.Length > 2048) return;
+                record = new DataContractJsonSerializer(typeof(Placement)).ReadObject(stream) as Placement;
+            }
+        }
+        catch (IOException) { return; }
+        catch (UnauthorizedAccessException) { return; }
+        catch (SerializationException) { return; }
+        catch (XmlException) { return; }
+        catch (FormatException) { return; }
+        catch (OverflowException) { return; }
+        if (record == null || record.Width < 100 || record.Height < 80 ||
+            record.Width > 65535 || record.Height > 65535 ||
+            record.X < -1000000 || record.Y < -1000000 || record.X > 1000000 || record.Y > 1000000) return;
+        normalBounds = new Rectangle(record.X, record.Y, record.Width, record.Height);
+        window.StartPosition = FormStartPosition.Manual;
+        normalBounds = RecoveryBounds();
+        window.Bounds = normalBounds;
+        if (record.Maximized) window.WindowState = previous = FormWindowState.Maximized;
+    }
+
+    void SavePlacement()
+    {
+        bool maximized = previous == FormWindowState.Maximized;
+        if (placement == null || normalBounds.IsEmpty ||
+            (normalBounds == savedBounds && maximized == savedMaximized)) return;
+        var record = new Placement { X = normalBounds.X, Y = normalBounds.Y, Width = normalBounds.Width,
+                                     Height = normalBounds.Height, Maximized = maximized };
+        string temp = placement + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                new DataContractJsonSerializer(typeof(Placement)).WriteObject(stream, record);
+            }
+            if (File.Exists(placement)) File.Replace(temp, placement, null);
+            else File.Move(temp, placement);
+            created = false;
+            savedBounds = normalBounds;
+            savedMaximized = maximized;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        finally
+        {
+            if (created)
+            {
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     static Rectangle Centered(Rectangle area, Size size)
@@ -120,6 +236,7 @@ internal sealed class TrayWindow
 
     void Hide()
     {
+        SavePlacement();
         tray.Visible = true;
         window.Hide();
     }
@@ -134,9 +251,12 @@ internal sealed class TrayWindow
             // WinForms and the native window may disagree after Hide().
             const int SW_RESTORE = 9;
             if (IsIconic(window.Handle)) ShowWindow(window.Handle, SW_RESTORE);
-            if (resetPosition || window.WindowState == FormWindowState.Minimized || !OnScreen(window.Bounds))
+            if (resetPosition || window.WindowState == FormWindowState.Minimized || !OnScreen(window.Bounds)
+                || (window.WindowState == FormWindowState.Normal &&
+                    !Screen.FromRectangle(window.Bounds).WorkingArea.Contains(window.Bounds)))
             {
                 window.WindowState = FormWindowState.Normal;
+                if (resetPosition) FitMinimum(Screen.PrimaryScreen.WorkingArea);
                 window.Bounds = resetPosition ? Centered(Screen.PrimaryScreen.WorkingArea, Size.Empty) : RecoveryBounds();
             }
             if (!resetPosition && previous == FormWindowState.Maximized) window.WindowState = previous;
@@ -144,6 +264,7 @@ internal sealed class TrayWindow
         }
         finally { restoring = false; }
         RememberPlacement();
+        if (resetPosition) SavePlacement();
         window.BringToFront();
         window.Activate();
     }

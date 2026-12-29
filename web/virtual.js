@@ -12,6 +12,7 @@
   }
   if(typeof module==='object') {module.exports={range};return;}
   let active, frame;
+  const templates = new WeakMap();
   const observer=new ResizeObserver(()=>measure());
   function measure() {
     if(!active) return;
@@ -38,17 +39,28 @@
     for(const [i,node] of nodes) if(i<bounds.start || i>=bounds.end) node.remove();
     let ref=el.firstElementChild;
     for(let i=bounds.start;i<bounds.end;i++) {
-      if(nodes.has(i)){ref=nodes.get(i).nextElementSibling;continue;}
+      const old=nodes.get(i);
+      if(old && !active.changed){ref=old.nextElementSibling;continue;}
+      const html=render(items[i]);
+      if(old && templates.get(old)===html){
+        old.setAttribute('aria-setsize',items.length);
+        ref=old.nextElementSibling;
+        continue;
+      }
       const section=document.createElement('template');
-      section.innerHTML=render(items[i]);
+      section.innerHTML=html;
       const node=section.content.firstElementChild;
+      templates.set(node,html);
       node.dataset.rowIndex=i;
       node.setAttribute('aria-posinset',i+1);
       node.setAttribute('aria-setsize',items.length);
-      el.insertBefore(node,ref);
+      if(old){old.replaceWith(node);ref=node.nextElementSibling;}
+      else el.insertBefore(node,ref);
     }
+    active.changed=false;
     el.style.paddingTop=bounds.before+'px';
     el.style.paddingBottom=bounds.after+'px';
+    window.clipDesktop?.paintRows();
   }
   function clear(){
     if(frame) cancelAnimationFrame(frame);
@@ -61,6 +73,11 @@
     active=null;
   }
   function show(el,items,render){
+    if(active && active.el===el) {
+      Object.assign(active,{items,render,changed:true});
+      measure();
+      return;
+    }
     clear();
     active={el,items,render};
     el.replaceChildren();

@@ -200,7 +200,7 @@
       if(!names.length) list.add(new Option(t('无已标注角色'),''));
     }
   }
-  function launch(filteredMode, rows=filteredClips) {
+  function launch(filteredMode, rows=filteredClips, handpicked=false) {
     library=new Map(clips.map(c=>[c.id,c]));
     templates();
     showPane('mixSources');
@@ -230,7 +230,8 @@
     }
     const mode=$('mixPreset');
     if (filteredMode) {
-      mode.value='filtered';
+      mode.value=handpicked?'manual':'filtered';
+      if(handpicked)manual=filtered.slice();
       $('mixGame').value='all';
       $('mixFavorite').checked=false;
     }
@@ -244,6 +245,7 @@
   $('montageOpen').onclick=()=>launch(false);
   $('montageFiltered').onclick=()=>launch(true);
   window.mixHighlights=rows=>launch(true,rows);
+  window.mixHandpicked=rows=>launch(true,rows,true);
   dialog.onclose=()=>{
     controls?.stop();
     useLive=false;

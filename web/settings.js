@@ -70,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v1.5.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.0.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('片段高光筛选\n首页、每周榜、数据中心和自动合集优先片段内多杀。Apex 同击杀再比较片段新增伤害。旧录像可在「画面分析」仅补算有击杀的 Apex 片段。\n没有可靠击杀时间时跳过自动剪辑，仍可手动标记、选片和导出。',
-      'Kill-based Highlights\nFeatured clips, weekly picks and automatic montages favor in-clip kills. Apex ties use damage gained during the recording. Refresh older Apex damage under Local video analysis.\nAutomatic cuts skip clips without confirmed kill times. You can still mark events, pick clips and export manually.');
+    const installed=p('桌面工作区 2.0\n按 Ctrl+K 查找录像或功能。选中卡片按空格快速预览，左右键切换。跨游戏与筛选多选，按选择顺序送入集锦工作室。\n只同步变化的记录，记住窗口大小和位置，桌面页面异常时可直接重试。',
+      'Desktop workspace 2.0\nFind clips and actions with Ctrl+K. Press Space on a card to preview. Use the arrow keys to browse, then pick clips across views for Montage Studio.\nThe library syncs changed records. Your window remembers its position and size, and you can retry a failed desktop view.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'1.5.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.0.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;
