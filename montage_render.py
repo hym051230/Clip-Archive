@@ -21,6 +21,8 @@ _FPS = 60
 _SAMPLES = 48000 // _FPS
 _INTRO = 2 * _FPS
 _BATCH = 5
+MAX_DURATION = 900
+MAX_PARTS = 180
 SPEEDS = (.25, .5, .75, 1, 1.5, 2)
 TRANSITIONS = ("cut", "fade", "crossfade", "wipeleft", "slideright", "circleopen",
                "fadeblack", "fadewhite")
@@ -35,8 +37,8 @@ def _interval(part):
 
 
 def _timeline(parts, settings):
-    if not 1 <= len(parts) <= 24:
-        raise ValueError("请选择 1 至 24 段录像。")
+    if not 1 <= len(parts) <= MAX_PARTS:
+        raise ValueError(f"请选择 1 至 {MAX_PARTS} 段录像。")
     default = settings.get("transition", "cut")
     ms = settings.get("transitionMs", 350)
     if default not in TRANSITIONS:
@@ -91,6 +93,7 @@ class _Part:
     fade_in: int = 0
     fade_out: int = 0
     mix: list[int] | None = None
+    sequence: bool = False
 
 
 def _inputs(parts, frames, settings, cancel=None):
@@ -264,7 +267,7 @@ def _volume(settings, key, default):
 def overlay_span(raw, total, spans):
     """Validate placement in finished frames, with exclusive end points."""
     at, width, corner = raw.get("at"), raw.get("width"), raw.get("corner")
-    if (type(at) not in (int, float) or not 0 <= at <= 180
+    if (type(at) not in (int, float) or not 0 <= at <= MAX_DURATION
             or type(width) is not int or not 20 <= width <= 50
             or corner not in ("tl", "tr", "bl", "br")):
         raise ValueError("请检查画中画的位置和大小。")
@@ -332,9 +335,16 @@ def _music(command, graph, audio, index, settings, length):
     command += ["-protocol_whitelist", "file", "-stream_loop", "-1",
                 "-t", duration, "-vn", "-i", path]
     fade = min(48000, samples // 4)
+    bed = "tailmusic" if delay else "music"
     graph.append(f"{source}aresample=48000,aformat=channel_layouts=stereo,"
                  f"atrim=end_sample={samples},asetpts=N/SR/TB,volume={track},"
-                 f"afade=out:ss={samples-fade}:ns={fade},adelay={delay}S:all=1[music]")
+                 f"afade=out:ss={samples-fade}:ns={fade}[{bed}]")
+    if delay:
+        # Stream leading silence instead of allocating a stereo delay line
+        # proportional to the insertion point (up to 330 MiB at 15 minutes).
+        graph.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={delay},"
+                     "aformat=sample_fmts=fltp[prefix]")
+        graph.append("[prefix][tailmusic]concat=n=2:v=0:a=1,asettb=1/48000,asetpts=N[music]")
     graph.append("[level][music]amix=inputs=2:duration=first:normalize=0,"
                  "alimiter=level=0:limit=0.94:latency=1[master]")
     return "master"
@@ -347,8 +357,12 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         if i:
             command += ["-protocol_whitelist", "file"]
         seconds = part.source_seconds or part.frames / _FPS
-        command += ["-threads", "2", "-ss", f"{part.start:.7f}",
-                    "-t", f"{seconds:.7f}", "-i", part.path]
+        command += ["-threads", "2"]
+        if part.sequence:
+            command += ["-f", "concat", "-safe", "1"]
+        else:
+            command += ["-ss", f"{part.start:.7f}"]
+        command += ["-t", f"{seconds:.7f}", "-i", part.path]
     graph = []
     _sources(graph, parts, size, fit)
     video, audio = _join(graph, parts, overlaps)
@@ -404,8 +418,8 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     """Render a local montage without changing originals or existing exports."""
     acceleration.check_cancel(cancel)
     frames, overlaps, total = _timeline(parts, settings)
-    if total > 180 * _FPS:
-        raise ValueError("请将合集缩短至三分钟以内。")
+    if total > MAX_DURATION * _FPS:
+        raise ValueError(f"成片最长为 {MAX_DURATION // 60} 分钟。")
     settings = dict(settings, **studio.validate(settings, total))
     fit = settings.get("fit", "blur")
     if fit not in ("contain", "blur", "cover"):
@@ -427,24 +441,45 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
         with TemporaryDirectory(dir=exports, prefix=".montage-") as tmp:
             work = Path(tmp)
             sizes = _prepare_text(work, settings, size)
-            start = 0
-            if len(clips) > _BATCH:
-                # Limit both decoder count and filter buffering. PCM between
-                # batches avoids introducing AAC encoder delay at the joins.
+            # Keep every pass (including the last one) within the same decoder
+            # and command-line budget. Only overlapping joins need extra passes.
+            levels, boundaries = 1, overlaps
+            while len(boundaries) >= _BATCH:
+                levels += 1
+                boundaries = boundaries[_BATCH-1::_BATCH]
+                if not any(boundaries):
+                    break
+            start = 0.
+            for level in range(levels - 1):
+                # PCM between batches avoids AAC encoder delay at the joins.
                 batches = []
+                stage_frames = sum(c.frames for c in clips)
                 for i in range(0, len(clips), _BATCH):
                     group = clips[i:i+_BATCH]
                     joins = overlaps[i:i+len(group)-1]
-                    path = work / f"block{i}.mov"
-                    weight = .58 * sum(c.frames for c in group) / sum(frames)
+                    path = work / f"block{level}_{i}.mov"
+                    weight = .99 / levels * sum(c.frames for c in group) / stage_frames
                     backend = _render(work, group, joins, size, fit, settings, {}, path,
                                       lambda p: progress(start + weight*p), False, backend, cancel)
+                    if level:
+                        for block in group:
+                            Path(block.path).unlink()
                     length = sum(c.frames for c in group) - sum(joins)
                     batches.append(_Part(str(path), 0, length, 0, size[0] / size[1],
                                          transition=group[0].transition))
                     start += weight
                 clips = batches
                 overlaps = overlaps[_BATCH-1::_BATCH]
+                if len(clips) > _BATCH and not any(overlaps):
+                    # A cut-only boundary can be streamed by one decoder. Only
+                    # our own safe block basenames ever enter this local list.
+                    sequence = work / "blocks.ffconcat"
+                    sequence.write_text("".join(
+                        f"file {Path(c.path).name}\nduration {c.frames / _FPS:.9f}\n" for c in clips
+                    ), encoding="ascii")
+                    clips = [_Part(str(sequence), 0, sum(c.frames for c in clips), 0,
+                                   size[0] / size[1], sequence=True)]
+                    overlaps = []
             _render(work, clips, overlaps, size, fit, settings, sizes, part,
                     lambda p: progress(start + (.99-start)*p), True, backend, cancel)
         acceleration.check_cancel(cancel)

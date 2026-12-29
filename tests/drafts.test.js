@@ -50,6 +50,24 @@ test('studio excludes filenames, paths and tokens and rebuilds manual selection'
   assert.equal(blocked.body.intro,'');
 });
 
+test('custom minutes and long Studio drafts survive reopening beyond three minutes',()=>{
+  const {studioLimits}=require('../web/drafts.js');
+  assert.equal(studioLimits.customSeconds('8'),480);
+  assert.ok(studioLimits.validSeconds(30));
+  for(let n=1;n<=15;n++) assert.ok(studioLimits.validSeconds(studioLimits.customSeconds(String(n))));
+  for(const value of ['','0','16','8.5','1e1','-1','8min']) assert.equal(studioLimits.customSeconds(value),null);
+  const parts=Array.from({length:180},(_,i)=>({...montage.parts[0],id:i.toString(16).padStart(24,'0')}));
+  const state={...montage,fields:{...montage.fields,mixMusicAt:'245'},parts,head:460,secondsLimit:480};
+  const edit=studioDraft(state);
+  assert.equal(edit.music.at,245);
+  assert.equal(edit.body.duration,480);
+  assert.equal(edit.body.parts.length,180);
+  assert.deepEqual(reviewStudio(edit),edit);
+  assert.equal(studioDraft({...state,parts:[...parts,parts[0]]}),null);
+  assert.equal(studioDraft({...state,secondsLimit:960}),null);
+  assert.equal(studioDraft({...state,head:901}),null);
+});
+
 test('missing or replaced originals and overlays cannot be resumed',()=>{
   const record=pack('studio',studioDraft(montage),lookup);
   assert.equal(available(record,'studio',lookup),true);

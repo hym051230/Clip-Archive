@@ -110,17 +110,14 @@ class Plans(unittest.TestCase):
         self.assertEqual(self.plan(preset="week", parts=[manual])["parts"][0]["end"], 4)
         self.assertEqual(self.plan(preset="selection", ids=[second["id"]])["parts"][0]["kills"], 0)
 
-    def test_truncated_ace_keeps_dense_kills_instead_of_an_empty_tail(self):
+    def test_compact_ace_keeps_all_five_kills_in_a_short_reel(self):
         c = self.lib.entries[0]
         c.update(kills=5, clipKills=5, duration=54,
                  events=[dict(t=t, kind="kill", score=1) for t in (4, 5, 6, 31, 48)])
-        part = self.plan(preset="today")["parts"][0]
-        self.assertEqual(part["id"], c["id"])
-        self.assertEqual(part["kills"], 3)
-        self.assertEqual(part["reason"], "3 击杀")
-        self.assertLessEqual(part["start"], 4)
-        self.assertGreater(part["end"], 6)
-        self.assertAlmostEqual(part["end"]-part["start"], 16)
+        result = self.plan(preset="today", duration=30)
+        parts = [p for p in result["parts"] if p["id"] == c["id"]]
+        self.assertEqual([p["kills"] for p in parts], [3, 1, 1])
+        self.assertLessEqual(result["duration"], 30)
 
     def test_sizing_before_ranking_preserves_a_kill_near_start_and_never_counts_end(self):
         c = self.lib.entries[0]
@@ -152,7 +149,7 @@ class Plans(unittest.TestCase):
         self.assertEqual(parts[0]["path"], entry["path"])
         self.assertEqual(parts[0]["end"], 7)
         for invalid in ({"parts": [dict(part, end=float("nan"))]}, {"parts": [dict(part, start=True)]},
-                        {"parts": [part] * 25}, {"parts": [part], "game": "apex"}, {"music": "song.wav"},
+                        {"parts": [part] * 181}, {"parts": [part], "game": "apex"}, {"music": "song.wav"},
                         {"duration": 200}, {"musicVolume": -1}, {"transition": "other"},
                         {"intro": "a"*49}, {"parts": [dict(part, end=300)]}):
             with self.assertRaises(ValueError):
@@ -177,7 +174,7 @@ class Plans(unittest.TestCase):
         self.assertEqual(edited["duration"], 40)
         self.assertIn("超出目标", edited["warning"])
         with self.assertRaises(ValueError):
-            self.plan(parts=[dict(part, speed=.25, end=26)]*2)
+            self.plan(parts=[dict(part, speed=.25, end=26)]*10)
 
     def test_studio_reject_invalid_values(self):
         part = dict(id=self.lib.entries[0]["id"], start=0, end=5)

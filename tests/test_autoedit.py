@@ -97,7 +97,9 @@ class AutoEdit(unittest.TestCase):
         self.lib = Library(first, second, other, recording(4, 6.5))
         result = self.create(duration=30, aspect="9:16")
         self.assertEqual([s["id"] for s in result["sources"]], [first["id"], recording(4)["id"]])
-        self.assertEqual(result["kills"], 2)  # Only one of the first source's two fights is used.
+        self.assertEqual(result["kills"], 3)
+        self.assertEqual([p["id"] for p in result["edit"]["body"]["parts"]],
+                         [first["id"], first["id"], recording(4)["id"]])
         self.assertEqual((result["matched"], result["skipped"]), (4, 2))
         self.assertEqual(result["edit"]["body"]["aspect"], "9:16")
 
@@ -156,8 +158,9 @@ class AutoEdit(unittest.TestCase):
         self.lib = Library(*(recording(i) for i in range(3000)),
                            *(recording(i + 3000, 8) for i in range(100)))
         result = self.create(duration=180)
-        self.assertEqual(len(result["sources"]), 24)
-        self.assertEqual(len(self.lib.reads), 24)
+        self.assertEqual(len(result["sources"]), 33)
+        self.assertEqual(len(self.lib.reads), 33)
+        self.assertEqual(result["duration"], 180)
         self.assertEqual(result["matched"], 3100)
 
     def test_worker_can_reuse_validated_scope_and_cancel_between_sources(self):

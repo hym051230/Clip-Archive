@@ -12,13 +12,14 @@ from uuid import uuid4
 
 from credits import kill_times
 from montage import plan_montage
+from montage_render import MAX_DURATION, MAX_PARTS
 
 
 _CONFLICT = "作品已在其他窗口更新或移除，请刷新后再试。"
 _CHANGED = "原始录像已更改或缺失，请重新扫描。"
 _INVALID = "作品时间轴无效，请重新检查选段。"
 _LANES = {
-    "parts": (24, {"id", "start", "end", "speed", "volume", "transition"}),
+    "parts": (MAX_PARTS, {"id", "start", "end", "speed", "volume", "transition"}),
     "overlays": (6, {"id", "start", "end", "at", "width", "corner"}),
     "keyframes": (32, {"at", "zoom", "x", "y"}),
     "captions": (48, {"start", "end", "text", "style", "position"}),
@@ -81,10 +82,10 @@ def _timeline(edit, sources):
                 or type(source["size"]) is not int or not 0 < source["size"] < 2**53):
             raise ValueError(_INVALID)
     head, music = edit.get("head", 0), edit.get("music")
-    if not _number(head, 0, 180):
+    if not _number(head, 0, MAX_DURATION):
         raise ValueError(_INVALID)
     if music is not None and (not isinstance(music, dict) or set(music) != {"at", "start", "sync"}
-                              or not _number(music["at"], 0, 180) or not _number(music["start"], 0, 86400)
+                              or not _number(music["at"], 0, MAX_DURATION) or not _number(music["start"], 0, 86400)
                               or type(music["sync"]) is not bool):
         raise ValueError(_INVALID)
     return dict(body=body, head=head, music=music)

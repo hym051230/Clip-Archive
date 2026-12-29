@@ -1050,7 +1050,7 @@ async function loadCuts(pick=false, compare=null) {
     const b=document.createElement('button');
     b.className='range';
     const star=cut.favoriteCandidate && !active.favorite?'<em class="suggest-star">★ '+t('建议收藏')+'</em>':'';
-    b.innerHTML=`<b><em class="rating" title="${t('高光评分，满分 100')}">${scoreLabel(cut.rating)}</em>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(t(cut.reason))}${star}</span>`;
+    b.innerHTML=`<b><em class="rating" title="${t('高光评分，满分 100')}">${scoreLabel(cut.rating)}</em>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(t(cut.reason))}${cut.roundSummary?' · '+cut.kills+'K':''}${star}</span>`;
     b.title=[...(cut.tags||[]).map(tag=>t(tag)),t('成片 ','Output ')+cut.kept.toFixed(2)+' '+t('秒')].join(' · ');
     b.onclick=()=>applyCut(cut,b);
     $('cuts').append(b);

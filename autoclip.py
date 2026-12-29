@@ -142,6 +142,28 @@ def analyze(clip, recognizer, progress):
             "intel": evidence, **(stats.summary() if stats else {})}
 
 
+def _round_summaries(cuts):
+    """Offer the whole R6 round as well as the original individual fights."""
+    rounds = {}
+    for cut in cuts:
+        if "roundStart" in cut:
+            rounds.setdefault(cut["roundStart"], []).append(cut)
+    for fights in rounds.values():
+        if len(fights) < 2:
+            continue
+        fights.sort(key=lambda cut: cut["start"])
+        ranges = [p.copy() for cut in fights for p in cut["ranges"]]
+        best = max(fights, key=lambda c: (c["kills"], c["rating"]))
+        yield dict(best, roundSummary=True, start=ranges[0]["start"], end=ranges[-1]["end"],
+                   ranges=ranges, reason="同回合全击杀", kills=sum(c["kills"] for c in fights),
+                   kept=round(sum(p["end"] - p["start"] for p in ranges), 2),
+                   score=min(c["score"] for c in fights), rating=max(c["rating"] for c in fights),
+                   tags=list(dict.fromkeys(tag for c in fights for tag in c["tags"])),
+                   favoriteCandidate=any(c["favoriteCandidate"] for c in fights),
+                   decisions=list(dict.fromkeys([d for c in fights for d in c["decisions"]] + ["compact"])),
+                   evidence=[e for c in fights for e in c["evidence"]])
+
+
 def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=None):
     analysis = analysis or {}
     events, warnings = reconcile(clip, analysis.get("events", []))
@@ -191,6 +213,8 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
             continue
         cut["kept"] = round(sum(part["end"] - part["start"] for part in cut["ranges"]), 2)
         confirmed.append(cut)
+    if clip["game"] == "r6":
+        confirmed += list(_round_summaries(confirmed))
     # Reconciliation creates per-request copies. Keep review-only markers
     # identifiable when the player edits an unrelated timeline event.
     accepted = {id(e) for e in hits}

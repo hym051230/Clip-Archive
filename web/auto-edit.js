@@ -56,11 +56,13 @@
   if(typeof module==='object'){module.exports={scope,writer,available};return;}
 
   const page=$('autoPage'),modal=$('autoDialog'),entry=$('autoOpen');
+  const {presets,customSeconds}=window.clipDrafts.studioLimits;
   const send=body=>api('auto-project',body);
   const today=new Date(),week=new Date();
   week.setDate(today.getDate()-6);
   const form={mode:'single',id:'',period:'7d',game:'all',favorite:false,from:localDay(week),to:localDay(today),
-    duration:60,aspect:'16:9',transition:'cut',analyze:true,export:false};
+    duration:60,minutes:'',aspect:'16:9',transition:'cut',analyze:true,export:false};
+  const durationLimit=()=>form.duration==='custom'?customSeconds(form.minutes):form.duration;
   let catalog=[],index=new Map(),sorted=[],status={},job={},paused=false,safe=false,tab='all',shown=12;
   let generation=0,loaded=-1,pending=false,hiddenTicket='',lastTicket='',opening=false,hiddenFailure='';
   const poster=(c,kind='thumb')=>c?'<img alt="" loading="lazy" src="'+esc(imageUrl(c,kind))+'">':'';
@@ -87,8 +89,12 @@
             <label>${t('结束日期','End date')}<input data-field="to" type="date" value="${form.to}"></label></div>`}
         <div class="ae-fields">${field('aspect',t('画幅 · 1080p','Format · 1080p'),[['16:9',t('B 站横屏 · 16:9','Landscape · 16:9')],['9:16',t('手机竖屏 · 9:16','Vertical · 9:16')],['4:3',t('经典 · 4:3','Classic · 4:3')],['source',t('原片比例','Source ratio')]])}
           ${field('transition',t('转场','Transition'),[['cut',t('直接切换','Cut')],['fade',t('淡入淡出','Fade')]])}</div>
-        <div class="ae-limit row"><span>${t('最长时长','Max length')}</span><div class="ae-switch">
-          ${[30,60,180].map(n=>`<button data-limit="${n}" aria-pressed="${form.duration===n}">${n===180?t('3 分钟','3 min'):n+t(' 秒',' sec')}</button>`).join('')}</div></div>
+        <div class="ae-limit row"><span id="ae-limit-label">${t('最长时长','Max length')}</span><div class="ae-switch" role="group" aria-labelledby="ae-limit-label">
+          ${presets.map(n=>`<button data-limit="${n}" aria-pressed="${form.duration===n}">${n===180?t('3 分钟','3 min'):n+t(' 秒',' sec')}</button>`).join('')}
+          <button data-limit="custom" aria-controls="ae-custom" aria-pressed="${form.duration==='custom'}">${t('自定义')}</button></div>
+          <label id="ae-custom" ${form.duration==='custom'?'':'hidden'}>${t('自定义时长（1–15 整分钟）')}
+            <input id="ae-minutes" type="number" min="1" max="15" step="1" required inputmode="numeric" placeholder="1–15" aria-describedby="ae-hint" value="${esc(form.minutes)}">
+          </label></div>
         <div class="ae-checks">${single?'':check('favorite',t('仅收藏','Favorites only'))}${check('analyze',t('补分析缺失事件','Analyze missing events'))}
           ${check('export',t('同时导出 MP4','Also export MP4'))}</div>
         <button class="solid" id="ae-generate" data-act="create">${icon('magic')}${single?t('生成单条剪辑','Create clip'):t('生成高光合集','Create reel')}</button>
@@ -102,6 +108,10 @@
       <button class="square" data-act="reload" title="${t('刷新作品','Refresh projects')}">${icon('refresh')}</button></div>
     <div id="ae-grid"></div><button id="ae-more" class="outline" data-act="more" hidden>${t('加载更多','Load more')}</button>`;
     $('ae-show').value=tab;
+    $('ae-minutes').oninput=$('ae-minutes').onchange=e=>{
+      form.minutes=e.target.value;
+      updateGenerate();
+    };
     stage();draw();progress();
   }
   function stage(){
@@ -124,13 +134,22 @@
       <div class="ae-strip">${strip.map((v,i)=>`<button data-source="${v.id}" title="${esc(v.title)}" aria-label="${esc(v.title)}" class="${single&&!i?'on':''}">${poster(v)}${v.clipKills?'<small>'+v.clipKills+'K</small>':''}</button>`).join('')}
         ${!rows.length?`<button class="outline" data-act="folders">${icon('folderPlus')}${t('录像目录','Folders')}</button>`:''}
       </div>`;
+    updateGenerate(rows,single);
+  }
+  function updateGenerate(rows,single=form.mode==='single'){
+    rows??=single?[index.get(form.id)].filter(Boolean):scope(sorted,form);
     const invalid=!single && form.period==='custom' && (!form.from || !form.to || form.from>form.to);
+    const noLimit=durationLimit()===null;
+    $('ae-minutes').setAttribute('aria-invalid',String(noLimit));
     const few=rows.length<(single?1:2);
-    $('ae-generate').disabled=pending||status.state==='running'||few||invalid||safe||revision<0;
+    $('ae-generate').disabled=pending||status.state==='running'||few||invalid||noLimit||safe||revision<0;
     $('ae-hint').textContent=safe?t('请在正常模式下开始自动剪辑。','Start Auto Edit in normal mode.'):
+      noLimit?t('请输入 1 至 15 之间的整数分钟。'):
       invalid?t('请选择有效的起止日期。','Choose a valid date range.'):
       few?(single?t('先在录像目录中添加素材。','Add a recording folder first.'):t('至少需要两条不同录像，请扩大时间范围。','Expand the range to include at least two recordings.')):
-      t('只剪有可靠击杀的片段。','Only verified kills are included. ')+
+      t('仅剪确认击杀，时长为上限。','Verified kills only. Duration is an upper limit. ')+
+        ((single?rows[0]?.game==='r6':form.game!=='apex')?
+          t('R6 默认保留同回合全部击杀，跳过交火间的空档。','R6 keeps all kills in a round by default and skips gaps between fights. '):'')+
         (!single&&form.analyze?t('每次最多补分析最新的 12 条。','Up to 12 recent clips are analyzed per request.'):t('工程会保存在下方，可继续剪辑。','Projects stay editable below.'));
   }
 
@@ -324,7 +343,9 @@
     if(action==='dismiss'){hiddenTicket=status.ticket;hiddenFailure=job.project+'-'+job.projectRevision;progress();}
     if(action==='create'){
       if(pending||status.state==='running')return;
-      const {mode,id,period,game,favorite,from,to,aspect,duration,transition,analyze}=form;
+      const duration=durationLimit();
+      if(duration===null)return;
+      const {mode,id,period,game,favorite,from,to,aspect,transition,analyze}=form;
       const body={mode,aspect,duration,transition,analyze,export:form.export};
       if(mode==='single')body.id=id;
       else{
@@ -363,8 +384,12 @@
     const {mode,limit,source,act}=b.dataset;
     if(mode){form.mode=mode;init();return;}
     if(limit){
-      form.duration=Number(limit);
+      const custom=limit==='custom';
+      form.duration=custom?'custom':Number(limit);
+      $('ae-custom').hidden=!custom;
       for(const btn of page.querySelectorAll('[data-limit]'))btn.setAttribute('aria-pressed',String(btn===b));
+      updateGenerate();
+      if(custom){$('ae-minutes').focus();$('ae-minutes').select();}
       return;
     }
     if(source){

@@ -7,7 +7,8 @@ import re
 
 from autoclip import suggestions
 from credits import kill_times
-from montage import _priority, _window, plan_montage
+from montage import LENGTHS, _priority, _round_pick, _window, plan_montage
+from montage_render import MAX_PARTS
 
 
 _INVALID = "请检查自动剪辑选项。"
@@ -30,7 +31,7 @@ def _day(value):
 def candidates(archive, body, *, now=None):
     """Validate every input before scheduling analysis. Keep unanalysed clips in scope."""
     if (not isinstance(body, dict) or body.get("mode") not in ("single", "recent")
-            or type(body.get("duration", 60)) is not int or body.get("duration", 60) not in (30, 60, 180)
+            or type(body.get("duration", 60)) is not int or body.get("duration", 60) not in LENGTHS
             or body.get("aspect", "16:9") not in ("16:9", "9:16", "4:3", "source")
             or body.get("transition", "cut") not in ("cut", "fade")):
         raise ValueError(_INVALID)
@@ -71,12 +72,11 @@ def candidates(archive, body, *, now=None):
     return sorted(filter(in_scope, archive.iter_clips()), key=_priority, reverse=True)
 
 
-def _ranges(clip, analysis, times, profile, budget):
+def _ranges(clip, cuts, times, budget):
     """Prioritize confirmed kills within each disjoint range, never its bounding box."""
-    cuts = suggestions(clip, analysis, profile=profile)["cuts"]
     choices = []
     for cut in cuts:
-        if cut.get("preserved"):
+        if cut.get("preserved") or cut.get("roundSummary"):
             continue
         for part in cut["ranges"]:
             a, b = part["start"], part["end"]
@@ -117,7 +117,7 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
     selected, parts, seen = _Selection(), [], set()
     kills = 0
     for clip in rows:
-        if len(parts) >= 24 or frames < 120:
+        if len(parts) >= MAX_PARTS or frames < 120:
             break
         if checkpoint:
             checkpoint()
@@ -129,10 +129,21 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
         times = kill_times(clip, analysis)
         if not times:
             continue
-        # Reserve room for a second source even on a 30-second reel.
-        budget = frames if single else min(frames, limit * 30, 18 * 60)
         profile = get_profile(clip["game"]) if get_profile else None
-        for count, _, start, end in _ranges(clip, analysis, times, profile, budget):
+        cuts = suggestions(clip, analysis, profile=profile)["cuts"]
+        # Reserve room for a second source even on a 30-second reel.
+        budget = min(frames, limit * 30) if not single and not seen else frames
+        sequence = None
+        # A single-recording edit can include several distinct rounds. Keep
+        # its existing chronological assembly when one round cannot cover it.
+        if clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts)):
+            sequence = _round_pick(cuts, times, budget, MAX_PARTS - len(parts))
+        if sequence is not None:
+            choices = [(bisect_left(times, p["end"]) - bisect_left(times, p["start"]),
+                        p["rating"], p["start"], p["end"]) for p in sequence]
+        else:
+            choices = _ranges(clip, cuts, times, frames if single else min(budget, 18 * 60))
+        for count, _, start, end in choices:
             length = round((end - start) * 60)
             if length > frames or any(p["id"] == key and p["start"] < end and start < p["end"] for p in parts):
                 continue
@@ -142,7 +153,7 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
             parts.append(dict(id=key, start=start, end=end, speed=1, volume=100))
             frames -= length
             kills += count
-            if not single or len(parts) == 24 or frames < 120:
+            if sequence is None and (not single or len(parts) == MAX_PARTS or frames < 120):
                 break
         if single and not parts:
             raise ValueError(_UNSAFE)

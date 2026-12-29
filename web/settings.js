@@ -70,7 +70,7 @@
         <h4>${p('性能','Performance')}</h4>
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.1.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.1.1</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +149,10 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('自动剪辑\n选择单条录像，或按最近时间段生成高光合集。在「我的作品」继续剪辑、加本地配乐、调音并导出 MP4。\n新增按时长和大小筛选，支持单条或批量移入回收站。',
-      'Auto Edit\nCut a recording or build a reel from recent clips. Reopen each project in My projects to trim, add local music, adjust volume or export MP4.\nFilter by size and duration, then move reviewed originals to the Recycle Bin.');
+    const installed=p('自动剪辑 · 自定义时长\n保留 30 秒、60 秒和 3 分钟快捷选项，支持输入 1–15 整分钟。工作室最多可编辑 180 段。\nR6 默认按回合保留分开的击杀，跳过交火之间的空档。旧工程和导出文件保持不变，重新生成即可应用修复。',
+      'Auto Edit · Custom duration\nKeep the 30s, 60s and 3 min presets or enter 1–15 whole minutes. Studio supports up to 180 segments.\nR6 keeps separated kills from the same round in order by default and skips downtime. Generate a new reel to apply the fix. Existing projects and exports stay unchanged.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.1.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.1.1');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

@@ -6,7 +6,8 @@
   const value=id=>$(id).value;
   const preset=()=>value('mixPreset');
   const clipById=id=>library.get(id);
-  const {studio,studioDraft}=window.clipDrafts;
+  const {studio,studioDraft,studioLimits}=window.clipDrafts;
+  const {maxParts,maxSeconds,customSeconds,presets}=studioLimits;
   const layers=window.StudioLayers;
   const readLayers=s=>layers?.read(s)||{keyframes:[],captions:[],effects:[]};
   let sheet=readLayers(), live=null, useLive=false, testing=false, liveTimer;
@@ -148,6 +149,23 @@
   const localDay=d=>`${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}`;
   let library=new Map(), filtered=[], manual=[], checked=new Set(), browsePage=1;
   let parts=[], history=[], music=null, pendingMusic=null, secondsLimit=60, request=0, timer;
+  let customLimit=false;
+  const invalidLimit=()=>customLimit && customSeconds(value('mixMinutes'))===null;
+  function showLimit(custom=!presets.includes(secondsLimit)){
+    customLimit=custom;
+    $('mixCustom').hidden=!custom;
+    $('mixMinutes').value=custom && secondsLimit%60===0?String(secondsLimit/60):'';
+    for(const b of all('[data-seconds]')){
+      b.setAttribute('aria-pressed',String(b.dataset.seconds===(custom?'custom':String(secondsLimit))));
+    }
+    updateLimitHint();
+  }
+  function updateLimitHint(){
+    const invalid=invalidLimit();
+    $('mixMinutesHint').hidden=!invalid;
+    $('mixMinutes').setAttribute('aria-invalid',String(invalid));
+    updateActions();
+  }
   let ready=false, planning=false, importing=false, exporting=false;
   let projectSession=null, studioActive=false;
   let current=-1, continuous=false, sourceRatio=0;
@@ -171,14 +189,15 @@
     };
   };
   function updateActions() {
-    const enabled=ready && parts.length>0 && !planning && !importing && !exporting;
+    const locked=planning || invalidLimit();
+    const enabled=ready && parts.length>0 && !locked && !importing && !exporting;
     $('mixExport').dataset.ready=String(enabled);
-    $('mixTracks').inert=inspector.inert=$('mixLayers').inert=planning;
+    $('mixTracks').inert=inspector.inert=$('mixLayers').inert=locked;
     $('mixAdd').disabled=!enabled || overlays.length>=6;
-    $('mixAppend').disabled=planning || parts.length>=24;
+    $('mixAppend').disabled=locked || parts.length>=maxParts;
     $('mixRedo').disabled=planning || !redo.length;
     $('mixRender').disabled=$('mixExport').disabled=!enabled || currentJob.state==='running';
-    $('mixRefresh').disabled=planning;
+    $('mixRefresh').disabled=locked;
     $('mixUndo').disabled=planning || !history.length;
     $('mixLive').disabled=$('mixPlay').disabled=planning || !parts.length;
     $('mixMusic').disabled=$('mixMusicClear').disabled=importing;
@@ -239,6 +258,7 @@
       $('mixFavorite').checked=false;
     }
     $('mixMusicAt').value=0;
+    showLimit();
     musicInfo(); sourceFields();
     dialog.showModal();
     dialog.scrollTop=$('mixSettings').scrollTop=0;
@@ -327,7 +347,7 @@
     for(const type of ['Game','Music']) $('mix'+type+'Value').textContent=value('mix'+type+'Volume')+'%';
     $('mixFavorite').checked=parked.favorite;
     $('mixSync').checked=parked.sync;
-    for(const b of all('[data-seconds]'))b.setAttribute('aria-pressed',String(Number(b.dataset.seconds)===secondsLimit));
+    showLimit();
     parts=[];overlays=[];duration=head=0;sheet=readLayers();ready=false;
     selection={lane:'main',index:0};
     musicInfo();notifyMusic();
@@ -402,7 +422,7 @@
     hasIntro=!!value('mixIntro').trim();
     sourceFields();
     $('mixCharacter').value=s.fields.mixCharacter;
-    for(const b of all('[data-seconds]')) b.setAttribute('aria-pressed',String(Number(b.dataset.seconds)===secondsLimit));
+    showLimit();
     templates();musicInfo();notifyMusic();
     ready=parts.length>0;
     saved=s;
@@ -490,6 +510,11 @@
       `${segmentLabel(parts.length)} · ${duration.toFixed(2)} / ${secondsLimit} ${t('秒')}`:t('未选出片段');
   }
   function plan(keep=false,delay=0,focus=null,remember=true) {
+    if(invalidLimit()){
+      showPane('mixSources');
+      $('mixMinutes').focus();
+      return;
+    }
     const seq=++request;
     controls?.stop();
     clearTimeout(timer);
@@ -645,7 +670,7 @@
       plan(true,0,Math.max(current,0));return;
     }
     if(op==='remove') return changeOrder(index,null);
-    if(parts.length>=24) return toast(t('请选择 1 至 24 个片段。'));
+    if(parts.length>=maxParts) return toast(t('请选择 1 至 180 个片段。'));
     const p=parts[index], other={...p};
     if(op==='split') {
       const at=p.start+(head-p.offset)*p.speed;
@@ -909,9 +934,28 @@
     };
   }
   for(const b of all('[data-seconds]')) b.onclick=()=>{
-    if(secondsLimit===Number(b.dataset.seconds)) return;
+    if(b.dataset.seconds==='custom'){
+      if(!customLimit)showLimit(true);
+      $('mixMinutes').focus();
+      $('mixMinutes').select();
+      return;
+    }
+    const changed=secondsLimit!==Number(b.dataset.seconds);
     secondsLimit=Number(b.dataset.seconds);
-    for(const choice of all('[data-seconds]')) choice.setAttribute('aria-pressed',String(choice===b));
+    showLimit(false);
+    if(changed)plan(false);
+  };
+  // Rebuild only after a complete entry, never on the first digit of 10–15.
+  $('mixMinutes').oninput=updateLimitHint;
+  $('mixMinutes').onkeydown=e=>{
+    if(e.key==='Enter'){e.preventDefault();e.target.blur();}
+  };
+  $('mixMinutes').onchange=()=>{
+    if(!customLimit)return;
+    updateLimitHint();
+    const next=customSeconds(value('mixMinutes'));
+    if(next===null || next===secondsLimit)return;
+    secondsLimit=next;
     plan(false);
   };
   let hasIntro=false;
@@ -1023,9 +1067,9 @@
       showPane('mixInspector');
       plan(true);
     } else {
-      if(parts.length>=24) return toast(t('请选择 1 至 24 个片段。'));
-      const end=Math.min(c.duration,10,Math.max(0,180-duration));
-      if(end<.1) return toast(t('成片最长为 180 秒。'));
+      if(parts.length>=maxParts) return toast(t('请选择 1 至 180 个片段。'));
+      const end=Math.min(c.duration,10,Math.max(0,maxSeconds-duration));
+      if(end<.1) return toast(t('成片最长为 15 分钟。'));
       parts.push({id:c.id,start:0,end,speed:1,volume:100});
       manual=Array.from(new Set(parts.map(p=>p.id)));
       $('mixPreset').value='manual';$('mixGame').value='all';$('mixFavorite').checked=false;
@@ -1087,7 +1131,7 @@
   }
 
   async function render(proxy) {
-    if(!ready || !parts.length || planning || importing || exporting || currentJob.state==='running') return;
+    if(!ready || !parts.length || planning || importing || exporting || invalidLimit() || currentJob.state==='running') return;
     const session=projectSession;
     if(session && pendingMusic){
       showPane('mixSound');

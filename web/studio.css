@@ -16,6 +16,9 @@
 #mixSettings fieldset legend,#mixSettings fieldset+fieldset legend {padding:0;margin:0 0 9px;font-size:14px}
 #mixSettings fieldset>:not(legend)+* {margin-top:10px}
 #mixSettings .mix-two {gap:10px}
+#mixCustom {display:grid;grid-template-columns:1fr 82px;align-items:center}
+#mixMinutesHint {grid-column:1/-1;color:#ef928d;font-size:12px}
+#mixMinutes[aria-invalid=true] {border-color:#ef928d}
 #mixInspector strong {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:13px;color:var(--accent)}
 #mixInspector .row {gap:6px;flex-wrap:wrap}
 #mixInspector button,#mixRefresh {font-size:13px;padding:0 11px;height:34px}

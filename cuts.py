@@ -414,6 +414,10 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
                 reason = " · ".join(special)
             cues = [e for batch in setups[i] for e in batch if e.end > start and e.t < end]
             cut = _segment(group, start, end, reason, cues)
+            # Keep the round boundary decided here (including late credits).
+            # Never infer a whole round just from sharing a recording.
+            if merge and len(kills) <= 5 and kills[-1].t - kills[0].t <= 180:
+                cut["roundStart"] = kills[0].t
             cut["favoriteCandidate"] = bool(special)
             if special:
                 cut["tags"].extend(special)

@@ -47,7 +47,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 PORT = 17877
 
 

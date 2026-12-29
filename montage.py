@@ -8,7 +8,11 @@ import re
 import studio
 from autoclip import selected_kills, suggestions
 from credits import kill_times
-from montage_render import SPEEDS, TRANSITIONS, _timeline, montage_duration, overlay_span, render_montage
+from montage_render import (MAX_DURATION, MAX_PARTS, SPEEDS, TRANSITIONS, _timeline,
+                            montage_duration, overlay_span, render_montage)
+
+
+LENGTHS = (60, 30, *range(120, MAX_DURATION + 1, 60))
 
 
 def _volume(value):
@@ -21,7 +25,7 @@ def _validate(body):
     opts = {}
     for key, allowed in {
         "preset": ("custom", "today", "week", "character", "selection"),
-        "game": ("all", "apex", "r6"), "duration": (60, 30, 180),
+        "game": ("all", "apex", "r6"), "duration": LENGTHS,
         "aspect": ("16:9", "9:16", "source", "4:3"), "fit": ("blur", "contain", "cover"),
         "quality": ("1080", "720"),
     }.items():
@@ -36,7 +40,7 @@ def _validate(body):
     if type(ms) is not int or not 150 <= ms <= 1000:
         raise ValueError("转场时长应为 150 到 1000 毫秒的整数。")
     opts["transitionMs"] = ms
-    for key, limit in (("musicAt", 180), ("musicStart", 86400)):
+    for key, limit in (("musicAt", MAX_DURATION), ("musicStart", 86400)):
         value = body.get(key, 0)
         if type(value) not in (int, float) or not 0 <= value < limit:
             raise ValueError("请检查配乐起点和插入位置。")
@@ -164,27 +168,68 @@ def _window(times, lo, hi, span, tail):
     return start, min(hi, start + span)
 
 
-def _pick(clip, analysis, opts, remaining, profile=None):
+def _round_pick(choices, times, budget, slots):
+    """Keep the selected R6 round together. None means ordinary single-window selection."""
+    best = max(choices, key=lambda c: (c["kills"], c["rating"]), default=None)
+    if not best or "roundStart" not in best or best["kills"] < 2:
+        return None
+
+    def frames(parts):
+        return sum(round((p["end"] - p["start"]) * 60) for p in parts)
+
+    ranges = best["ranges"]
+    if frames(ranges) > budget:
+        # Trim padding before dropping a fight. Never use the bounding box,
+        # which can contain minutes of downtime between two short duels.
+        per_hit = budget // best["kills"]
+        if per_hit < 120:
+            return []
+        span = per_hit / 60
+        compact = []
+        for part in ranges:
+            lo, hi = part["start"], part["end"]
+            for t in times[bisect_left(times, lo):bisect_left(times, hi)]:
+                a, b = _window([t], lo, hi, span, 1.5)
+                if compact and a <= compact[-1]["end"]:
+                    compact[-1]["end"] = max(compact[-1]["end"], b)
+                else:
+                    compact.append(dict(start=a, end=b))
+        ranges = compact
+    if (len(ranges) > slots or frames(ranges) > budget
+            or any(p["end"] - p["start"] < .1 - 1e-8 for p in ranges)
+            or sum(bisect_left(times, p["end"]) - bisect_left(times, p["start"])
+                   for p in ranges) != best["kills"]):
+        return []
+    return [dict(p, reason=best["reason"], rating=best["rating"]) for p in ranges]
+
+
+def _picks(clip, analysis, opts, remaining, slots, profile=None):
     times = sorted(kill_times(clip, analysis))
     if not times and not opts["manual"]:
-        return None
+        return []
     choices = suggestions(clip, analysis, profile=profile)["cuts"] if times else []
     if choices and all(c.get("preserved") for c in choices):
         # A safety fallback must never become a truncated highlight.
         if opts["manual"] and round(clip["duration"] * 60) <= remaining:
-            return dict(id=clip["id"], start=0, end=clip["duration"], reason="保留原片", rating=clip.get("rating"))
-        return None
+            return [dict(id=clip["id"], start=0, end=clip["duration"], reason="保留原片", rating=clip.get("rating"))]
+        return []
     if not choices:
         if not opts["manual"]:
-            return None
+            return []
         length = min(remaining / 60, 8, clip["duration"])
         start = (clip["duration"] - length) / 2
-        return dict(id=clip["id"], start=start, end=start + length, reason="无时间标记 · 居中取段",
-                    rating=clip.get("rating"))
+        return [dict(id=clip["id"], start=start, end=start + length, reason="无时间标记 · 居中取段",
+                     rating=clip.get("rating"))]
     apex = clip["game"] == "apex"
+    if not apex and not opts["manual"]:
+        sequence = _round_pick(choices, times, remaining, slots)
+        if sequence is not None:
+            return [dict(p, id=clip["id"]) for p in sequence]
     span = min(remaining / 60, 18 if apex else 16)
     best, part = None, None
     for cut in choices:
+        if cut.get("roundSummary"):
+            continue
         lo, hi = cut["start"], cut["end"]
         marks = times[bisect_left(times, lo):bisect_left(times, hi)]
         if not marks or cut.get("preserved") or hi - lo < .1 - 1e-8:
@@ -198,7 +243,7 @@ def _pick(clip, analysis, opts, remaining, profile=None):
             best = score
             reason = cut["reason"] if (start, end) == (lo, hi) else f"{len(kept)} 击杀"
             part = dict(id=clip["id"], start=start, end=end, reason=reason, rating=cut["rating"])
-    return part
+    return [part] if part else []
 
 
 def _align(parts, opts, track, library, analyses):
@@ -252,8 +297,8 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
     reviewed = "parts" in body or export
     if reviewed:
         posted = body.get("parts")
-        if not isinstance(posted, list) or not 1 <= len(posted) <= 24:
-            raise ValueError("请选择 1 至 24 个片段。")
+        if not isinstance(posted, list) or not 1 <= len(posted) <= MAX_PARTS:
+            raise ValueError(f"请选择 1 至 {MAX_PARTS} 个片段。")
         for raw in posted:
             key, a, b = _range(raw, library)
             clip = library[key]
@@ -267,22 +312,22 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
                     raise ValueError("不支持的转场。")
                 part["transition"] = raw["transition"]
             parts.append(part)
-            analyses[key] = archive.analysis(key)
+            if key not in analyses:
+                analyses[key] = archive.analysis(key)
     else:
         for key, clip in library.items():
             elapsed = montage_duration(parts, opts) if parts else (2 if opts["intro"] else 0)
             remaining = round((opts["duration"]-elapsed)*60)
-            if remaining < 120 or len(parts) == 24:
+            if remaining < 120 or len(parts) == MAX_PARTS:
                 break
             if parts and opts["transition"] not in ("cut", "fade"):
                 remaining += min(round(opts["transitionMs"]*.06),
                                  round((parts[-1]["end"]-parts[-1]["start"])*60)//2)
             analyses[key] = archive.analysis(key)
-            part = _pick(clip, analyses[key], opts, remaining, get_profile(clip["game"]) if get_profile else None)
-            if not part:
-                continue
-            if montage_duration(parts+[part], opts) <= opts["duration"]:
-                parts.append(part)
+            chosen = _picks(clip, analyses[key], opts, remaining, MAX_PARTS - len(parts),
+                            get_profile(clip["game"]) if get_profile else None)
+            if chosen and montage_duration(parts + chosen, opts) <= opts["duration"]:
+                parts.extend(chosen)
         # A sub-two-second tail is better spent on the preceding play's
         # lead-in than on an unrelated fragment without its context.
         if parts:
@@ -303,8 +348,8 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
     synced = 0 if reviewed else _align(parts, opts, track, library, analyses)
     frames, overlaps, total = _timeline(parts, opts)
     duration = total/60
-    if duration > 180:
-        raise ValueError("成片最长为 180 秒。")
+    if duration > MAX_DURATION:
+        raise ValueError(f"成片最长为 {MAX_DURATION // 60} 分钟。")
     if ((not track and (opts["musicStart"] or opts["musicAt"])) or
             (track and (opts["musicStart"] >= track["duration"] or opts["musicAt"] >= duration))):
         raise ValueError("请检查配乐起点和插入位置。")

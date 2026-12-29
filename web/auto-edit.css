@@ -29,6 +29,11 @@
 .ae-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .ae-fields :is(select,input){color:var(--ink);margin-top:6px;display:block;min-width:0}
 .ae-limit{justify-content:space-between;flex-wrap:wrap}
+.ae-limit .ae-switch{flex:1 1 230px;min-width:0;max-width:345px}
+.ae-limit .ae-switch button{min-width:0;padding:0 4px;white-space:nowrap}
+#ae-custom{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;width:100%}
+#ae-minutes{width:82px;min-height:34px;flex:none}
+#ae-minutes[aria-invalid=true]{border-color:#ef928d}
 .ae-checks,.ae-check{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ae-checks{gap:10px 16px}
 label.ae-check{font-size:13px;flex-direction:row;color:var(--ink);cursor:pointer;flex-shrink:0}
@@ -87,7 +92,6 @@ label.ae-check{font-size:13px;flex-direction:row;color:var(--ink);cursor:pointer
 @media(max-width:1100px){
  .ae-create{grid-template-columns:minmax(0,1fr) minmax(370px,1.05fr)}
  .ae-config{gap:13px}
- .ae-limit button{min-width:60px;padding:0 8px}
 }
 @media(max-width:760px){
  .ae-create{grid-template-columns:minmax(0,1fr)}

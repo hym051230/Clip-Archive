@@ -28,7 +28,9 @@ class LearningTests(unittest.TestCase):
 
     def cuts(self, **overrides):
         game = self.clip["game"]
-        return suggestions(self.clip, self.result, profile=self.prefs.planner(game, overrides))["cuts"]
+        # Only individual fights are eligible for learning trim handles.
+        cuts = suggestions(self.clip, self.result, profile=self.prefs.planner(game, overrides))["cuts"]
+        return [c for c in cuts if not c.get("roundSummary")]
 
     def trim(self, which, identity, start=-1, end=.5, **change):
         self.clip["id"] = "private-recording-" + str(identity)

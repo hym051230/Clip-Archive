@@ -8,20 +8,22 @@ Find, trim and combine **Apex Legends** and **Rainbow Six Siege** recordings fro
 
 **[Download the Windows x64 installer](https://github.com/hym051230/Clip-Archive/releases/latest)** · [All releases](https://github.com/hym051230/Clip-Archive/releases)
 
-**v2.1.0 stable** · [Auto Edit](#auto-edit-and-my-projects) · [Batch removal](#removing-originals-by-filter) · [Desktop workspace 2.0](#desktop-workspace-20) · [Kill-based highlights](#kill-based-highlights) · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
+**v2.1.1 stable** · [Auto Edit](#auto-edit-and-my-projects) · [Batch removal](#removing-originals-by-filter) · [Desktop workspace 2.0](#desktop-workspace-20) · [Kill-based highlights](#kill-based-highlights) · [Montage Studio 2.0](#montage-studio-20) · [Smart Editing 4.0](#smart-editing-40) · [Smart import and audio preview](#smart-import-and-audio-preview) · [Audio preferences](#audio-preferences) · [Upgrade](#upgrade-from-an-earlier-version) · [Updates](#updates) · [NVIDIA Instant Replay](#nvidia-instant-replay) · [Resource use](#resource-use) · [Feedback and contributions](#feedback-and-contributions)
 
 ### Auto Edit and My projects
 
 Open **Workspace → Auto Edit** in the sidebar, or click the wand in the single-clip player to start with the current recording.
 
 1. **Single clip.** Choose a recording by game, character, tag or favorite status. Auto Edit selects fights with verified kill timestamps and orders them chronologically.
-2. **Recent reel.** Pick today, the past 24 hours, 7 days, 30 days or a custom local date range. Limit the pool to a game or favorites. Multi-kills rank first, with in-clip damage gain breaking Apex ties. Known exact duplicates are skipped. A reel needs at least two eligible recordings and can contain up to 24 segments, one per source.
-3. **Format.** For a landscape Bilibili reel, try 16:9, 1080p, a 60-second limit and a fade. Other options include 9:16, 4:3 and source aspect. Choose a 30, 60 or 180 second cap. The app never repeats footage to fill time. Check **Also export MP4** to render immediately after the project is saved. Uploads stay manual.
+2. **Recent reel.** Pick today, the past 24 hours, 7 days, 30 days or a custom local date range. Limit the pool to a game or favorites. Multi-kills rank first, with in-clip damage gain breaking Apex ties. Known exact duplicates are skipped. A reel needs at least two eligible recordings and can contain up to 180 segments. An R6 recording can contribute multiple fights from the same round.
+3. **Format.** For a landscape Bilibili reel, try 16:9, 1080p, a 60-second limit and a fade. Other options include 9:16, 4:3 and source aspect. Keep the 30s, 60s and 3 min presets or select **Custom** under **Max length** and enter 1–15 whole minutes. Enter `8` for an eight-minute cap. The app never repeats footage to fill time. Check **Also export MP4** to render immediately after the project is saved. Uploads stay manual.
 4. **My projects.** Each generation creates its own editable timeline. Choose **Edit** to trim or **Audio** to add local music and adjust source and music levels. Edits save automatically. Play or locate the rendered MP4. Re-exporting creates a new file. Use **•••** to rename or remove the project. Originals and exported MP4s stay on disk.
 
 **Analyze missing events** analyzes up to 12 of the latest unprocessed recordings with missing kill times locally. Analysis pauses during gameplay and can be canceled. Knockdowns alone, zero-kill overrides or missing kill timestamps do not qualify. Use the regular Studio for manual selections.
 
-New background auto clips also appear here when they fit the Studio limits of 180 seconds and 24 segments. Projects need their original recordings. Reconnect local music when reopening a project. Insertion and start offsets are retained. The local project catalog, `auto-edits.sqlite3`, is separate from the current migration backup.
+**v2.1.1 fixes missing R6 kills within a round.** With streak merging enabled by default, an opening kill and a later double kill stay in order as two segments with the idle gap removed. If time is tight, Auto Edit trims surrounding footage first and skips a round if it still cannot fit. It uses confirmed kills and respects detected boundaries such as death and round end. Generate a new reel to apply the fix. Existing projects and MP4s stay unchanged.
+
+New background auto clips also appear here when they fit the Studio limits of 15 minutes and 180 segments. Projects need their original recordings. Reconnect local music when reopening a project. Insertion and start offsets are retained. The local project catalog, `auto-edits.sqlite3`, is separate from the current migration backup.
 
 ### Removing originals by filter
 
@@ -73,7 +75,7 @@ Times follow the finished montage, including the intro and transition overlaps, 
 
 v1.1.2 fixes a Windows issue that could leave Clip Archive off-screen after minimizing to the system tray. Double-click the desktop shortcut or tray icon to bring back the running window. It keeps its previous size, position and maximized state. If the previous position is off-screen, Clip Archive brings the window back into view.
 
-**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v2.1.0 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v2.1.0) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
+**Can’t reach the old window?** Let exports finish, then right-click the Clip Archive tray icon and select **Quit**. Run the [v2.1.1 installer](https://github.com/hym051230/Clip-Archive/releases/tag/v2.1.1) and choose **Upgrade**. The in-place upgrade preserves your library, favorites, audio preferences and **Minimize to tray on close** setting.
 
 ### Audio preferences
 
@@ -120,17 +122,17 @@ Open **Settings & updates → Cut preferences**, or use **Cut preferences** in t
 
 ## Quick start
 
-1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v2.1.0-windows-x64.exe` under **Assets** on the [v2.1.0 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v2.1.0). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v2.1.0-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
+1. On **Windows 10 or 11 x64** with .NET Framework 4.8, download `Clip-Archive-v2.1.1-windows-x64.exe` under **Assets** on the [v2.1.1 release page](https://github.com/hym051230/Clip-Archive/releases/tag/v2.1.1). The installer is unsigned. Run `Get-FileHash .\Clip-Archive-v2.1.1-windows-x64.exe` in PowerShell and compare the result with the accompanying `.sha256` file.
 2. Run the installer, choose **English**, choose whether to create a desktop shortcut and click **Install**. Setup adds a Start menu entry for your Windows account. The first installation downloads about 127 MB from Python.org and PyPI and verifies the packages. Later installations can reuse verified packages. No separate Python installation or PATH change is needed.
 3. Start **Clip Archive** from the Start menu. Click **EN** for English or **中文** for Chinese. Review detected folders and click **Import selected**. To add other paths later, open **Folders** and choose **Save and scan** after adding them. Once installed, the app can organize and export clips offline.
 
 ### Upgrade from an earlier version
 
-**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0, v1.3.0, v1.4.0, v1.5.0 or v2.0.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
+**Already on v1.0.2, v1.0.3, v1.1.0, v1.1.1, v1.1.2, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v2.0.0 or v2.1.0?** Open **Settings & updates → Check now → Download installer**. Once verification finishes, save your edits and click **Upgrade now**. The app closes, upgrades in place and reopens automatically.
 
 **Manual upgrade**
 
-1. **From v1.0.0 or v1.0.1 to v2.1.0**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
+1. **From v1.0.0 or v1.0.1 to v2.1.1**　Choose **Settings & updates → Check now → Download installer**. After verification, choose **Show in folder**. These clients predate **Upgrade now**, so run the installer manually once. On v0.9.0, download from **Releases ↗**.
 2. Wait for exports to finish, then finish or pause both queues under **Task manager**. For a separate copy of your edits, see [Backup and migration](#backup-and-migration). Quit the old version, including its tray icon. In browser mode, wait for the local service to stop.
 3. Run the new installer and choose **Upgrade**. **No uninstall or manual removal is needed.** Setup updates the existing Start menu entry and remembers your desktop shortcut choice. The app reuses folders, favorites, edits, HUD profiles, queues and exports. Check a few familiar clips before resuming paused tasks. Use **Find folders** to add newly supported locations to an existing list. Use the Start menu entry from now on.
 4. To uninstall, quit the app and remove Clip Archive under Windows **Installed apps** or **Apps & features**. This removes the current program, its installation cache and shortcuts. User data, exports and earlier versions' folders remain. Keep the shared `%LOCALAPPDATA%\ClipArchive` folder if you want to preserve your library.
@@ -303,7 +305,7 @@ Open **Montage Studio** from the sidebar, or filter **Favorites** by game or wea
 
 Start with today's best, this week's kills, a legend or operator, a custom date range, the current results or a manual selection. You can limit the selection to favorites. Weeks start on Monday in local time. The weekly preset requires timed kill events.
 
-Choose a target of **30 seconds, 60 seconds or 3 minutes**. Automatic selection, including filtered results, requires confirmed kills and takes one play per recording. Shortened windows favor closely spaced kills. Manual picks follow list order and can use a centered interval without event times. If the footage runs short, the reel ends after the last selection. Changing the scope or target regenerates the timeline. Manual edits can exceed the target up to **180 seconds including the title**.
+Choose **30 seconds, 60 seconds, 3 minutes** or a **custom limit of 1–15 whole minutes**. Automatic selection, including filtered results, requires confirmed kills. By default, R6 keeps the selected round’s confirmed kills together. Shortened windows favor closely spaced kills. Manual picks follow list order and can use a centered interval without event times. If the footage runs short, the reel ends after the last selection. Changing the scope or target regenerates the timeline. Manual edits can exceed the target up to **15 minutes including the title**.
 
 ### Multitrack editing and slow motion
 
@@ -311,7 +313,7 @@ For example, to slow down a Siege headshot, select the shot on V1, use **Split a
 
 | Track | How to edit it |
 | --- | --- |
-| **V1 · Video** | Click **＋ Video** to append a clip. Select a segment to trim its source in and out times, split, duplicate or remove it. Drag to reorder up to 24 segments. Choose 0.25×, 0.5×, 0.75×, 1×, 1.5× or 2×. Slow motion may repeat frames with low frame rate footage. |
+| **V1 · Video** | Click **＋ Video** to append a clip. Select a segment to trim its source in and out times, split, duplicate or remove it. Drag to reorder up to 180 segments. Choose 0.25×, 0.5×, 0.75×, 1×, 1.5× or 2×. Slow motion may repeat frames with low frame rate footage. |
 | **V2 · Overlay** | Click **＋ Overlay** to add a second angle or another range of the same recording from the local library. Select the source range, corner and width (20%–50% of the canvas). Drag the overlay to position it in time. Up to six muted overlays can play at separate times. They must stay inside the reel and cannot overlap each other. |
 | **A1 · Game** | The waveform follows the V1 trims, sequence and speed. Adjust each segment's volume or set it to zero. Use the overall game volume to balance the mix. |
 | **A2 · Music** | Choose one local audio file. The waveform shows its peaks and detected beats. **Timeline start** controls when the music enters the reel. **Music in** sets the starting point within the file. |
@@ -441,7 +443,7 @@ Run `node --test tests/insights.test.js tests/tracks.test.js tests/update-ui.tes
 
 On Windows x64 with .NET Framework 4.8, run `py -3 tools/build_windows.py`. The executable and SHA-256 file appear in `dist`. The build uses an explicit list of source files, interface assets, documentation and license files plus the [runtime manifest](tools/windows.lock). Use `--prepare` for an isolated temporary check or `--prepare <new-directory>` to keep a test runtime. Neither registers the app nor scans your recordings.
 
-For a release, use a stable tag such as `v2.1.0`. Attach the matching `Clip-Archive-v2.1.0-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
+For a release, use a stable tag such as `v2.1.1`. Attach the matching `Clip-Archive-v2.1.1-windows-x64.exe` and its `.sha256`, verify the [GitHub asset](https://docs.github.com/en/rest/releases/assets) `digest` and publish as Latest. Drafts and prereleases are excluded. Fork maintainers should change the project URLs in `updater.py`, the web interface, the desktop client and tests.
 
 For code signing, put the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH and set `CLIP_ARCHIVE_SIGN_CERT` to the certificate thumbprint from the current user’s personal store. Optionally set `CLIP_ARCHIVE_TIMESTAMP_URL` to an HTTPS timestamp server. Configured builds sign and verify before computing the checksum. Builds without a configured certificate are unsigned.
 

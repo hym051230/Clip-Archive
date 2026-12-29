@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from math import ceil
 from datetime import datetime
 import threading
 from uuid import uuid4
@@ -9,6 +10,7 @@ from uuid import uuid4
 import autoedit
 from credits import blocked
 from edit_projects import Projects
+from montage_render import MAX_DURATION, MAX_PARTS
 from queue_store import check_space, PROFILES, LowSpace
 
 
@@ -176,12 +178,13 @@ class Workspace:
         """New-recording exports also remain editable at their original cut points."""
         ranges = best["ranges"]
         total = sum(round((p["end"]-p["start"])*60) for p in ranges)/60
-        if not 0 < total <= 180 or len(ranges) > 24:
+        if not 0 < total <= MAX_DURATION or len(ranges) > MAX_PARTS:
             return  # Leave long exports untouched outside the Studio timeline limits.
         parts = [dict(id=clip["id"], start=p["start"], end=p["end"], speed=1, volume=100)
                  for p in ranges]
         body = dict(preset="selection", ids=[clip["id"]], parts=parts, overlays=[], keyframes=[],
-                    captions=[], effects=[], duration=180, aspect="source", fit="contain", quality="1080",
+                    captions=[], effects=[], duration=max(180, ceil(total / 60) * 60),
+                    aspect="source", fit="contain", quality="1080",
                     transition="cut", transitionMs=350, intro="", watermark="", gameVolume=100, musicVolume=40)
         project = self.store.create((clip["title"] or "Clip Archive")[:80], "background", dict(
             edit=dict(body=body, head=0, music=None),

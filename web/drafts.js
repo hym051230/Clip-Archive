@@ -7,6 +7,12 @@
   const idOK=id=>typeof id==='string' && /^[0-9a-f]{24}$/.test(id);
   const between=(x,a,b)=>Number.isFinite(x) && x>=a && x<=b;
   const integer=(x,a,b)=>Number.isInteger(x) && between(x,a,b);
+  const studioLimits=Object.freeze({
+    maxParts:180,maxOverlays:6,maxSeconds:900,
+    presets:Object.freeze([30,60,180]),
+    validSeconds:n=>n===30 || (integer(n,60,900) && n%60===0),
+    customSeconds:value=>/^\d{1,2}$/.test(value) && integer(Number(value),1,15)?Number(value)*60:null
+  });
   const part=({id,start,end,speed,volume,transition})=>({id,start,end,speed,volume,transition});
   const overlay=({id,start,end,at,width,corner})=>({id,start,end,at,width,corner});
   const stamp=({id,mtime,size})=>({id,mtime,size});
@@ -38,9 +44,9 @@
   // original filter was time-relative ("today" or "this week").
   function studioDraft(s) {
     const {parts,overlays,head,secondsLimit,fields:f}=s;
-    if(!Array.isArray(parts) || !parts.length || parts.length>24 ||
-       !Array.isArray(overlays) || overlays.length>6 || ![30,60,180].includes(secondsLimit) ||
-       !between(head,0,180) || ![...parts,...overlays].every(p=>idOK(p?.id))) return null;
+    if(!Array.isArray(parts) || !parts.length || parts.length>studioLimits.maxParts ||
+       !Array.isArray(overlays) || overlays.length>studioLimits.maxOverlays || !studioLimits.validSeconds(secondsLimit) ||
+       !between(head,0,studioLimits.maxSeconds) || ![...parts,...overlays].every(p=>idOK(p?.id))) return null;
     const text=(x,max)=>typeof x==='string' && x.length<=max && !/(?:[a-z]:[\\\/]|\\\\|file:\/\/)/i.test(x)?x:'';
     const body={
       preset:'selection',ids:[...new Set(parts.map(p=>p.id))],parts:parts.map(part),overlays:overlays.map(overlay),
@@ -74,7 +80,7 @@
     // Audio tokens are process-local. Keep offsets but never persist a token,
     // file path, track name, waveform or beat data.
     const pending=s.music?{start:+f.mixMusicStart,at:+f.mixMusicAt,sync:s.sync}:s.pendingMusic;
-    const music=pending && between(pending.start,0,86400) && between(pending.at,0,180)?
+    const music=pending && between(pending.start,0,86400) && between(pending.at,0,studioLimits.maxSeconds)?
       {start:pending.start,at:pending.at,sync:pending.sync===true}:null;
     return {body,head,music};
   }
@@ -96,7 +102,7 @@
     try {
       const ids=sourceIds(key,record.edit);
       return integer(record.at,0,8640000000000000) && Array.isArray(record.sources) &&
-        ids.length>0 && ids.length<=30 && record.sources.length===ids.length &&
+        ids.length>0 && ids.length<=studioLimits.maxParts+studioLimits.maxOverlays && record.sources.length===ids.length &&
         ids.every((id,i)=>id===record.sources[i]?.id && matches(record.sources[i],lookup(id)));
     } catch {return false;}
   }
@@ -111,7 +117,7 @@
     for(const [k] of oldest.slice(0,keys.length-limit)) storage.removeItem(k);
   }
   if(typeof document==='undefined') {
-    module.exports={clipDraft,studioDraft,reviewStudio,pack,available,store,namespace,limit};
+    module.exports={clipDraft,studioDraft,studioLimits,reviewStudio,pack,available,store,namespace,limit};
     return;
   }
 
@@ -371,6 +377,6 @@
     audioReady() {loaded=true;applyAudio();},
     close() {flush();source=null;waiting=null;queued=false;editor.close();},
     changed,
-    studio,studioDraft,reviewStudio
+    studio,studioDraft,studioLimits,reviewStudio
   };
 })();

@@ -132,6 +132,12 @@ class MontageTests(unittest.TestCase):
         crosses = np.count_nonzero((signal[25499:30299] <= 0) & (signal[25500:30300] > 0))
         self.assertAlmostEqual(crosses / .4, 800, delta=16)
 
+    def test_long_reel_streams_multiple_batches_in_order(self):
+        parts = [dict((self.first, self.last)[i % 2], start=0., end=.15) for i in range(26)]
+        result = self.render(parts, transition="cut", preview=True)
+        for i in (0, 5, 19, 24, 25):
+            self.assertGreater(_frame(result, i * .15 + .05)[180, 240, 2 * (i % 2)], 210)
+
     def test_short_segments_across_batch_boundary(self):
         parts = [dict([self.first, self.last][i % 2], start=0., end=.18 + i*.025) for i in range(7)]
         result = self.render(parts, transition="crossfade", aspect="9:16", gameVolume=0)
@@ -249,7 +255,7 @@ class MontageTests(unittest.TestCase):
         pip = dict(self.last, width=35, corner="tl", at=0)
         invalid = [
             (dict(speed=True), {}), (dict(speed=1.2), {}), (dict(transition="unsafe"), {}),
-            (dict(volume=-1), {}), (dict(speed=.25, start=0, end=46), {}),
+            (dict(volume=-1), {}), (dict(speed=.25, start=0, end=226), {}),
             ({}, dict(transitionMs=149)), ({}, dict(transitionMs=1001)),
             ({}, dict(overlays=[pip, pip])), ({}, dict(overlays=[pip]*7)),
             ({}, dict(overlays=[dict(pip, at=.2)])), ({}, dict(overlays=[dict(pip, width=60)])),
