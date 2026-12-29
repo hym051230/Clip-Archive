@@ -401,6 +401,7 @@
       const data=await send({action:'preview',ticket});
       if(page.hidden||status.ticket!==ticket||modal.open)return;
       window.editReview.show({modal,data,ticket,index,header,send,poster,exportNow:status.export,
+        refresh:()=>perform('preview').catch(handle),
         saved:project=>{
           status={...status,review:false,project:project.id};
           tab='all';shown=12;loaded=-1;

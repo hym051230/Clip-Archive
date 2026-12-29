@@ -116,6 +116,16 @@ class TestArchive(unittest.TestCase):
         self.archive.scan()
         self.assertEqual(self.archive.duplicate_versions(), {})
 
+    def test_recorder_does_not_inherit_game_tokens_from_unrelated_ancestors(self):
+        from archive import _classify
+        other = Path("Medal/Clips/Valorant/MedalTVValorant20200102101010000.mp4")
+        for token in ("tmp0r61x4", "backup_r6_2023", "Apex archives"):
+            with self.subTest(token=token):
+                self.assertIsNone(_classify(Path(token) / "Videos" / other))
+                siege = Path(token) / "Medal/Clips/R6/round.mp4"
+                self.assertEqual(_classify(siege)[:2], ("r6", "Medal"))
+        self.assertEqual(_classify(Path("R6/Medal/round.mp4"))[:2], ("r6", "Medal"))
+
     def test_scan_realistic_names_and_overlapping_roots(self):
         self.write("Medal/Clips/Tom Clancys Rainbow Six Siege/MedalTVTomClancysRainbowSixSiege20200101090000000.mp4")
         self.write("Outplayed/Apex Legends/session/Apex Legends_01-02-2020_09-00-3-0.MP4", movie(1234, 1))

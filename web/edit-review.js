@@ -45,6 +45,9 @@
     unsafe:t('已确认击杀，未找到可用选段。请手动剪辑。','Kill confirmed. No usable range found. Trim manually.'),limit:t('超出时长或段数','Over time or segment limit'),
     removed:t('手动取消','Manually excluded')
   })[k]||'';
+  const excludedReason=row=>row.mapProtected?
+    t('交火时打开了地图，已保留原片并跳过自动截取。','Map opened during combat. Original kept intact and auto-cut skipped.'):
+    reason(row.reason||'removed');
   const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
   // Only the original ranked-only review format guaranteed three personal RP credits.
   const legacyWipe=row=>!row.feedMode&&!row.teamFinish&&
@@ -81,7 +84,7 @@
   function planNote(row){
     if(row.wipePlan){
       const base=feedNote(row)+(row.teamFinish?t('保留队友收尾，队友击杀不计入个人击杀。',' The cut keeps your teammate’s finish. Only your kills count.'):'');
-      return row.style==='auto'?base:base+t('只缩短前后留白，保留核心交火。',' Only the padding is trimmed. The fight stays intact.');
+      return !row.style||row.style==='auto'?base:base+t('只缩短前后留白，保留核心交火。',' Only the padding is trimmed. The fight stays intact.');
     }
     if(!row.killFallback)return '';
     const base=t('交战起点不明时，按击杀前最多 8 秒、后最多 3 秒选段。重叠区间自动合并。',
@@ -93,14 +96,15 @@
   const pageSize=32;
   let cached;
 
-  function show({modal,data,ticket,index,send,poster,header,saved,exportNow}){
+  function show({modal,data,ticket,index,send,poster,header,saved,exportNow,refresh}){
     if(cached?.ticket!==ticket){
       const rows=data.rows.map(row=>({...row}));
       cached={ticket,rows,picked:rows.filter(r=>r.selected),exportNow};
     }
     const {rows,picked}=cached, byId=new Map(rows.map(r=>[r.id,r]));
     const single=data.mode==='single';
-    let current=picked[0]||rows.find(r=>r.styles),tab=picked.length?'picked':'rest',
+    const canInspect=row=>row.styles||(['zero','unsafe','limit','kills'].includes(row.reason)&&index.has(row.id));
+    let current=picked[0]||rows.find(r=>r.styles)||rows.find(canInspect),tab=picked.length?'picked':'rest',
         limit=pageSize,busy=false,drag='',run=0,loop=0,conversion=0;
     modal.className='review-dialog';
     modal.innerHTML=header(t('剪辑前预览','Review cuts'))+`
@@ -110,6 +114,7 @@
             <span id="rv-note" hidden></span></div>
           <div class="row rv-tools"><button id="rv-play" class="outline">${icon('play')}${t('播放所选','Play selected')}</button>
             <button id="rv-one" class="subtle">${t('回看本条','Replay clip')}</button><span class="spacer"></span><small id="rv-index"></small></div>
+          <section id="rv-battle" hidden></section><small id="rv-loading" role="status"></small>
           <b id="rv-name"></b><small id="rv-info"></small>
           <small id="rv-fallback" hidden></small>
           <div id="rv-trim" class="row"><span>${icon('cut')}${t('单条重剪','Recut')}</span><div id="rv-styles" class="ae-switch"></div></div>
@@ -130,10 +135,47 @@
         <button class="solid" id="rv-confirm">${icon('tick')}${t('确认生成','Create project')}</button>
       </div>`;
     const list=$('rv-list'),video=$('rv-video'),note=$('rv-note');
+    let chart=null,loadedClip=null,sourceSeek=null;
+    function invalidate(){
+      if(!cached||cached.ticket!==ticket)return;
+      cached.dirty=true;
+      stop();
+      modal.querySelector('.rv-main').inert=true;
+      $('rv-alert').textContent=t('事件已更改。请按原筛选条件重新预览，旧选段不会用于生成。','Events changed. Review again with the same filters to rebuild the cuts.');
+      $('rv-confirm').textContent=t('重新预览','Review again');
+      $('rv-confirm').disabled=!refresh;
+    }
+    function correct(event,at){
+      const row=current;
+      if(!row||busy)return;
+      video.pause();
+      if(!clips.some(c=>c.id===row.id)){
+        message(t('原片已离线，请重新扫描。','Source offline. Scan your library again.'));return;
+      }
+      openClip(row.id,true,{event,at,changed:invalidate});
+    }
+    async function loadTimeline(row,session){
+      if(!window.clipTimeline?.battle)return;
+      const host=$('rv-battle'),status=$('rv-loading');
+      host.hidden=true;
+      status.textContent=t('正在读取战斗事件…','Loading combat events…');
+      try{
+        const result=loadedClip?.clip.id===row.id?loadedClip:await api('cuts',{id:row.id});
+        if(session!==run||result.clip.id!==row.id)return;
+        loadedClip=result;
+        chart??=window.clipTimeline.battle(host,{correct,jumpTo:(at,end)=>sourceSeek?.(at,end)});
+        const spans=row.styles?ranges(row):[];
+        chart.show(result,spans,video.readyState?video.currentTime:spans[0]?.start||0);
+        status.textContent='';
+      }catch{
+        if(session===run)status.textContent=t('战斗时间轴暂不可用，仍可预览原片。','Battle timeline unavailable. Source playback still works.');
+      }
+    }
     const rest=()=>rows.filter(row=>!row.selected);
     function stop(){
       run++;cancelAnimationFrame(loop);clearTimeout(conversion);
-      video.onloadedmetadata=video.onerror=video.onended=null;
+      video.onloadedmetadata=video.onerror=video.onended=video.onplay=video.onseeked=video.ontimeupdate=null;
+      sourceSeek=null;
       video.pause();
     }
     function message(text){note.hidden=!text;note.textContent=text;}
@@ -143,48 +185,66 @@
       const session=run;
       list.querySelectorAll('[data-row]').forEach(el=>el.classList.toggle('current',el.dataset.row===row?.id));
       if(!row){
+        $('rv-battle').hidden=true;$('rv-loading').textContent='';
         video.removeAttribute('src');video.load();video.hidden=true;
         message(t('没有可预览的选段。查看未入选原因或调整筛选条件。','No cuts to preview. Check exclusions or adjust filters.'));
         return;
       }
       video.hidden=false;
-      const spans=ranges(row);
-      let proxy=false;
+      const spans=row.styles?ranges(row):[];
+      let proxy=false,source=!spans.length,focus=null;
       function next(){
         if(session!==run)return;
+        if(source){video.pause();return;}
         if(piece+1<spans.length){piece++;seek(true);return;}
         const following=chain?picked[picked.indexOf(row)+1]:null;
         if(following)watch(following,true,true);
         else{video.pause();video.currentTime=spans[0].start;piece=0;chain=false;indicate();}
       }
       function indicate(){
-        $('rv-index').textContent=(piece+1)+' / '+spans.length;
-        for(const b of $('rv-ranges').children)b.setAttribute('aria-pressed',String(Number(b.dataset.piece)===piece));
+        $('rv-index').textContent=source?t('原片','Source'):(piece+1)+' / '+spans.length;
+        for(const b of $('rv-ranges').children)b.setAttribute('aria-pressed',String(!source&&Number(b.dataset.piece)===piece));
       }
       function step(){
         if(session!==run||video.paused)return;
-        if(!video.seeking&&video.currentTime>=spans[piece].end-.008){next();return;}
+        chart?.progress(video.currentTime);
+        if(!video.seeking){
+          if(source&&focus?.end!=null&&video.currentTime>=focus.end){video.pause();focus=null;return;}
+          if(!source&&video.currentTime>=spans[piece].end-.008){next();return;}
+        }
         loop=requestAnimationFrame(step);
       }
       function seek(autoplay){
         cancelAnimationFrame(loop);
         indicate();
-        video.currentTime=spans[piece].start;
+        video.currentTime=source?focus?.at||0:spans[piece].start;
+        chart?.progress(video.currentTime);
         if(autoplay)video.play().catch(()=>{});
         if(!video.paused)loop=requestAnimationFrame(step);
       }
+      sourceSeek=(at,end)=>{
+        source=true;chain=false;focus={at,end};
+        // A recut control can scroll the preview down. Bring the footage
+        // back into view when stepping through a source event.
+        const monitor=video.closest?.('.rv-monitor');
+        if(monitor?.scrollTop)monitor.scrollTop=0;
+        video.pause();seek(end!=null);
+      };
       video.onplay=()=>{
-        if(video.currentTime<spans[piece].start||video.currentTime>=spans[piece].end)video.currentTime=spans[piece].start;
+        if(!source&&(video.currentTime<spans[piece].start||video.currentTime>=spans[piece].end))video.currentTime=spans[piece].start;
         cancelAnimationFrame(loop);loop=requestAnimationFrame(step);
       };
+      video.ontimeupdate=()=>chart?.progress(video.currentTime);
       video.onseeked=()=>{
         if(session!==run||video.ended)return;
+        chart?.progress(video.currentTime);
+        if(source)return;
         const at=spans.findIndex(p=>p.start-.01<=video.currentTime&&video.currentTime<p.end);
         if(at>=0){piece=at;indicate();}
         else if(video.currentTime<spans[piece].start-.01)video.currentTime=spans[piece].start;
       };
       video.onended=next;
-      video.onloadedmetadata=()=>{message('');seek(play);};
+      video.onloadedmetadata=()=>{message('');seek(focus?focus.end!=null:play);};
       async function convert(){
         if(session!==run)return;
         try{
@@ -201,11 +261,12 @@
       }
       video.onerror=convert;
       message('');
-      video.src='/video/'+row.id+'#t='+spans[piece].start;
+      video.src='/video/'+row.id+(spans.length?'#t='+spans[piece].start:'');
+      loadTimeline(row,session);
     }
     function details(){
       $('rv-one').disabled=!current;
-      $('rv-trim').hidden=!current;
+      $('rv-trim').hidden=!current?.styles;
       $('rv-name').textContent=current?sourceLabel(index.get(current.id)):'';
       $('rv-info').textContent='';
       const note=current?planNote(current):'';
@@ -216,9 +277,11 @@
       const c=index.get(current.id);
       // Old library tags can include a speculative wipe. Use the reviewed badge instead.
       const tags=(c?.tags||[]).filter(k=>!current.wipePlan||!/^(团灭候选|团灭|灭队|(?:possible )?squad wipe)$/i.test(k));
-      $('rv-info').textContent=[c&&gameName(c),modeName(current.feedMode||c?.matchType),c?.character,killLabel(current.kills),
+      $('rv-info').textContent=[c&&gameName(c),modeName(current.feedMode||c?.matchType),c?.character,
+        current.styles?killLabel(current.kills):excludedReason(current),
         c?.game==='apex'&&c.damageDelta!=null?'+'+c.damageDelta+t(' 伤害',' damage'):'',
         ...tags.slice(0,4).map(k=>t(k))].filter(Boolean).join(' · ');
+      if(!current.styles)return;
       $('rv-styles').innerHTML=Object.keys(current.styles).map(s=>`<button data-style="${s}" aria-pressed="${s===current.style}">${styleName(s)}</button>`).join('');
       $('rv-ranges').innerHTML=ranges(current).map((p,i)=>`<button data-piece="${i}" aria-pressed="${!i}">${clock(p.start)} – ${clock(p.end)}</button>`).join('');
     }
@@ -244,11 +307,11 @@
           row.adjustment<0?t('偏好降权','Lower priority'):null].filter(Boolean);
         return `<div class="rv-row ${row===current?'current':''}" data-row="${row.id}" draggable="${checked}">
           <input aria-label="${esc(label)}" type="checkbox" ${checked?'checked':''} ${selectable?'':'disabled'}>
-          <button class="rv-clip" data-view ${selectable?'':'disabled'}>${poster(c)}
+          <button class="rv-clip" data-view ${canInspect(row)?'':'disabled'}>${poster(c)}
             <span><b title="${esc(label)}">${checked?String(i+1).padStart(2,'0')+'　':''}${esc(label)}</b>
             <small>${esc(meta.join(' · '))}</small>
             ${badge?`<strong class="rv-kill">${esc(badge)}${selectable?' · '+styleName(row.style):''}</strong>`:''}
-            ${!checked?`<em>${reason(row.reason||'removed')}</em>`:''}</span></button>
+            ${!checked?`<em>${excludedReason(row)}</em>`:''}</span></button>
           ${checked&&!single?`<div class="rv-arrows"><button data-step="-1" aria-label="${t('上移','Move up')}" ${!i?'disabled':''}>↑</button>
           <button data-step="1" aria-label="${t('下移','Move down')}" ${i===picked.length-1?'disabled':''}>↓</button></div>`:''}
           </div>`;
@@ -257,7 +320,7 @@
       const sum=totals(picked);
       const invalid=sum.frames>data.duration*60||sum.parts>data.maxParts;
       const few=picked.length<(single?1:2);
-      $('rv-summary').textContent=[picked.length+t(' 条录像',' recordings'),segmentLabel(sum.parts),killLabel(sum.kills),
+      $('rv-summary').textContent=[picked.length+t(' 条录像',picked.length===1?' recording':' recordings'),segmentLabel(sum.parts),killLabel(sum.kills),
         clock(sum.frames/60)+' / '+clock(data.duration)].join('  ·  ');
       $('rv-meter').value=sum.frames;
       $('rv-alert').textContent=invalid?t('超出时长或 180 段上限，请精简选段。','Over time or 180 segments. Shorten the selection.'):
@@ -330,6 +393,11 @@
     $('rv-export').onchange=e=>{cached.exportNow=e.target.checked;};
     $('rv-confirm').onclick=async()=>{
       if(busy)return;
+      if(cached?.dirty){
+        if(!refresh)return;
+        modal.close();
+        return refresh();
+      }
       busy=true;stop();
       modal.querySelector('.rv-main').inert=true;
       $('rv-confirm').disabled=true;
@@ -345,8 +413,9 @@
         }
       }
     };
-    modal.addEventListener('close',stop,{once:true});
-    render();modal.showModal();watch(current);
+    modal.addEventListener('close',()=>{stop();chart?.destroy();loadedClip=null;},{once:true});
+    render();modal.showModal();
+    if(cached.dirty)invalidate();else watch(current);
   }
 
   async function history({modal,index,header,send,poster}){

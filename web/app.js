@@ -548,7 +548,7 @@ $('labels').onsubmit=async e=>{
   } catch(error) {handle(error);}
 };
 const player=$('player');
-function openClip(id, trim) {
+function openClip(id, trim, focus=null) {
   active = clips.find(c=>c.id===id);
   if (!active) return;
   const c=active;
@@ -588,7 +588,7 @@ function openClip(id, trim) {
   $('editor').scrollTop=0;
   $('clipDetails').scrollTop=0;
   resetTime();
-  window.clipTimeline?.open(c);
+  window.clipTimeline?.open(c,focus);
   initCuts();
   window.clipDrafts?.open(c);
   if (!trim) player.play().catch(()=>{});
@@ -641,6 +641,7 @@ function setTime(key, value, seek=true) {
   $('selection').style.left=(a/(max||1)*100)+'%';
   $('selection').style.right=((1-b/(max||1))*100)+'%';
   $('length').textContent=t('已选 ','Selected ')+(b-a).toFixed(2)+' '+t('秒');
+  window.clipTimeline?.selection?.();
   selectedEnd=null;
   if (seek) {player.pause();player.currentTime=val;}
   window.clipDrafts?.changed();
@@ -991,6 +992,7 @@ function applyCut(range, node) {
   setTime('end',range.end,false);
   player.currentTime=range.start;
   selectedCut=range;
+  window.clipTimeline?.selection?.();
   const pieces=range.ranges;
   const skip=range.end-range.start-range.kept;
   if (pieces.length>1) {
@@ -1066,6 +1068,7 @@ async function loadCuts(pick=false, compare=null) {
   if(!Array.isArray(data.clip.eventEdits)) delete active.eventEdits;
   combatInfo(active);
   showLabels(data);
+  window.clipScoring?.breakdown(data.battleScore);
   window.clipTimeline?.update(data);
   $('cuts').replaceChildren();
   const ranges=data.cuts.filter(c=>c.end-c.start>=.1);
@@ -1076,7 +1079,7 @@ async function loadCuts(pick=false, compare=null) {
     const b=document.createElement('button');
     b.className='range';
     const star=cut.favoriteCandidate && !active.favorite?'<em class="suggest-star">★ '+t('建议收藏')+'</em>':'';
-    b.innerHTML=`<b><em class="rating" title="${t('高光评分，满分 100')}">${scoreLabel(cut.rating)}</em>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(t(cut.reason))}${cut.roundSummary?' · '+cut.kills+'K':''}${star}</span>`;
+    b.innerHTML=`<b><em class="rating" title="${t('选段评分，满分 100','Cut score out of 100')}">${scoreLabel(cut.rating)}</em>${seconds(cut.start)} – ${seconds(cut.end)}</b><span>${esc(t(cut.reason))}${cut.roundSummary?' · '+cut.kills+'K':''}${star}</span>`;
     b.title=[...(cut.tags||[]).map(tag=>t(tag)),t('成片 ','Output ')+cut.kept.toFixed(2)+' '+t('秒')].join(' · ');
     b.onclick=()=>applyCut(cut,b);
     $('cuts').append(b);

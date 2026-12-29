@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from r6feed import SiegeFeed
+
 
 def _points(value: int) -> np.ndarray:
     """Draw small +100 and +75 stencils using simple strokes at analysis scale."""
@@ -134,6 +136,7 @@ class R6Detector:
         self._icon_time = -10
         self._last_credit = -10
         self._finishes = []
+        self._feed = SiegeFeed()
 
     def feed(self, t: float, frame: np.ndarray) -> None:
         if self._first is None:
@@ -151,7 +154,10 @@ class R6Detector:
                 if icon.std(axis=(0, 1)).max() > 24:
                     self._icon = cv2.resize(icon, (14, 10), interpolation=cv2.INTER_AREA)
                     self._icon_time = t
-        if self._icon is not None and t - self._icon_time <= 2.2 and _own_credit(frame, self._icon):
+        icon_ready = self._icon is not None and t - self._icon_time <= 2.2
+        if icon_ready:
+            self._feed.feed(t, frame, self._icon)
+        if icon_ready and _own_credit(frame, self._icon):
             if banner:
                 if t - self._last_credit > 1.25:
                     self._finishes.append([t, 1])
@@ -205,6 +211,7 @@ class R6Detector:
             else:
                 confidence = 0.86 if notice.hits > 1 else 0.68
             events.append(dict(kind=kind, t=round(t, 3), score=confidence, reason=reason))
+        self._feed.confirm(events, self._first, self._markers)
         for stamp, votes in self._finishes:
             nearby = {e["kind"] for e in events if e["score"] >= .82 and abs(e["t"] - stamp) <= 1.5}
             if votes >= 3 and {"assist", "victory"} <= nearby and "kill" not in nearby:

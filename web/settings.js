@@ -60,6 +60,9 @@
         <button id="prefCut" aria-haspopup="dialog">
           <span>${p('剪辑偏好','Cut preferences')}</span><span>Apex Legends · R6 Siege</span>${icon('right')}
         </button>
+        <button id="prefScore" aria-haspopup="dialog">
+          <span>${p('高光评分','Highlight scoring')}</span><span>${p('调整权重','Adjust weights')}</span>${icon('right')}
+        </button>
         <button id="prefAudio" aria-haspopup="dialog">
           <span>${p('音轨偏好','Audio preferences')}</span><span>Medal · Outplayed · NVIDIA</span>${icon('right')}
         </button>
@@ -71,7 +74,7 @@
         ${switchRow('gpuAnalysis',p('GPU 加速分析','GPU acceleration for analysis'),p('自动剪辑和新录像分析优先使用显卡解码，不支持时改用 CPU。导出由下方编码器控制。','Try hardware decoding for Auto Edit and new recordings. Falls back to CPU. Exports use the encoder below.'))}
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.2.4</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.3.0</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -100,6 +103,7 @@
     $('prefClose').onclick=()=>panel.close();
     $('prefTheme').onclick=()=>window.openThemeStudio();
     $('prefCut').onclick=()=>window.clipStyle.open();
+    $('prefScore').onclick=()=>window.clipScoring.open(state?.settings?.battleWeights);
     $('prefAudio').onclick=()=>window.audioProfiles.open();
     $('diagnosticFolder').onclick=()=>api('exports',{}).catch(handle);
     $('saveDiagnostics').onclick=async()=>{
@@ -151,10 +155,10 @@
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
     const installed=p(
-      'Apex 自动剪辑 · 支持中英文游戏界面，无需切换软件语言\n排位核对两名对手的击倒 ID 与失血过多播报、最后一人的直接淘汰、三条个人 RP 和灭队奖励。\n非排位无需 RP。按对手 ID 匹配你的击倒与失血过多或直接淘汰，中央提示辅助核对。明确提示灭队后才标记。队友收尾时保留交火，只计个人击杀。\n勾选「补分析缺失事件」可复查旧录像，近期合集每次最多补查 12 条。证据不足时沿用三级剪辑。测试涵盖中文实录和英文模拟画面，识别效果因布局和遮挡而异。',
-      'Apex Auto Edit · Chinese and English HUDs work in either app language\nRanked checks two knockdown IDs against bleed-outs, the final direct elimination, three personal RP awards and the squad wipe bonus.\nUnranked needs no RP. Opponent IDs link your knockdowns to bleed-outs or direct eliminations. Center-screen messages help verify them. A wipe needs an explicit notification. Teammate finishes stay in the cut. Only your kills count.\nEnable Analyze missing events to recheck older clips, up to 12 per recent reel. Inconclusive footage uses the three-tier rules. Tests cover real Chinese HUD footage and simulated English HUDs. Layout and obstructions can affect results.');
+      '智能剪辑 6.0\n自动剪辑交叉核对 R6 击杀播报、个人得分与录制标记，保留同回合分散击杀。Apex 回溯击倒前连续交战。\n在战斗时间轴点选事件回看和纠错。可在剪辑偏好启用本机纠错学习，分别调整两款游戏的高光评分权重。\n旧录像可勾选「补分析缺失事件」或手动重新分析。',
+      'Smart Editing 6.0\nAuto Edit checks the R6 feed against personal points and recorder markers, retaining separate fights in one round. Apex follows sustained combat back before the first knock.\nSelect events on the battle timeline to replay and correct them. Enable local learning in Cut preferences or adjust highlight weights for each game.\nFor older recordings use Analyze missing events or run analysis again.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.4');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.3.0');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

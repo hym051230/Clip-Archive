@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from r6vision import R6Detector
+from hudlayout import HudNormalizer
 
 
 def frame():
@@ -33,6 +34,25 @@ def hit_marker(image):
     for sign in (-1, 1):
         cv2.line(image, (475, 270 - 5 * sign), (485, 270 + 5 * sign),
                  (0, 0, 255), 1, cv2.LINE_AA)
+
+
+def personal_log(image, target=1, actor=0, y=168, own=True):
+    """Anonymous generated glyphs, a weapon and the highlighted local icon."""
+    image[54:57, 373:394] = 225
+    image[75:81, 377:390] = (180, 150, 75)
+    icon = image[59:73, 374:393]
+    icon[:, :9] = (75, 190, 35)
+    icon[:6, 9:] = (20, 60, 85)
+    icon[6:, 9:] = (60, 80, 220)
+    strip = image[y:y+10]
+    strip[:, 620:634] = cv2.resize(icon, (14, 10), interpolation=cv2.INTER_AREA) if own else 25
+    strip[:, 636:693] = (160, 105, 36)
+    strip[:, 762:814] = (25, 48, 153)
+    for start, seed in ((640, actor), (766, target + 50)):
+        letters = np.random.default_rng(seed).random((6, 46)) < .49
+        strip[2:8, start:start+46][letters] = 245
+    strip[4:7, 711:735] = 255
+    strip[7:9, 716:721] = 255
 
 
 class SiegeTests(unittest.TestCase):
@@ -131,3 +151,77 @@ class SiegeTests(unittest.TestCase):
         self.feed(image)
         stale, fleeting = self.detector.events()
         self.assertLess(max(stale["score"], fleeting["score"]), 0.92)
+
+    def test_same_personal_id_two_targets_and_an_assisted_finish(self):
+        self.feed(frame(), 4)
+        kill = frame()
+        personal_log(kill)
+        notice(kill)
+        self.feed(kill, 6)
+        self.feed(frame(), 8)
+        finish = frame()
+        personal_log(finish, target=2)
+        notice(finish, points=75, width=39, y=247)
+        notice(finish, width=39)
+        finish[230:251, 400:560:2] = 255
+        # Store the icon before the round banner hides the local operator.
+        playing = frame()
+        personal_log(playing, own=False)
+        self.feed(playing, 2)
+        self.feed(finish, 6)
+        hits = [e for e in self.detector.events() if e["kind"] == "kill"]
+        self.assertEqual(len(hits), 2)
+        for hit in hits:
+            self.assertTrue(hit["verifiedFeed"] and hit["feedTarget"] and hit["feedWeapon"])
+            self.assertGreaterEqual(hit["score"], .92)
+            self.assertFalse({"actor", "target", "name", "glyph"} & hit.keys())
+        self.assertEqual(self.detector.events(), self.detector.events())
+
+    def test_assist_or_wrong_actor_or_same_target_cannot_add_kill(self):
+        for victory, own, actor, target in ((False, True, 0, 2), (True, False, 0, 2),
+                                             (True, True, 3, 2), (True, True, 0, 1)):
+            with self.subTest(victory=victory, own=own, actor=actor, target=target):
+                self.setUp()
+                self.feed(frame(), 4)
+                kill = frame()
+                personal_log(kill)
+                notice(kill)
+                self.feed(kill, 6)
+                self.feed(frame(), 8)
+                playing = frame()
+                personal_log(playing, own=False)
+                self.feed(playing, 2)
+                finish = frame()
+                personal_log(finish, own=own, target=target, actor=actor)
+                notice(finish, points=75, width=39, y=247)
+                if victory:
+                    notice(finish, width=39)
+                    finish[230:251, 400:560:2] = 255
+                self.feed(finish, 6)
+                hits = [e for e in self.detector.events() if e["kind"] == "kill" and e["score"] >= .92]
+                self.assertEqual(len(hits), 1)
+
+    def test_four_three_stacked_logs_are_not_double_counted(self):
+        normalizer = HudNormalizer("r6")
+        source = frame()
+        personal_log(source, target=1, y=155)
+        personal_log(source, target=2)
+        notice(source, width=14)
+        notice(source, width=11, y=247)
+        native = np.full((540, 720, 3), 55, np.uint8)
+        native[:115] = source[:115, 120:840]
+        native[125:335, -370:] = source[125:335, -370:]
+        self.feed(frame(), 4)
+        for _ in range(8):
+            self.feed(normalizer.normalize(native))
+        self.assertEqual(normalizer.layout.width, 720)
+        events = self.detector.events()
+        self.assertEqual(len(events), 2)
+        self.assertTrue(all(e.get("verifiedFeed") for e in events))
+
+    def test_shared_log_alone_never_awards_a_kill(self):
+        self.feed(frame(), 4)
+        image = frame()
+        personal_log(image)
+        self.feed(image, 6)
+        self.assertEqual(self.detector.events(), [])

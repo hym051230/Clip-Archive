@@ -16,7 +16,7 @@ from music import RATE, pulse
 _FRAMES = threading.BoundedSemaphore(2)
 _WAVES = threading.BoundedSemaphore(1)
 _KINDS = frozenset(("kill knockdown damage push assist menu death victory round_end low_health "
-                    "armor_break reload reposition squad_wipe headshot loss win revive loot").split())
+                    "armor_break reload reposition squad_wipe headshot loss win revive loot plant defuse").split())
 
 
 def clean_events(items, duration):
@@ -52,7 +52,15 @@ def evidence(clip, result, analysis):
             continue
         rows.append(dict(kind=field, field=field, t=label.get("t"), value=label["value"],
                          score=label.get("score"), reason=label.get("reason", "")))
-    for item in result["events"] + (analysis or {}).get("intel", []):
+    extras = (analysis or {}).get("intel", [])
+    if clip["game"] == "r6" and "eventEdits" not in clip:
+        # An assist can explain a rejected kill without becoming a combat
+        # marker or being promoted to a manual event on an unrelated edit.
+        extras = extras + [e for e in (analysis or {}).get("events", [])
+                           if e.get("kind") == "assist" and e.get("score", 0) >= .92 and
+                           not any(m["kind"] == "assist" and abs(m["t"] - e["t"]) < 1
+                                   for m in result["events"])]
+    for item in result["events"] + extras:
         kind = item["kind"]
         origin = item.get("origin", "vision")
         if not 0 <= item.get("t", -1) < clip["duration"]:

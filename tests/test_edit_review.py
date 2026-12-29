@@ -66,6 +66,14 @@ class ReviewTests(unittest.TestCase):
     def confirm(self, plan, items):
         return plan.confirm(self.archive, self.tracks, items, self.used)
 
+    def test_excluded_map_explains_protection_without_adding_a_cut(self):
+        c = clip(1, 13, game="apex", events=[dict(kind="damage", t=8),
+                 dict(kind="menu", t=12, panel="map"), dict(kind="kill", t=13)])
+        row, = self.plan(c).rows
+        self.assertEqual(row["reason"], "unsafe")
+        self.assertTrue(row["mapProtected"])
+        self.assertNotIn("styles", row)
+
     def test_filter_schema_rejects_unexpected_values(self):
         for values in ([], {"minKills": False}, {"minKills": 0}, {"minKills": 6}, {"damage": 1.5},
                        {"damage": -1}, {"character": "a" * 81}, {"matchType": "casual"},

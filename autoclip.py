@@ -13,8 +13,8 @@ from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
 from combatintel import Approach, AudioBursts, Crossfire, swaps
-from credits import credited, kill_times, reconcile, verified_feed
-from cut_profiles import DEFAULTS
+from credits import credited, kill_times, needs_battle, reconcile, verified_feed
+from cut_profiles import DEFAULTS, personalize
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
@@ -150,7 +150,7 @@ def analyze(clip, recognizer, progress):
         score = min(e["score"] for e in observed)
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
-    return {"complete": True, "editVersion": 7, "labels": labels, "events": events,
+    return {"complete": True, "editVersion": 7, "battleVersion": 1, "labels": labels, "events": events,
             "intel": evidence, **({"feedVersion": 2, "feedMode": feed.mode} if feed else {}),
             **(stats.summary() if stats else {})}
 
@@ -182,12 +182,14 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
     if automatic and profile is None and clip["game"] == "apex":
         profile = DEFAULTS["apex"]
     events, warnings = reconcile(clip, analysis.get("events", []))
+    profile, events, notes = personalize(profile, clip, events, automatic=automatic)
+    warnings.extend(notes)
     hits = credited(clip, events)
     credits = [e["t"] for e in hits]
     if not analysis.get("complete") and events and not isinstance(clip.get("eventEdits"), list):
         warnings.append("当前按录制软件的时间标记选段。分析画面可进一步核对。")
     version = 7 if clip["game"] == "apex" else 6
-    if analysis.get("complete") and analysis.get("editVersion", 0) < version:
+    if analysis.get("complete") and (analysis.get("editVersion", 0) < version or needs_battle(clip)):
         warnings.append("旧版分析已保留。重新分析可更新片段击杀和 Apex 伤害增量。")
     if not credits:
         warnings.append("未找到可确认的片段内击杀，已跳过自动剪辑。你仍可手动标记击杀或选区导出。")
@@ -638,7 +640,7 @@ class AnalysisQueue:
         ordered = sorted(library, key=lambda c: (not c["favorite"], c["duration"] > 120,
                                                  c["duration"] > 600))
         full = [(c, False) for c in ordered if c["duration"] and (
-            not c["indexedCombat"] if index_all else not c["analyzed"] and c["kills"] is None)]
+            not c["indexedCombat"] or needs_battle(c) if index_all else not c["analyzed"] and c["kills"] is None)]
         first = [t for t in full if index_all and t[0]["favorite"]]
         rest = [t for t in full if not index_all or not t[0]["favorite"]]
         jobs = {("quick-" if q else "full-") + c["id"]: self._item(c, q)
@@ -686,7 +688,7 @@ class AnalysisQueue:
         if item["kind"] == "damage":
             return self._one(target, False, damage_only=True)
         if not quick and not item.get("force") and (
-                current["indexedCombat"] if self.batch["indexAll"] else
+                current["indexedCombat"] and not needs_battle(current) if self.batch["indexAll"] else
                 current["analyzed"] or current["kills"] is not None):
             return
         return self._one(target, quick, rematch=self.batch["rematch"] or item.get("force"))

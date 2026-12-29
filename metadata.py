@@ -90,8 +90,10 @@ def apex_match_type(clip):
 
 
 _EVENT_TYPES = {"kill", "knockdown", "damage", "assist", "death", "victory",
-                "armor_break", "squad_wipe", "reload", "round_end"}
+                "armor_break", "squad_wipe", "reload", "round_end", "plant", "defuse"}
 _KINDS = {
+    "defuserplanted": "plant", "bombplanted": "plant", "defuser_planted": "plant",
+    "defuserdisabled": "defuse", "defuserdeactivated": "defuse", "bombdefused": "defuse",
     "armorbreak": "armor_break", "shieldbreak": "armor_break", "squadwipe": "squad_wipe",
     "roundend": "round_end", "wallbang": "penetration", "longrange": "longshot",
 }

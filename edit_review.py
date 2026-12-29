@@ -165,6 +165,8 @@ class Review:
             parts, count = autoedit.pick(c, marks, cuts, self.limit*60, MAX_PARTS,
                                          single=self.single, first=False)
             if not parts:
+                if any(cut.get("preserved") and "map" in cut.get("decisions", []) for cut in cuts):
+                    flags["mapProtected"] = True
                 rejected.append(dict(id=key, selected=False, reason="limit" if wipe else "unsafe", **flags))
                 continue
             if count < self.opts["minKills"]:

@@ -1,7 +1,7 @@
 """Search facets derived from timed game events, independently of the filename."""
 
 import re
-from credits import kill_times, reconcile, verified_feed
+from credits import credited, reconcile, verified_feed
 from cuts import plan
 
 
@@ -19,6 +19,7 @@ _ALIASES = {
     "穿墙候选": "穿透 穿墙 wallbang penetration", "远距候选": "远距离 远程 longshot",
     "破甲": "破盾 shieldbreak armor break", "换弹": "reload", "拉扯": "reposition",
     "团灭候选": "灭队 squad wipe", "团灭": "灭队 squad wipe", "ACE 候选": "五杀 ace",
+    "拆弹反杀": "拆弹 defuse clutch", "ACE": "五杀 ace",
     "建议收藏": "推荐收藏 favorite candidate",
     "换枪": "切枪 weapon swap", "恢复生命": "打药 治疗 heal",
     "预瞄候选": "预瞄 预架 preaim pre-aim", "移动接敌": "接敌 approach",
@@ -32,7 +33,10 @@ def enrich(clip, analysis):
     """Attach labels without converting predictions into permanent manual edits."""
     # Never substitute a filename, a match total or an old peak HUD reading.
     # An edited timeline is evaluated each time so a deleted kill cannot linger.
-    clip["clipKills"] = len(kill_times(clip, analysis))
+    merged, _ = reconcile(clip, analysis.get("events", []))
+    accepted = credited(clip, merged)
+    clip["clipKills"] = len(accepted)
+    clip["battleChecked"] = analysis.get("battleVersion") == 1
     apex = clip["game"] == "apex"
     clip["damageChecked"] = apex and "damageDelta" in analysis
     for key in ("damageStart", "damageEnd", "damageDelta"):
@@ -41,8 +45,16 @@ def enrich(clip, analysis):
     visual = analysis.get("events", [])
     clip["feedChecked"] = (analysis.get("feedVersion") == 2 and
                            analysis.get("feedMode", "unknown") in ("unknown", clip.get("matchType")))
-    if verified_feed(clip, visual):
-        recorded, _ = reconcile(clip, visual)
+    if not apex:
+        # Unverified score flashes and recorder marks rejected as assists
+        # must not leak back into ACE, clutch, streak or search facets.
+        if not clip.get("killsEdited") and any(e.get("kind") == "kill" for e in recorded + visual):
+            if accepted or any(e.get("kind") == "kill" for e in recorded):
+                clip["kills"] = len(accepted)
+        recorded = [e for e in merged if e["kind"] != "kill"] + accepted
+        visual = []
+    elif verified_feed(clip, visual):
+        recorded = merged
         visual = []
         clip["kills"] = clip["clipKills"]
     evidence = analysis.get("intel", [])
@@ -118,15 +130,15 @@ def enrich(clip, analysis):
             tags.append("贴脸秒人")
     # The small subset of clips with unusual kill patterns or bonus evidence
     # uses the same round and timing constraints as the cut planner.
-    if kills and (len(kills) >= 2 or any(e["kind"] == "squad_wipe" for e in recorded + visual)
-                  or any(c.get("kind") in ("clutch", "penetration", "longshot", "preaim",
+    if kills and (len(kills) >= 2 or any(e["kind"] in ("squad_wipe", "plant") for e in recorded + visual)
+                  or any(c.get("kind") in ("clutch", "plant", "penetration", "longshot", "preaim",
                                            "approach", "swap", "heal", "burst", "crossfire") for c in evidence)):
         known = {e["kind"] for e in recorded}
         timeline = recorded + [dict(e, origin="vision") for e in visual
                                if e["kind"] not in known and e.get("score", 0) >= .82]
         for cut in plan(clip["game"], clip.get("duration", 24 * 3600), timeline, intel=evidence):
             for tag in cut["tags"]:
-                if tag in ("团灭", "团灭候选", "穿墙候选", "远距候选", "ACE 候选", "换枪", "恢复生命",
+                if tag in ("团灭", "团灭候选", "穿墙候选", "远距候选", "ACE 候选", "ACE", "拆弹反杀", "换枪", "恢复生命",
                            "音画吻合", "预瞄候选", "移动接敌", "持续交火", "多阶段交战") or tag.endswith("翻盘"):
                     tags.append(tag)
             if cut.get("favoriteCandidate"):
@@ -156,3 +168,4 @@ def enrich(clip, analysis):
     if clip["health"] is not None:
         extra.append(f"{clip['health']}%血量")
     clip["keywords"] = " ".join(dict.fromkeys(s for s in extra if s))
+    return merged

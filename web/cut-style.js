@@ -89,9 +89,20 @@
             <button type="button" id="pickForget">${p('清除选片记录','Clear reel choices')}</button>
           </details>
         </div>
-        ${toggle('styleLearn',p('学习我的微调','Learn from my trims'),p('按交战类型分别学习。用已保存的风格微调连续选段并导出成功，每端满 3 次且多数接近时，采用最近 12 次的中位数。只在本机保存秒数。','Trim a continuous suggestion using the saved style and export successfully. Each edge learns per fight type after 3 consistent adjustments, using the median of up to 12. Only seconds are saved locally.'))}
+        ${toggle('styleLearn',p('学习我的微调与纠错','Learn from trims and corrections'),p('成功导出后按交战类型学习修剪留时。时间轴纠错按录制来源分别学习。只在本机保存类别、来源和秒数。','Learn trim timing by fight type after a successful export. Timeline corrections apply separately to each recorder. Only categories, sources and timing are stored locally.'))}
         <div id="learningLine"><small id="styleCount"></small><button type="button" id="styleForget">${p('清除微调记录','Forget trims')}</button></div>
         <div id="sceneTable" hidden></div>
+        <details id="correctionDetails">
+          <summary class="subtle" id="correctionSummary"></summary>
+          <small>${p('同一来源近 12 次移动中，至少 3 次同向且多数接近时，自动延长对应一端，最多 2 秒。弱画面击杀提示被驳回比确认多 3 次起降低可信度。不会增删击杀或移动标记。','Three consistent moves in the same direction among the last 12 can extend one edge by up to 2 s for this recorder. Three more rejections than confirmations lower confidence in weak visual kill cues. Learning never adds, removes or moves kills.')}</small>
+          <div id="correctionRules"></div>
+          <div class="pref-row" id="correctionActions">
+            <button type="button" class="subtle" id="correctionUndo"></button>
+            <button type="button" class="subtle" id="correctionForget"></button>
+          </div>
+          <small id="correctionStatus" role="status"></small>
+          <div id="correctionLog"></div>
+        </details>
         <small id="styleNote" role="status"></small>
       </div>
         <div class="row style-save"><button type="button" id="styleReset" class="subtle">${p('恢复默认','Reset defaults')}</button>
@@ -101,15 +112,21 @@
     let forget=pending[game]?.forget || false;
     const selection=data[game].selection || {enabled:false,weights:{}};
     let forgetSelection=pending[game]?.forgetSelection || false;
+    const {records=[],rules={}}=data[game].corrections || {};
+    let undoCorrection=pending[game]?.undoCorrection || false;
+    let forgetCorrections=pending[game]?.forgetCorrections || false;
     $('stylePicks').checked=pending[game]?.learnSelection ?? selection.enabled;
     const resets=new Set(pending[game]?.resetScenes||[]);
     const remember=()=>{
       const profile={mode:$('styleMode').value,before:Number($('styleBefore').value),after:Number($('styleAfter').value),
         merge:$('styleMerge').checked,safe:$('styleSafe').checked,learn:$('styleLearn').checked};
       const learnSelection=$('stylePicks').checked;
-      if(forget || resets.size || learnSelection!==selection.enabled || forgetSelection ||
+      if(forget || resets.size || learnSelection!==selection.enabled || forgetSelection || undoCorrection || forgetCorrections ||
           Object.keys(profile).some(key=>profile[key]!==data[game].profile[key])){
         pending[game]={game,profile,forget,resetScenes:[...resets],learnSelection,forgetSelection};
+        if(undoCorrection || forgetCorrections){
+          Object.assign(pending[game],{undoCorrection,forgetCorrections,expectedCorrections:records});
+        }
       }else delete pending[game];
     };
     function load(o){
@@ -140,8 +157,52 @@
         table.append(tr);
       }
     }
+    function describeCorrections(){
+      const enabled=$('styleLearn').checked;
+      $('correctionDetails').hidden=!enabled && !records.length;
+      const arrow=$('correctionDetails').open?'▾ ':'▸ ';
+      $('correctionSummary').textContent=arrow+p('学习记录与纠错','Learning history and corrections')+' · '+records.length+' / 24';
+      const undo=$('correctionUndo'), clear=$('correctionForget');
+      undo.disabled=!enabled || !records.length || forgetCorrections;
+      clear.disabled=!enabled || !records.some(r=>r.action!=='trim');
+      undo.textContent=undoCorrection?p('取消撤销','Cancel undo'):p('撤销最近一次学习','Undo last entry');
+      clear.textContent=forgetCorrections?p('取消清除','Cancel reset'):p('清除本游戏纠错','Clear corrections');
+      $('correctionStatus').textContent=forgetCorrections?p('保存后清除时间轴纠错，保留修剪样本。','Saving clears timeline feedback and keeps trims.'):
+        undoCorrection?p('保存后撤销最新一条学习记录。原录像和标记不受影响。','Saving undoes the newest entry. Recordings and markers stay unchanged.'):
+        records.length?p('最近 24 条，最新在前。','Latest 24 entries, newest first.'):p('尚未记录修剪或纠错。','No trims or corrections yet.');
+      const log=$('correctionLog'), effects=$('correctionRules');
+      log.replaceChildren();
+      effects.replaceChildren();
+      const line=(box,text)=>{
+        const el=document.createElement('small');
+        el.textContent=text;
+        box.append(el);
+      };
+      const seconds=n=>n+p(' 秒',' s');
+      for(const [source,rule] of Object.entries(rules)){
+        const active=[];
+        if(rule.before)active.push(p('前留 +','Before +')+seconds(rule.before));
+        if(rule.after)active.push(p('后留 +','After +')+seconds(rule.after));
+        if(rule.discount)active.push(p('弱提示可信度 −','Weak cue confidence −')+rule.discount);
+        line(effects,source+' · '+active.join(' · '));
+      }
+      const labels={added:p('补标漏杀','Added missing kill'),removed:p('删除误杀','Removed false kill'),
+        rejected:p('驳回弱提示','Rejected weak cue'),confirmed:p('确认弱提示','Confirmed weak cue')};
+      for(const row of [...records].reverse()){
+        let label=labels[row.action];
+        if(row.action==='move')label=(row.delta<0?p('击杀提前 ','Moved earlier '):p('击杀延后 ','Moved later '))+seconds(Math.abs(row.delta));
+        if(row.action==='trim'){
+          const edges=[sceneName(game,row.scene)];
+          if(row.before!=null)edges.push(p('前留 ','Before ')+seconds(row.before));
+          if(row.after!=null)edges.push(p('后留 ','After ')+seconds(row.after));
+          label=edges.join(' · ');
+        }
+        line(log,row.source+' · '+label);
+      }
+    }
     function describe(){
       describePicks();
+      describeCorrections();
       const c=data[game], {before,after}=c.count;
       const e=c.effective;
       const rows=Object.entries(c.scenes||{});
@@ -150,10 +211,10 @@
       $('styleCount').textContent=forget?p('保存后清除。','Cleared on save.'):
         p('基础留时  '+e.before+' 秒 / '+e.after+' 秒','Base padding  '+e.before+' s / '+e.after+' s');
       $('styleForget').disabled=forget||!total;
-      $('styleNote').textContent=!enabled && total?
-        p('关闭微调学习并保存会清除本游戏的微调记录。','Saving with trim learning off clears the trims for this game.'):
-        enabled?p('每端统计最近 12 次。更改留时会清除对应端，更改风格、合并或保护设置会重置本游戏的微调记录。',
-          'Up to 12 trims per edge. A timing change resets that edge. Changes to style, merging or safety reset trims for this game.'):'';
+      $('styleNote').textContent=!enabled && (total || records.length)?
+        p('关闭并保存会清除本游戏的微调与纠错记录。','Saving with learning off clears trims and corrections for this game.'):
+        enabled?p('每端满 3 次、调整接近时，使用最近 12 次的中位数。更改留时会重置对应端，更改风格、合并或保护设置会重置本游戏的微调记录。',
+          'Each edge uses the median of up to 12 trims after 3 consistent adjustments. Timing changes reset that edge. Style, merge or safety changes reset trims for this game.'):'';
       const table=$('sceneTable');
       table.hidden=!enabled;
       table.replaceChildren();
@@ -192,10 +253,16 @@
     $('stylePicks').onchange=describePicks;
     $('pickForget').onclick=()=>{forgetSelection=true;describePicks();};
     $('styleForget').onclick=()=>{forget=true;describe();};
+    $('correctionDetails').ontoggle=describeCorrections;
+    $('correctionActions').style.flexWrap='wrap';
+    $('correctionUndo').onclick=()=>{undoCorrection=!undoCorrection;describeCorrections();};
+    $('correctionForget').onclick=()=>{forgetCorrections=!forgetCorrections;undoCorrection=false;describeCorrections();};
     $('styleReset').onclick=()=>{
       load(data[game].defaults);
       $('stylePicks').checked=false;
       forget=forgetSelection=true;
+      undoCorrection=false;
+      forgetCorrections=true;
       describe();
     };
     for(const tab of dialog.querySelectorAll('[data-game-tab]')) tab.onclick=()=>{

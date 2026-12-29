@@ -37,6 +37,25 @@ def hud(teammates, opponents):
 
 
 class TestSiegeIntel(unittest.TestCase):
+    def test_planted_requires_red_timer_diamond_and_visible_team_side(self):
+        image = frame()
+        image[54:83, 452:510] = (37, 17, 219)
+        self.assertFalse(observe(image))
+        cv2.fillConvexPoly(image, np.array([[480, 63], [485, 68], [480, 73], [476, 68]],
+                                            np.int32), (37, 218, 244))
+        self.assertFalse(observe(image))
+        image[61:75, 407:417] = 235
+        self.assertFalse(observe(image, 2))
+        planted, = observe(image, 28)
+        self.assertEqual((planted["kind"], planted["defending"]), ("plant", True))
+        image[61:75, 402:423] = 55
+        for a, b in ((403, 420), (420, 403)):
+            cv2.line(image, (a, 61), (b, 74), (255, 255, 255), 2)
+        attack, = observe(image)
+        self.assertEqual((attack["kind"], attack["defending"]), ("plant", False))
+        image[54:83, 452:510] = (37, 17, 219)
+        self.assertFalse(observe(image))
+
     def test_penetration_requires_kill_bonus_and_matching_width(self):
         image = frame()
         notice(image)

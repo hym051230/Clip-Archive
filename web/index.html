@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clip Archive · 高光库 v2.2.4</title>
+<title>Clip Archive · 高光库 v2.3.0</title>
 <link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/scoring.css">
 <link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/timeline.css">
 <link rel="stylesheet" href="/calibration.css">
@@ -41,6 +42,7 @@
 <script defer src="/live.js"></script>
 <script defer src="/layers.js"></script>
 <script defer src="/montage.js"></script>
+<script defer src="/scoring.js"></script>
 <script defer src="/settings.js"></script>
 <script defer src="/timeline.js"></script>
 <script defer src="/calibration.js"></script>
@@ -85,7 +87,7 @@
     <p id="storageLabel"></p>
   </section>
   <button class="side-link" id="openExports"><i data-icon="folder"></i>导出文件夹<i data-icon="external"></i></button>
-  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.2.4　·　开发者 <b>往事却寻</b> ↗</a>
+  <a class="credit" href="https://github.com/hym051230/Clip-Archive" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Clip Archive">v2.3.0　·　开发者 <b>往事却寻</b> ↗</a>
 </aside>
 <main>
   <header>
@@ -347,6 +349,7 @@
           </div>
           <button id="analyze" class="outline">分析画面</button>
         </div>
+        <details id="battleBreakdown" hidden></details>
         <div id="cuts"></div>
         <div id="cutDetail" hidden></div>
         <section id="fightReview" hidden></section>

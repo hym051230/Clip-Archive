@@ -36,10 +36,12 @@ from music import AUDIO, Soundtracks
 import soundfx
 from automation import Automation
 from preferences import Preferences
-from cut_profiles import CutProfiles, padding
+from cut_profiles import CutProfiles, padding, corrected_padding_profile
 from diagnostics import save_diagnostics
 from updater import version_key
 import timeline
+import battle_score
+import credits
 import audition
 from discovery import Discovery
 from recorders import Watcher
@@ -47,7 +49,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.2.4"
+VERSION = "2.3.0"
 PORT = 17877
 
 
@@ -165,6 +167,7 @@ class Server(ThreadingHTTPServer):
             analysis, automation = self.analysis.status(), self.automation.status()
             settings = self.preferences.status()
             settings["cutProfiles"] = self.cut_profiles.status()
+            settings["battleWeights"] = self.archive.scoring.status()
             settings["audioProfiles"] = self.audio_profiles.status()
             settings["recorders"] = self.recorders.status()
             return {"app": "Clip Archive", "version": VERSION, "scanning": self.scanning, "error": self.error,
@@ -459,7 +462,7 @@ class Server(ThreadingHTTPServer):
                     break
             if play is None:
                 return
-        self.cut_profiles.observe(clip["game"], clip["duration"], options, play=play)
+        self.cut_profiles.observe(clip["game"], clip["duration"], options, play=play, source=clip.get("source"))
 
     def _export(self, clip, options, progress):
         options = self._export_audio(clip, options)
@@ -619,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
                   "/drafts.css": ("drafts.css", "text/css; charset=utf-8"),
                   "/cut-style.js": ("cut-style.js", "application/javascript; charset=utf-8"),
                   "/audio-profiles.js": ("audio-profiles.js", "application/javascript; charset=utf-8"),
+                  "/scoring.js": ("scoring.js", "application/javascript; charset=utf-8"),
+                  "/scoring.css": ("scoring.css", "text/css; charset=utf-8"),
                   "/audio-profiles.css": ("audio-profiles.css", "text/css; charset=utf-8"),
                   "/manage.js": ("manage.js", "application/javascript; charset=utf-8"),
                   "/manage.css": ("manage.css", "text/css; charset=utf-8"),
@@ -833,6 +838,10 @@ class Handler(BaseHTTPRequestHandler):
             return save_report(server.media.exports, body)
         if path == "/api/queue":
             return server.automation.control(body)
+        if path == "/api/battle-score":
+            server.archive.scoring.configure(body)
+            server.refresh()
+            return server.status()
         if path == "/api/cut-profile":
             server.cut_profiles.configure(body)
             return server.status()
@@ -920,7 +929,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/events":
             if "events" not in body:
                 raise ValueError("请提供事件列表。")
+            previous, _ = credits.reconcile(clip, (server.archive.analysis(clip["id"]) or {}).get("events", []))
             result = server.archive.correct_events(clip, body["events"])
+            try:
+                server.cut_profiles.correct(clip, previous, result.get("eventEdits"),
+                                            target=body.get("editingTarget"), history=body.get("historyAction"))
+            except OSError:
+                logging.warning("Timeline saved. Could not persist learning history.")
             result.setdefault("eventEdits", None)
             server.refresh(clip["id"])
             return result
@@ -930,7 +945,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("无效的剪辑偏好。")
             profile = server.cut_profiles.planner(clip["game"], body)
             result = suggestions(clip, analysis, profile=profile)
-            result["profile"] = {k: v for k, v in profile.items() if k != "scenes"}
+            weights = server.archive.scoring.games[clip["game"]]
+            result["battleScore"] = battle_score.score(clip, analysis, weights, result["events"])
+            profile = corrected_padding_profile(profile, clip)
+            result["profile"] = {k: v for k, v in profile.items() if k not in ("scenes", "corrections")}
             for cut in result["cuts"]:
                 scene = cut.get("scene")
                 if scene and not cut.get("preserved"):
@@ -992,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/api/edit", "/api/events", "/api/hud", "/api/analyze", "/api/queue",
                         "/api/settings", "/api/scan", "/api/roots", "/api/montage", "/api/montage-preview",
                         "/api/export", "/api/report", "/api/updates", "/api/download-update",
-                        "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback",
+                        "/api/battle-score", "/api/cut-profile", "/api/audio-profiles", "/api/diagnostics", "/api/playback",
                         "/api/discovery", "/api/recorders"):
                 with self.server.management.serial():
                     result = self.write(path, body)

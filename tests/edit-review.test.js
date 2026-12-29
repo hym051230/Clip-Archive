@@ -33,21 +33,23 @@ test('drag and button reordering send only clip ids and trusted style keys',()=>
 });
 
 // Exercise the same rendering and recut handlers as the browser, without media IO.
-function review(language,selectedPlan={},reservePlan={},source={}){
-  const nodes={},window={};
+function review(language,selectedPlan={},reservePlan={},source={},hooks={}){
+  const nodes={},window={clipTimeline:hooks.timeline};
   function $(id){
-    return nodes[id]??={setAttribute(){},replaceChildren(){},pause(){},querySelectorAll(){return [];}};
+    return nodes[id]??={children:[],setAttribute(){},replaceChildren(){},pause(){this.paused=true;},
+      play(){this.paused=false;return Promise.resolve();},querySelectorAll(){return [];}};
   }
   const t=(zh,en)=>language==='en'?en??zh:zh;
   vm.runInNewContext(fs.readFileSync(require.resolve('../web/edit-review.js'),'utf8'),{
     window,$,t,esc:String,gameName:()=> 'Apex Legends',icon:()=>'',killLabel:String,segmentLabel:String,
-    cancelAnimationFrame(){},clearTimeout(){}
+    cancelAnimationFrame(){},requestAnimationFrame(){},clearTimeout(){},api:hooks.api,clips:[first,other],openClip:hooks.openClip
   });
   const rows=[{...first,killFallback:true,...selectedPlan,selected:true},{...other,selected:true},
     {...first,id:'reserve',reason:'limit',killFallback:true,...reservePlan,selected:false},
     {id:'none',reason:'zero',selected:false},{id:'manual',reason:'unsafe',selected:false}];
   window.editReview.show({
-    modal:{addEventListener(){},showModal(){}},index:new Map(rows.map(r=>[r.id,{title:r.id,...source}])),
+    modal:hooks.modal||{addEventListener(){},showModal(){}},index:new Map(rows.map(r=>[r.id,{title:r.id,...source}])),
+    refresh:hooks.refresh,send:hooks.send,
     data:{mode:'recent',rows,duration:20,maxParts:180},ticket:'test',header:()=>'',poster:()=>''
   });
   return nodes;
@@ -148,4 +150,69 @@ test('ranked feed checks IDs and personal RP without assigning teammates’ kill
     const lead=review(lang,{...ranked,verifiedWipes:0,teamFinish:false});
     assert.doesNotMatch(lead['rv-list'].innerHTML+lead['rv-fallback'].textContent,/灭队|队友|squad wipe|teammate/i);
   }
+});
+
+test('review lazy-loads only the active source, ignores stale data and never clamps an event jump to the cut',async()=>{
+  const pending=new Map(),seen=[];
+  let controls;
+  const nodes=review('en',{},{},{},{
+    api(route,{id}){
+      assert.equal(route,'cuts');
+      return new Promise(resolve=>pending.set(id,()=>resolve({clip:{id,duration:50}})));
+    },
+    timeline:{battle(host,callbacks){
+      controls=callbacks;
+      return {show(data,spans){seen.push([data.clip.id,spans.length]);},progress(){},destroy(){}};
+    }}
+  });
+  assert.deepEqual([...pending.keys()],['one']);
+  const view=id=>{
+    const button={closest:()=>({dataset:{row:id}}),hasAttribute:()=>true,dataset:{}};
+    nodes['rv-list'].onclick({target:{closest:()=>button}});
+  };
+  view('other');
+  pending.get('other')();pending.get('one')();
+  await new Promise(setImmediate);
+  assert.deepEqual(seen,[['other',1]]);
+  const video=nodes['rv-video'];
+  video.onloadedmetadata();
+  controls.jumpTo(0);
+  video.onseeked();video.onplay();
+  assert.equal(video.currentTime,0);
+  assert.equal(nodes['rv-index'].textContent,'Source');
+  controls.jumpTo(35,39);
+  assert.equal(video.currentTime,35);
+  assert.equal(video.paused,false);
+  view('none');
+  pending.get('none')();
+  await new Promise(setImmediate);
+  assert.deepEqual(seen.at(-1),['none',0]);
+  assert.equal(nodes['rv-trim'].hidden,true);
+  assert.equal(video.src,'/video/none');
+});
+
+test('correction invalidates the entire old review and offers regeneration without creating a stale project',async()=>{
+  const main={};
+  let controls,changed,refreshed=false,closed=false;
+  const nodes=review('zh',{},{},{},{
+    api:async(route,{id})=>({clip:{id,duration:50}}),
+    timeline:{battle(host,callbacks){
+      controls=callbacks;
+      return {show(){},progress(){},destroy(){}};
+    }},
+    modal:{addEventListener(){},showModal(){},close(){closed=true;},querySelector(){return main;}},
+    openClip(id,trim,focus){
+      assert.equal(id,'one');assert.equal(trim,true);assert.equal(focus.at,8);
+      changed=focus.changed;
+    },
+    refresh(){refreshed=true;},send(){assert.fail('Must never send stale edits');}
+  });
+  await new Promise(setImmediate);
+  controls.correct({kind:'kill',t:8,marker:0},8);
+  assert.equal(main.inert,undefined);
+  changed();
+  assert.equal(main.inert,true);
+  assert.equal(nodes['rv-confirm'].textContent,'重新预览');
+  await nodes['rv-confirm'].onclick();
+  assert.ok(closed&&refreshed);
 });

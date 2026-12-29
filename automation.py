@@ -17,7 +17,7 @@ import time
 
 from autoclip import suggestions
 from audio_profiles import AudioProfiles
-from credits import blocked, needs_feed
+from credits import blocked, needs_battle
 from queue_store import Estimate, LowSpace, PROFILES, Store, check_space
 
 
@@ -522,7 +522,7 @@ class Automation:
                 receipt = (job.key, *job.version)
                 return
             result = self.archive.analysis(job.key)
-            if needs_feed(clip) or (not clip.get("indexedCombat") and (job.analyze or not self._cuts(clip, result))):
+            if needs_battle(clip) or (not clip.get("indexedCombat") and (job.analyze or not self._cuts(clip, result))):
                 check_space(self.path.parent)
                 result = self.analysis.automatic(clip, progress, save=job.analyze)
             if self._cancel(job):

@@ -9,6 +9,10 @@
 .review-dialog .dialog-head{flex-shrink:0}
 .rv-main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(375px,1fr);min-height:0;height:min(65vh,690px)}
 .rv-monitor{overflow:auto;padding:20px 22px;min-width:0;background:var(--bg)}
+#rv-loading:not(:empty){display:block;margin:10px 0}
+#rv-battle{margin:9px 0 14px}
+.rv-main[inert]{opacity:.55}
+.rv-monitor,.rv-queue{scrollbar-width:thin;overscroll-behavior:contain}
 .rv-screen{width:100%;aspect-ratio:16/9;background:#080a0d;position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
 .rv-screen video{display:block;width:100%;height:100%;object-fit:contain}
 #rv-note{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#d0d6df;padding:28px;font-size:13px}
@@ -66,7 +70,7 @@
 }
 @media(min-width:741px){
  .rv-main{height:min(72dvh,calc(94dvh - 134px),740px)}
- .rv-monitor:has(#rv-fallback:not([hidden])) .rv-screen{max-height:clamp(155px,calc(72dvh - 244px),464px)}
+ .rv-monitor:has(#rv-battle:not([hidden])) .rv-screen{max-height:clamp(170px,calc(72dvh - 318px),370px)}
  .rv-tools{margin:9px 0}
  #rv-trim{margin-top:9px}
 }

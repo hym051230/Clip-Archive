@@ -15,7 +15,8 @@ _EXCHANGE = {"burst", "crossfire"}
 _CONTEXT = {"push", "low_health", "reload", "reposition"} | _SEQUENCE | _EXCHANGE
 _BOUNDARY = {"death", "victory", "round_end", "menu", "squad_wipe", "win", "loss"}
 _BONUS = {"headshot", "penetration", "longshot"}
-_INTEL = _BONUS | {"clutch", "win", "loss"} | _SEQUENCE | _SETUP | _EXCHANGE
+_OBJECTIVE = {"plant", "defuse"}
+_INTEL = _BONUS | {"clutch", "win", "loss"} | _SEQUENCE | _SETUP | _EXCHANGE | _OBJECTIVE
 _MENU_LEAD = 0.2
 _MAX_RANGES = 16
 _STREAK_SECONDS = 8.0
@@ -39,6 +40,8 @@ class _Event:
     value: int = 0
     origin: str = ""
     end: float = 0.
+    verified: bool = False
+    defending: bool = False
 
 
 def _number(value):
@@ -62,7 +65,7 @@ def _accepted(events, duration, overlays=()):
             continue
         if kind == "kill" and item.get("origin") == "vision" and score < .75:
             continue
-        if kind in _INTEL and score < (.9 if kind in {"clutch", "win", "loss"} else .8):
+        if kind in _INTEL and score < (.9 if kind in {"clutch", "win", "loss"} | _OBJECTIVE else .8):
             continue
         value = item.get("value")
         if kind == "clutch" and not (type(value) is int and 1 <= value <= 5):
@@ -75,7 +78,9 @@ def _accepted(events, duration, overlays=()):
         markers.append(_Event(kind, float(t), float(score), item.get("headshot") is True,
                               item.get("penetration") is True, item.get("longshot") is True,
                               value if kind == "clutch" else 0, item.get("origin", ""),
-                              float(end) if kind in _SETUP | _EXCHANGE else float(t)))
+                              float(end) if kind in _SETUP | _EXCHANGE else float(t),
+                              item.get("verifiedFeed") is True,
+                              item.get("defending") is True))
     # Two credited kills can legitimately arrive in the same game tick.
     # Keep them both and process any round boundary at that tick last.
     markers.sort(key=lambda e: (e.t, e.kind in _BOUNDARY))
@@ -300,6 +305,7 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
             bonuses[event.kind].append(event.t)
     timeline = [e for e in events if e.kind in _BOUNDARY | {"kill", "clutch"}]
     setup = [e for e in events if e.kind in _SETUP | {"crossfire"}]
+    objectives = [e for e in events if e.kind in _OBJECTIVE]
     onsets = [e.t for e in setup]
     stops = [e.t for e in events if e.kind in {"menu", "round_end", "death", "loss"}]
     # The +100 popup can precede the explicit WON or LOST text. The text
@@ -339,6 +345,15 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
         # proof of a win. Don't join a long unsegmented match into one ACE.
         ace = (merge and len(kills) == 5 and kills[-1].t - kills[0].t <= 180
                and all(e.score >= .75 for e in kills))
+        verified_ace = (ace and won is not None and all(
+            e.verified or e.origin == "manual" for e in kills))
+        # A plant alone is team context. Require the last personal kill,
+        # a successful disable and a win in that order, in the same round.
+        plant = next((e for e in reversed(objectives) if e.kind == "plant"
+                      and max(floor, kills[-1].t - 50) <= e.t <= kills[-1].t
+                      and (e.defending or e.origin not in ("vision", "intel"))), None)
+        disable = next((e for e in objectives if e.kind == "defuse" and plant and won is not None
+                        and kills[-1].t <= e.t <= min(won, kills[-1].t + 15)), None)
         comeback = (merge and won is not None and clutch is not None
                     and 0 <= won - clutch.t <= 180
                     and clutch.t - .4 <= kills[-1].t <= won
@@ -366,7 +381,8 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
         for i, group in enumerate(groups):
             first = group[0]
             final_stand = comeback and i == len(groups) - 1
-            scene = "clutch" if ace or final_stand else "streak" if len(group) > 1 else "duel"
+            retake = disable and i == len(groups) - 1
+            scene = "clutch" if ace or final_stand or retake else "streak" if len(group) > 1 else "duel"
             lead, tail = before, after
             if profile:
                 handles = padding(profile, scene)
@@ -398,7 +414,10 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
             reason = f"{len(group)} 连杀" if len(group) > 1 else "单次击杀"
             special = []
             if ace:
-                special.append("ACE 候选")
+                special.append("ACE" if verified_ace else "ACE 候选")
+            if retake:
+                special.append("拆弹反杀")
+                end = min(limit, won + tail)
             if final_stand:
                 special.append(f"1v{clutch.value} 翻盘")
                 # Preserve the change of odds, the entire last-player stand
@@ -424,6 +443,8 @@ def _siege(duration, events, before, after, *, merge=True, mode="highlights", pr
                 cut["rating"] = min(100, cut["rating"] + 32)
             if final_stand:
                 cues.extend((clutch, outcome))
+            if retake:
+                cues.extend((plant, disable))
             adapted = bool(opening and lead and start != max(floor, first.t - lead))
             _explain(cut, scene, group, cues, setup=adapted,
                      bridge=i in bridges, comeback=final_stand)
@@ -703,8 +724,13 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
     # Do not replace a well-localized encounter or infer another elimination.
     if not public and not wipes and not (profile["safe"] and any(c.get("uncertain") for c in cuts)):
         return None
+    best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
+    handles = padding(profile, best["scene"])
     ranges, protected = [], []
     contacts = [e.t for e in markers if e.kind in _CONTACT and e.score >= .75]
+    moves = [e for e in markers if e.kind in {"swap", "push", "reposition", "reload"} | _EXCHANGE
+             and e.score >= .8]
+    move_times = [e.t for e in moves]
     downs = [e.t for e in markers if e.kind == "knockdown" and e.score >= .82]
     breaks = [e.t for e in markers if e.kind in _BOUNDARY]
     has_down = False
@@ -732,9 +758,16 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
                 if onset - at > 5:
                     break
                 onset = at
-        a = max(0., min(first-8, onset-profile["before"]))
+        # Protect linked peeks and weapon swaps, but never follow isolated
+        # movement back indefinitely or through an earlier round boundary.
+        if onset < first:
+            for move in reversed(moves[bisect_left(move_times, max(floor, onset-6)):
+                                       bisect_left(move_times, onset)]):
+                if onset - move.end <= 3:
+                    onset = move.t
+        a = max(0., min(first-8, onset-handles["before"]))
         payout = payouts.get(t, t)
-        b = min(duration, max(t + max(3., profile["after"]), payout + 1.))
+        b = min(duration, max(t + max(3., handles["after"]), payout + 1.))
         core = dict(start=max(a, onset - 1.), end=min(b, payout + 1.))
         # A late bleed-out may refer to a down before several intervening
         # finishes. Fold in *all* intersecting ranges so no frame is repeated.
@@ -759,7 +792,6 @@ def _knockdown_plan(cuts, markers, events, duration, profile):
             if item.get("panel") == "map" or item.get("reason") == "地图面板":
                 if any(end >= p["start"] and t < p["end"] for p in ranges):
                     return _preserve(cuts, duration, markers, "map", _Event("map", t, 1., end=end))
-    best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
     flags = dict(feedMode="unranked" if public else "ranked") if public or wipes else {}
     if teammate:
         flags["teamFinish"] = True
@@ -831,9 +863,10 @@ def plan(game: str, duration: float, events: list[dict],
     manual = any(isinstance(e, dict) and e.get("origin") == "manual" for e in events)
     allowed = (_SEQUENCE | _EXCHANGE if game == "apex" else _INTEL - _SEQUENCE)
     if manual:
-        allowed = allowed - _SEQUENCE - _SETUP - _EXCHANGE
+        allowed = allowed - _SEQUENCE - _SETUP - _EXCHANGE - _OBJECTIVE
         events = [e for e in events if isinstance(e, dict) and e.get("kind") != "crossfire"]
-    evidence = [e for e in intel or [] if isinstance(e, dict)
+    evidence = [dict(e, origin="intel") if e["kind"] in _OBJECTIVE else e
+                for e in intel or [] if isinstance(e, dict)
                 and isinstance(e.get("kind"), str) and e["kind"] in allowed]
     if game == "apex":
         # Opening the map during a push or revive is part of the play. Read

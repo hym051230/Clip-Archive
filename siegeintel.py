@@ -76,6 +76,32 @@ def _round_result(frame):
     return None
 
 
+def _planted(frame):
+    """A red timer plate with a centered yellow objective diamond.
+
+    Return the visible side, not credit for personally planting or disabling.
+    A normal low-clock warning only changes the color of the digits.
+    """
+    plate = frame[54:83, 452:510]
+    b, g, r = cv2.split(plate)
+    if np.count_nonzero((r > 150) & (g < 65) & (b < 120)) < 1270:
+        return None
+    diamond = (r > 158) & (g > 112) & (b < 94)
+    icon = diamond[9:20, 24:34]
+    if not (32 <= icon.sum() <= 84 and diamond.sum() - icon.sum() < 12
+            and icon[:3, 3:7].sum() >= 4 and icon[-3:, 3:7].sum() >= 4
+            and icon[3:8, :2].sum() >= 3 and icon[3:8, -2:].sum() >= 3):
+        return None
+    side = frame[61:75, 402:423].min(axis=2) > 148
+    # Tower on the left = defending. Crossed swords = attacking.
+    if side[8:13, 7:14].mean() > .78 and side[:, :4].sum() < 4:
+        return "defense"
+    if (side[:4, :6].sum() >= 5 and side[:4, -6:].sum() >= 5
+            and side[5:9, 8:13].sum() > 9 and side[-4:, 8:13].sum() < 4):
+        return "attack"
+    return None
+
+
 def _health(frame):
     """Approximate remaining health from the highlighted operator's bar."""
     # Only the local operator has a light background above the portrait.
@@ -174,6 +200,8 @@ class SiegeIntel:
             event = dict(kind=kind, t=round(start, 3), score=.94, reason=reason)
             if kind in ("clutch", "health"):
                 event["value"] = value
+            elif kind == "plant":
+                event["defending"] = value == "defense"
             if kind == "health":
                 if self._minimum is None or value < self._minimum["value"]:
                     self._minimum = event
@@ -185,6 +213,9 @@ class SiegeIntel:
         self._tracks[kind] = value, start, t, count, sent
 
     def feed(self, t, frame):
+        planted = _planted(frame)
+        if planted:
+            self._observe("plant", planted, t, 45, "顶部计时器连续显示红底拆弹器启动图标")
         n = _clutch(frame)
         if n:
             self._observe("clutch", n, t, 150, f"顶部面板显示己方仅剩一人，对方剩 {n} 人")

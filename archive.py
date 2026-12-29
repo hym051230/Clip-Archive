@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from cuts import plan
 from highlights import enrich
+import battle_score
 
 try:
     import metadata
@@ -167,7 +168,10 @@ def _stamp(stem):
 def _folder_hints(folder):
     game, source = None, None
     for name in reversed(folder.parts):
-        if not game:
+        # Ancestors above a recorder can contain arbitrary account, drive or
+        # temporary identifiers. Only a dedicated game folder there is a hint.
+        # Keep supporting both Medal/Clips/R6 and R6/Medal layouts.
+        if not game and (not source or _GAME_FOLDER.fullmatch(name)):
             game = next((k for k, pattern in _GAME.items() if pattern.search(name)), None)
         if not source:
             if name.casefold() in ("medal", "outplayed"):
@@ -317,7 +321,7 @@ def _visible_analysis(data, edits, corrected):
     return data
 
 
-def _clip(row, *, automatic=False, with_analysis=False):
+def _clip(row, *, automatic=False, with_analysis=False, scoring=None):
     imported = json.loads(row["imported"])
     edits = json.loads(row["edits"])
     result = {
@@ -379,7 +383,10 @@ def _clip(row, *, automatic=False, with_analysis=False):
             marks = [dict(e, origin="manual") for e in marks]
         suggestions = plan(result["game"], result["duration"], marks, intel=analysis.get("intel", []))
         result["rating"] = max((cut["rating"] for cut in suggestions), default=None)
-    enrich(result, analysis)
+    events = enrich(result, analysis)
+    if scoring:
+        detail = battle_score.score(result, analysis, scoring.games[result["game"]], events)
+        result.update(rating=detail["rating"], scoreConfidence=detail["confidence"])
     if with_analysis:
         # Keep the same view as analysis(id). Manual marks live on the clip
         # and must not overwrite the original vision timeline returned here.
@@ -393,6 +400,7 @@ class Archive:
         data_dir = Path(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         self.profiles = Profiles(data_dir)
+        self.scoring = battle_score.ScoreWeights(data_dir)
         self._file = data_dir / "archive.sqlite3"
         self.defer_discovery = False
         self.scan_paused = lambda: False
@@ -591,7 +599,7 @@ class Archive:
         """Build each public record on demand, in display order."""
         with closing(self._connect()) as db:
             for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id LIMIT ?", (-1 if limit is None else limit,)):
-                yield self.profiles.attach(_clip(row))
+                yield self.profiles.attach(_clip(row, scoring=self.scoring))
 
     def selection(self, keys):
         """Read selected clips and their analyses once from the same SQLite snapshot."""
@@ -601,7 +609,7 @@ class Archive:
         with closing(self._connect()) as db:
             query = _SELECT + " AND c.id IN (" + ",".join("?" for _ in ids) + ")"
             for row in db.execute(query + " ORDER BY c.modified DESC, c.id", ids):
-                yield _clip(row, with_analysis=True)
+                yield _clip(row, with_analysis=True, scoring=self.scoring)
 
     def media_sources(self, keys):
         """Version checks and audio probes need no events, labels, or duplicate lookup."""
@@ -630,7 +638,7 @@ class Archive:
         with closing(self._connect()) as db:
             db.create_function("ca_in_window", 2, lambda path, ts: time_match(_recorded_at(path, ts)))
             for row in db.execute(query, args):
-                clip, data = _clip(row, with_analysis=True)
+                clip, data = _clip(row, with_analysis=True, scoring=self.scoring)
                 cost = len(row["analysis"] or "") + 128
                 if clip["clipKills"] and cost <= budget:
                     cache[clip["id"]] = data
@@ -649,13 +657,13 @@ class Archive:
                 # SQLite scalar values only. The in-process fingerprint accounts for
                 # event corrections, duplicates and background analyses as well as
                 # recording timestamps. Never persist or load marshalled objects.
-                stamp = hashlib.sha256(marshal.dumps(tuple(row), 2)).digest()
+                stamp = hashlib.sha256(marshal.dumps(tuple(row), 2) + self.scoring.stamp).digest()
                 item = None
                 # Explicitly edited rows must replace the UI's optimistic
                 # copies, including edits that returned to the original value.
                 if key in edited or previous.get(key) != stamp:
                     # The grid never uses the private HUD calibration attached by get().
-                    item = _clip(row)
+                    item = _clip(row, scoring=self.scoring)
                     item.pop("_hud", None)
                 yield key, stamp, item
 
@@ -680,7 +688,7 @@ class Archive:
     def get(self, clip_id: str, *, automatic=False):
         with closing(self._connect()) as db:
             row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
-            return self.profiles.attach(_clip(row, automatic=automatic)) if row else None
+            return self.profiles.attach(_clip(row, automatic=automatic, scoring=self.scoring)) if row else None
 
     def correct_events(self, clip: dict, events):
         from timeline import clean_events
@@ -753,7 +761,7 @@ class Archive:
             if edits.get("matchType") is None:
                 edits.pop("matchType", None)
             db.execute("UPDATE clips SET edits=? WHERE id=?", (json.dumps(edits), clip_id))
-            return self.profiles.attach(_clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()))
+            return self.profiles.attach(_clip(db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone(), scoring=self.scoring))
 
     def dedupe(self) -> bool:
         # Only read bytes for equal-size candidates. Hold no lock during hashing.
