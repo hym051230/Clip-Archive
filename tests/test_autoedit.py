@@ -2,8 +2,9 @@
 from datetime import datetime, timedelta
 import json
 import unittest
+from unittest.mock import patch
 
-from autoedit import candidates, generate
+from autoedit import candidates, generate, pick
 from cut_profiles import DEFAULTS
 from montage import plan_montage
 from music import Soundtracks
@@ -137,6 +138,38 @@ class AutoEdit(unittest.TestCase):
         row["events"].pop()
         normal = self.create(mode="single", id=row["id"])["edit"]["body"]["parts"]
         self.assertEqual(normal, parts[:1])
+
+    def test_wipe_sequence_only_spends_padding_in_auto_edit_and_studio(self):
+        times = [24, 24.2, 24.4, 60, 60.1]
+        row = recording(4, *times, game="apex")
+        self.lib = Library(row)
+        zones = [dict(start=6, end=25.6), dict(start=52, end=61.5)]
+        ranges = [dict(start=1, end=28), dict(start=46, end=64)]
+        cut = dict(kills=5, rating=70, reason="wipe", wipePlan=True, verifiedWipes=1,
+                   ranges=ranges, protectedRanges=zones)
+        with patch("autoedit.suggestions", return_value=dict(cuts=[cut])), \
+                patch("montage.suggestions", return_value=dict(cuts=[cut])):
+            for cap in (30, 60):
+                project = self.create(mode="single", id=row["id"], duration=cap)
+                studio = plan_montage(self.lib, self.tracks, dict(preset="today", duration=cap),
+                                      today=NOW.date())
+                self.assertEqual(project["kills"], 5)
+                for parts in (project["edit"]["body"]["parts"], studio["parts"]):
+                    self.assertEqual(len(parts), 2)
+                    for part, zone in zip(parts, zones):
+                        self.assertLessEqual(part["start"], zone["start"])
+                        self.assertGreaterEqual(part["end"], zone["end"])
+                        self.assertNotIn("_protected", part)
+                    self.assertLessEqual(sum(round((p["end"]-p["start"])*60) for p in parts), cap*60)
+            self.assertEqual(pick(row, times, [cut], 3600, 1, single=True, first=True), ([], 0))
+            zones[1]["start"] = 48  # The two protected spans now exceed 30 seconds.
+            with self.assertRaisesRegex(ValueError, "时长"):
+                self.create(mode="single", id=row["id"], duration=30)
+            self.assertFalse(plan_montage(self.lib, self.tracks, dict(preset="today", duration=30),
+                                          today=NOW.date())["parts"])
+            # Bad metadata must never trigger the generic 18-second highlight window.
+            zones.pop()
+            self.assertEqual(pick(row, times, [cut], 3600, 2, single=True, first=True), ([], 0))
 
     def test_fallback_unions_touching_windows_and_clamps_near_endpoints(self):
         row = recording(4, 0, 0, 11, 31.9, game="apex", duration=32)

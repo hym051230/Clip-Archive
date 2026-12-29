@@ -83,15 +83,20 @@ def frames(parts):
     return sum(round((p["end"] - p["start"]) * 60) for p in parts)
 
 
-def _styles(parts, marks, game):
-    """Trim only within the safe proposal. Keep every credited hit and skip every gap."""
+def _styles(parts, marks, game, protected=None):
+    """Trim only padding, keeping credited hits and complete knockdown-to-wipe spans."""
     styles = {"auto": [dict(start=p["start"], end=p["end"]) for p in parts]}
     for name, lead, tail in (("tight", 2 if game == "r6" else 4, 1), ("fast", 1, .6)):
         shorter = []
-        for p in parts:
+        for i, p in enumerate(parts):
             a, b = p["start"], p["end"]
             hits = marks[bisect_left(marks, a):bisect_left(marks, b)]
             start, end = max(a, round(hits[0]-lead, 3)), min(b, round(hits[-1]+tail, 3))
+            if protected:
+                # The protected lead-in already includes one second. Measure each
+                # style's extra context from the opener, not the final RP awards.
+                start = max(a, min(start, protected[i]["start"] - (lead - 1)))
+                end = max(end, protected[i]["end"])
             shorter.append(dict(start=start, end=end) if end-start >= .1 else dict(start=a, end=b))
         if shorter not in styles.values():
             styles[name] = shorter
@@ -151,19 +156,26 @@ class Review:
             if game not in rules:
                 rules[game] = profiles.planner(game)
             cuts = suggestions(c, analysis, profile=rules[game], automatic=True)["cuts"]
+            wipe = next((cut for cut in cuts if cut.get("wipePlan")), None)
+            flags = dict(wipePlan=True, verifiedWipes=wipe.get("verifiedWipes", 0)) if wipe else {}
             parts, count = autoedit.pick(c, marks, cuts, self.limit*60, MAX_PARTS,
                                          single=self.single, first=False)
-            if not parts or count < self.opts["minKills"]:
-                rejected.append(dict(id=key, selected=False, reason="unsafe" if not parts else "kills"))
+            if not parts:
+                rejected.append(dict(id=key, selected=False, reason="limit" if wipe else "unsafe", **flags))
                 continue
-            best = max(cuts, key=lambda item: (item["kills"], item["rating"]))
+            if count < self.opts["minKills"]:
+                rejected.append(dict(id=key, selected=False, reason="kills"))
+                continue
+            best = wipe or max(cuts, key=lambda item: (item["kills"], item["rating"]))
+            if best.get("killFallback"):
+                flags["killFallback"] = True
             feedback = dict(game=game, scene=best.get("scene", "duel"), tags=c.get("tags", []))
             penalty = profiles.preference(**feedback)
             # Personalization never promotes a lower kill count or smaller damage gain.
             priority = (count, c.get("damageDelta") or 0, (c.get("rating") or 0)+penalty,
                         bool(c.get("favorite")), c["recordedAt"])
-            ranked.append((priority, c, marks, _styles(parts, marks, game), feedback, penalty,
-                           bool(best.get("killFallback"))))
+            styles = _styles(parts, marks, game, wipe["protectedRanges"] if wipe else None)
+            ranked.append((priority, c, marks, styles, feedback, penalty, flags))
 
         order = self.opts["sort"]
         if order == "shuffle":
@@ -175,7 +187,7 @@ class Review:
         costs = sorted((min(map(frames, styles.values())), c.get("duplicate") or c["id"])
                        for _, c, _, styles, _, _, _ in ranked)
         other = next((cost for cost, key in costs if key != costs[0][1]), 0)
-        for _, c, marks, styles, feedback, penalty, fallback in ranked:
+        for _, c, marks, styles, feedback, penalty, flags in ranked:
             key = c["id"]
             identity = c.get("duplicate") or key
             if identity in seen:
@@ -192,9 +204,7 @@ class Review:
                 slots -= len(parts)
             hits = [t for t in marks if any(p["start"] <= t < p["end"] for p in parts)]
             row = dict(id=key, selected=selected, reason="" if selected else "limit",
-                       style=style or "auto", styles=styles, kills=len(hits), adjustment=penalty)
-            if fallback:
-                row["killFallback"] = True
+                       style=style or "auto", styles=styles, kills=len(hits), adjustment=penalty, **flags)
             self.rows.append(row)
             self.eligible[key] = (row, dict(id=key, mtime=c["mtime"], size=c["size"]),
                                   _metadata(c), marks, feedback)
@@ -208,6 +218,8 @@ class Review:
         if not isinstance(items, list) or len(items) > MAX_PARTS:
             raise ValueError(autoedit._INVALID)
         if self.single and len(items) != 1:
+            if self.rows[0]["reason"] == "limit":
+                raise ValueError(LIMIT)
             raise ValueError(autoedit._UNSAFE if self.rows[0]["reason"] == "unsafe" else autoedit._NO_KILL)
         if not self.single and len(items) < 2:
             raise ValueError(autoedit._TOO_FEW)

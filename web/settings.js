@@ -71,7 +71,7 @@
         ${switchRow('gpuAnalysis',p('GPU 加速分析','GPU acceleration for analysis'),p('自动剪辑和新录像分析优先使用显卡解码，不支持时改用 CPU。导出由下方编码器控制。','Try hardware decoding for Auto Edit and new recordings. Falls back to CPU. Exports use the encoder below.'))}
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.2.2</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.2.3</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -150,9 +150,11 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('Apex 三级剪辑\n自动剪辑优先保留完整交战。起点不明时，按已确认击杀前 8 秒、后 3 秒选段，合并重叠区间。没有确认击杀则跳过。\n预览标明按击杀时间选入的录像，地图遮挡交战时仍保留原片。','Three-tier Apex editing\nAuto Edit keeps reliable fights. When the opener is unclear, it uses up to 8 s before and 3 s after confirmed kills, merging overlapping ranges. No confirmed kills means no automatic cut.\nReview identifies kill-timed selections. Map interruptions still protect the original.');
+    const installed=p(
+      'Apex 中文排位 · 击倒到灭队\n自动剪辑在本机核对右上角击倒与「失血过多」的对手 ID，结合三条个人 RP 和灭队奖励，尽量保留首次击倒前到结算后的连续交火。数据栏的击杀、助攻和参与数不用于确认灭队。\n勾选「补分析缺失事件」可分批复查旧排位录像。证据不足时沿用三级剪辑，手动标记优先。',
+      'Ranked Apex with a Chinese HUD · Knockdown to squad wipe\nAuto Edit matches opponents across knockdown and bleed-out entries locally. Three personal RP awards and a squad wipe bonus help keep the fight from before the first knockdown through the payout. Kill, assist and participation counters do not confirm wipes.\nEnable Analyze missing events to recheck older ranked clips in batches. Manual markers take priority. Inconclusive footage uses the existing three-tier rules.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.2');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.3');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;

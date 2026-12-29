@@ -5,8 +5,6 @@ from collections import Counter
 import cv2
 import numpy as np
 
-from apex_counter import CounterDetector
-
 
 def _glyph(green):
     """Classify the shape inside an Outplayed notification, ignoring its text."""
@@ -98,7 +96,6 @@ class ApexDetector:
     """Corroborate recurring frame signals. Scores are heuristic, not probabilities."""
 
     def __init__(self):
-        self._counter = CounterDetector()
         self._recent = []
         self._found = []
         self._visible = {}
@@ -110,7 +107,6 @@ class ApexDetector:
         self._last_break = -10.
 
     def feed(self, t, frame):
-        self._counter.feed(t, frame)
         if _armor_break(frame):
             if t - self._shield <= .55 and t - self._last_break > 1.25:
                 self._found.append({"kind": "armor_break", "t": round(self._shield, 3),
@@ -163,6 +159,4 @@ class ApexDetector:
             self._last_damage = t
 
     def events(self):
-        # The counter is only a hint. Never add it to a detected notification.
-        extra = [] if any(e["kind"] in ("kill", "knockdown") for e in self._found) else self._counter.events()
-        return sorted(self._found + extra, key=lambda e: e["t"])
+        return sorted(self._found, key=lambda e: e["t"])

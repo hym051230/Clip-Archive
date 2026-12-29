@@ -64,14 +64,12 @@ class ApexTests(unittest.TestCase):
         self.assertEqual([(e["kind"], e["t"]) for e in events],
                          [("knockdown", 0.0), ("damage", 2.0)])
 
-    def test_stacked_popups_suppress_counter_and_do_not_repeat(self):
-        hint = {"kind": "kill", "t": 0.5, "score": 0.79, "reason": "counter"}
-        with patch.object(self.detector._counter, "events", return_value=[hint]):
-            self.feed(panel(1), kill=1)
-            self.assertEqual(self.detector.events(), [hint])
-            self.feed(panel(1), 3, kill=1)
-            self.feed(panel(1), 6, kill=2)
-            self.feed(panel(1), 4, kill=1)
-            confirmed = self.detector.events()
-            self.assertEqual([e["t"] for e in confirmed], [0.0, 1.0])
-            self.assertTrue(all(e["kind"] == "kill" and e["score"] >= 0.92 for e in confirmed))
+    def test_stacked_popups_do_not_repeat(self):
+        self.feed(panel(1), kill=1)
+        self.assertEqual(self.detector.events(), [])
+        self.feed(panel(1), 3, kill=1)
+        self.feed(panel(1), 6, kill=2)
+        self.feed(panel(1), 4, kill=1)
+        confirmed = self.detector.events()
+        self.assertEqual([e["t"] for e in confirmed], [0.0, 1.0])
+        self.assertTrue(all(e["kind"] == "kill" and e["score"] >= 0.92 for e in confirmed))

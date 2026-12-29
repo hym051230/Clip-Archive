@@ -141,6 +141,21 @@ class Plans(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertEqual(parts[0]["end"], 3)
 
+    def test_beat_alignment_cannot_cut_the_settlement_tail_even_after_the_last_kill(self):
+        first, second = self.lib.entries[:2]
+        first["events"] = [dict(t=2, kind="kill", score=1)]
+        parts = [dict(id=c["id"], start=0, end=3) for c in (first, second)]
+        zone = dict(start=.5, end=3)
+        parts[0]["_protected"] = zone
+        opts = dict(transition="cut", sync=True, musicAt=0, musicStart=0)
+        track = dict(beats=[2.8], duration=10)
+        args = parts, opts, track, {c["id"]: c for c in (first, second)}, {first["id"]: None, second["id"]: None}
+        self.assertEqual(_align(*args), 0)
+        self.assertEqual(parts[0]["end"], 3)
+        zone["end"] = 2.7
+        self.assertEqual(_align(*args), 1)
+        self.assertAlmostEqual(parts[0]["end"], 2.8)
+
     def test_checked_paths_and_reviewed_times(self):
         entry = self.lib.entries[0]
         part = dict(id=entry["id"], start=0, end=7, path="arbitrary.mp4")

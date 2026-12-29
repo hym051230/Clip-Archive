@@ -1,7 +1,7 @@
 """Search facets derived from timed game events, independently of the filename."""
 
 import re
-from credits import kill_times
+from credits import kill_times, reconcile, verified_feed
 from cuts import plan
 
 
@@ -39,6 +39,11 @@ def enrich(clip, analysis):
         clip[key] = analysis.get(key) if apex else None
     recorded = clip["events"]
     visual = analysis.get("events", [])
+    clip["feedChecked"] = bool(analysis.get("feedVersion"))
+    if verified_feed(clip, visual):
+        recorded, _ = reconcile(clip, visual)
+        visual = []
+        clip["kills"] = clip["clipKills"]
     evidence = analysis.get("intel", [])
     if isinstance(clip.get("eventEdits"), list):
         # An explicitly corrected kill must not regain deleted bonuses when

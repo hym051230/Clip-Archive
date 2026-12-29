@@ -10,7 +10,7 @@ from uuid import uuid4
 import autoedit
 from acceleration import InteractiveBudget
 import edit_review
-from credits import blocked
+from credits import blocked, needs_feed
 from edit_projects import Projects
 from montage_render import MAX_DURATION, MAX_PARTS
 from queue_store import check_space, PROFILES, LowSpace
@@ -109,7 +109,7 @@ class Workspace:
         # Keep this interactive request bounded. Full-library work belongs to
         # the existing checkpointed analysis queue.
         s = self.server
-        missing = sorted((c for c in clips if not c.get("clipKills") and not c.get("indexedCombat")
+        missing = sorted((c for c in clips if (needs_feed(c) or (not c.get("clipKills") and not c.get("indexedCombat")))
                           and "eventEdits" not in c and not blocked(c)),
                          key=lambda c: c["recordedAt"], reverse=True)[:12]
         if not missing:
@@ -149,7 +149,7 @@ class Workspace:
                 current = s.archive.get(clip["id"])
                 if not current or any(clip[k] != current[k] for k in ("mtime", "size")):
                     raise ValueError("录像已更改，请重新扫描。")
-                if (not current.get("indexedCombat") and not current.get("clipKills")
+                if ((needs_feed(current) or (not current.get("indexedCombat") and not current.get("clipKills")))
                         and "eventEdits" not in current and not blocked(current)):
                     current = dict(current, _gpuDecode=gpu, _reuseTraining=trained,
                                    _onDecoder=lambda name: self._update(decoder=name))

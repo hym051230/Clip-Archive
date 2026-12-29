@@ -191,29 +191,39 @@ def _window(times, lo, hi, span, tail):
 
 
 def _sequence_pick(choices, times, budget, slots):
-    """Keep an R6 round or an Apex fallback together, including distant kills."""
-    best = max(choices, key=lambda c: (c["kills"], c["rating"]), default=None)
+    """Keep an R6 round or a grouped Apex fight together, including distant kills."""
+    best = max(choices, key=lambda c: (bool(c.get("wipePlan")), c["kills"], c["rating"]), default=None)
     if not best:
         return None
     fallback = best.get("killFallback")
-    if not fallback and ("roundStart" not in best or best["kills"] < 2):
+    wipe = best.get("wipePlan")
+    if not wipe and not fallback and ("roundStart" not in best or best["kills"] < 2):
         return None
 
     def frames(parts):
         return sum(round((p["end"] - p["start"]) * 60) for p in parts)
 
     ranges = best["ranges"]
-    if fallback and frames(ranges) > budget:
+    protected = best.get("protectedRanges") if wipe else None
+    if wipe and (not protected or len(protected) != len(ranges) or
+                 any(not p["start"] <= zone["start"] < zone["end"] <= p["end"]
+                     for p, zone in zip(ranges, protected))):
+        return []
+    if (wipe or fallback) and frames(ranges) > budget:
         # Trim shared padding by encounter, not by kill count. A rapid double
         # needs almost the same space as a single. Use the available time
         # before splitting a longer streak into per-hit windows.
         padding = []
-        for p in ranges:
+        for i, p in enumerate(ranges):
             a, b = p["start"], p["end"]
             hits = times[bisect_left(times, a):bisect_left(times, b)]
             if not hits:
                 return []
-            padding.append((a, b, max(a, hits[0]-1), min(b, hits[-1]+.6)))
+            if wipe:
+                zone = protected[i]
+                padding.append((a, b, zone["start"], zone["end"]))
+            else:
+                padding.append((a, b, max(a, hits[0]-1), min(b, hits[-1]+.6)))
         minimum = sum(round((hi-lo)*60) for _, _, lo, hi in padding)
         if minimum <= budget:
             spare = budget - minimum
@@ -227,6 +237,9 @@ def _sequence_pick(choices, times, budget, slots):
                 trimmed.append(dict(start=lo-(lo-a)*keep, end=hi+(b-hi)*keep))
             ranges = trimmed
     if frames(ranges) > budget:
+        if wipe:
+            # Never split the knockdown-to-settlement interval into per-kill windows.
+            return []
         # Trim padding before dropping a fight. Never use the bounding box,
         # which can contain minutes of downtime between two short duels.
         per_hit = budget // best["kills"]
@@ -248,7 +261,11 @@ def _sequence_pick(choices, times, budget, slots):
             or sum(bisect_left(times, p["end"]) - bisect_left(times, p["start"])
                    for p in ranges) != best["kills"]):
         return []
-    return [dict(p, reason=best["reason"], rating=best["rating"]) for p in ranges]
+    result = [dict(p, reason=best["reason"], rating=best["rating"]) for p in ranges]
+    if wipe:
+        for part, zone in zip(result, protected):
+            part["_protected"] = zone  # Internal guard for music alignment only.
+    return result
 
 
 def _picks(clip, analysis, opts, remaining, slots, profile=None):
@@ -269,7 +286,8 @@ def _picks(clip, analysis, opts, remaining, slots, profile=None):
         return [dict(id=clip["id"], start=start, end=start + length, reason="无时间标记 · 居中取段",
                      rating=clip.get("rating"))]
     apex = clip["game"] == "apex"
-    if not opts["manual"] and (not apex or any(c.get("killFallback") for c in choices)):
+    if any(c.get("wipePlan") for c in choices) or (
+            not opts["manual"] and (not apex or any(c.get("killFallback") for c in choices))):
         sequence = _sequence_pick(choices, times, remaining, slots)
         if sequence is not None:
             return [dict(p, id=clip["id"]) for p in sequence]
@@ -321,7 +339,9 @@ def _align(parts, opts, track, library, analyses):
             length = b-a+delta
             start = min(max(a if part is left else a-delta, 0), clip["duration"]-length)
             end = min(clip["duration"], start + length)
+            zone = part.get("_protected")
             if (start < 0 or length < .8 or
+                    (zone and (start > zone["start"] or end < zone["end"])) or
                     any((a <= t < b) != (start <= t < end) for t in kill_times(clip, analysis)) or
                     selected_kills(clip, analysis, a, b) != selected_kills(clip, analysis, start, end)):
                 break
@@ -411,6 +431,7 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
         return [dict(p, path=library[p["id"]]["path"]) for p in parts], opts
     cursor = total - sum(frames) + sum(overlaps)
     for p, length, overlap in zip(parts, frames, [0] + overlaps):
+        p.pop("_protected", None)
         cursor -= overlap
         clip = library[p["id"]]
         analysis = analyses[p["id"]]

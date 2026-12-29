@@ -6,6 +6,21 @@ from bisect import bisect_left
 from collections import deque
 
 
+def needs_feed(clip):
+    """Recheck pre-feed ranked footage once, even with imported bookmarks."""
+    return (clip.get("game") == "apex" and not clip.get("feedChecked")
+            and not clip.get("killsEdited") and "eventEdits" not in clip
+            and not blocked(clip) and (clip.get("matchType") == "ranked"
+            or (clip.get("matchType") != "unranked" and
+                any(e.get("kind") == "knockdown" for e in clip.get("events", [])))))
+
+
+def verified_feed(clip, visual):
+    return (clip.get("game") == "apex" and "eventEdits" not in clip and not clip.get("killsEdited")
+            and any(isinstance(e, dict) and e.get("kind") == "squad_wipe"
+                    and e.get("verifiedWipe") is True for e in visual))
+
+
 def _timed(events, duration, origin):
     for item in events:
         if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
@@ -34,6 +49,9 @@ def reconcile(clip, visual):
     seen = list(_timed(visual, duration, "vision"))
     warnings = []
     if clip["game"] == "apex":
+        if verified_feed(clip, seen):
+            recorded = [e for e in recorded if e["kind"] not in ("kill", "knockdown", "squad_wipe")]
+            seen = [e for e in seen if e["kind"] != "kill" or e.get("personalRP")]
         if recorded:
             # Outplayed supplies clip-level, simultaneous credits. Use the
             # picture for the approach and first damage that are not logged.
@@ -43,8 +61,6 @@ def reconcile(clip, visual):
                                        "reload", "reposition", "squad_wipe") or e["score"] >= .92
                          or (e["kind"] == "knockdown" and e["score"] >= .82))]
         merged = recorded + seen
-        if any(e["kind"] == "kill" and e["score"] < .92 for e in seen):
-            warnings.append("计数栏变化可能是击杀，请预览确认。")
     else:
         merged = []
         hits = deque(sorted((e for e in seen if e["kind"] == "kill" and e["score"] >= .92),

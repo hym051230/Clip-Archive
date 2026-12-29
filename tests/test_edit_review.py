@@ -102,6 +102,79 @@ class ReviewTests(unittest.TestCase):
                          {f"{i:024x}": "kills" if i == 1 else "zero" for i in range(1,5)})
         self.assertFalse(plan.initial())
 
+    def test_wipe_protection_survives_ranking_recut_and_confirmation(self):
+        apex, other = clip(1, 24, 24.2, 24.4, 60, game="apex"), clip(2, 12)
+        zones = [dict(start=5, end=26), dict(start=59, end=60.6)]
+        cut = dict(kills=4, rating=89, reason="wipe", wipePlan=True, verifiedWipes=1,
+                   ranges=[dict(start=1, end=28), dict(start=51, end=63)], protectedRanges=zones)
+
+        def propose(c, *args, **kwargs):
+            return dict(cuts=[cut]) if c is apex else autoedit.suggestions(c, *args, **kwargs)
+
+        with patch("edit_review.suggestions", side_effect=propose):
+            plan = self.plan(apex, other)
+            row = plan.public()["rows"][0]
+            self.assertEqual((row["wipePlan"], row["verifiedWipes"], row["style"]), (True, 1, "auto"))
+            self.assertEqual(set(row["styles"]), {"auto", "tight", "fast"})
+            for style, spans in row["styles"].items():
+                choices = plan.initial()
+                choices[0]["style"] = style
+                project, _ = self.confirm(plan, choices)
+                self.assertEqual(project["kills"], 5)
+                parts = project["edit"]["body"]["parts"][:2]
+                for span, part, zone in zip(spans, parts, zones, strict=True):
+                    self.assertEqual((part["start"], part["end"]), (span["start"], span["end"]))
+                    self.assertLessEqual(part["start"], zone["start"])
+                    self.assertGreaterEqual(part["end"], zone["end"])
+            cut["verifiedWipes"] = 0
+            compact = self.plan(apex, other, duration=30)
+            self.assertEqual(compact.rows[0]["verifiedWipes"], 0)
+            self.assertTrue(compact.rows[0]["wipePlan"])
+            project, _ = self.confirm(compact, compact.initial())
+            self.assertLessEqual(project["duration"], 30)
+            self.assertLessEqual(project["edit"]["body"]["parts"][0]["start"], 5)
+
+    def test_overlong_wipe_is_excluded_as_limit_without_a_per_kill_escape(self):
+        apex = clip(1, 40, 40.2, 40.4, game="apex")
+        self.archive = Library([apex])
+        self.used = Used(self.archive, set())
+        body = dict(mode="single", id=apex["id"], duration=30)
+        cut = dict(kills=3, rating=89, reason="wipe", wipePlan=True, verifiedWipes=1,
+                   ranges=[dict(start=1, end=45)], protectedRanges=[dict(start=8, end=42)])
+        with patch("edit_review.suggestions", return_value=dict(cuts=[cut])):
+            plan = Review(body, filters({})).prepare(self.archive, [apex], self.profiles, self.used, lambda: None)
+        row = plan.rows[0]
+        self.assertEqual((row["reason"], row["verifiedWipes"], row["selected"]), ("limit", 1, False))
+        self.assertNotIn("styles", row)
+        with self.assertRaisesRegex(ValueError, "超出时长"):
+            self.confirm(plan, plan.initial())
+        with self.assertRaisesRegex(ValueError, "已失效"):
+            self.confirm(plan, [dict(id=apex["id"], style="fast")])
+
+    def test_ranked_feed_replaces_five_bookmarks_with_one_continuous_three_credit_fight(self):
+        apex = clip(1, 13, 18, 29, 29, 29, game="apex", matchType="ranked",
+                    events=[dict(kind="kill", t=t) for t in (13, 18, 29, 29, 29)])
+        analysis = dict(complete=True, editVersion=7, events=[
+            dict(kind="damage", t=5.2, score=.92),
+            dict(kind="knockdown", t=8, score=.88), dict(kind="knockdown", t=15, score=.88),
+            dict(kind="squad_wipe", t=29, score=.97, rpKills=3, verifiedWipe=True, matchedDowns=[8, 15]),
+            *[dict(kind="kill", t=29, personalRP=True, score=.99) for _ in range(3)]])
+        self.archive = Library([apex])
+        self.archive.analysis = lambda key: analysis
+        self.used = Used(self.archive, set())
+        body = dict(mode="single", id=apex["id"], duration=30)
+        plan = Review(body, filters({})).prepare(self.archive, [apex], self.profiles, self.used, lambda: None)
+        row = plan.rows[0]
+        self.assertEqual((row["kills"], row["verifiedWipes"]), (3, 1))
+        self.assertEqual(set(row["styles"]), {"auto", "tight", "fast"})
+        for style in row["styles"]:
+            project, _ = self.confirm(plan, [dict(id=apex["id"], style=style)])
+            self.assertEqual(project["kills"], 3)
+            [part] = project["edit"]["body"]["parts"]
+            self.assertLessEqual(part["start"], 4.2)
+            self.assertGreaterEqual(part["end"], 30)
+            self.assertLessEqual(project["duration"], 30)
+
     def test_event_filters_accept_localized_labels_and_reject_unrelated_plays(self):
         cases = {
             "headshot": ("爆头", "HS", "Headshot"),

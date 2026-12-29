@@ -33,7 +33,7 @@ test('drag and button reordering send only clip ids and trusted style keys',()=>
 });
 
 // Exercise the same rendering and recut handlers as the browser, without media IO.
-function review(language){
+function review(language,selectedPlan={},reservePlan={}){
   const nodes={},window={};
   function $(id){
     return nodes[id]??={setAttribute(){},replaceChildren(){},pause(){},querySelectorAll(){return [];}};
@@ -43,9 +43,9 @@ function review(language){
     window,$,t,esc:String,gameName:()=> 'Apex Legends',icon:()=>'',killLabel:String,segmentLabel:String,
     cancelAnimationFrame(){},clearTimeout(){}
   });
-  const rows=[{...first,killFallback:true,selected:true},{...other,selected:true},
-    {...first,id:'reserve',reason:'limit',killFallback:true,selected:false},
-    {id:'none',reason:'zero'},{id:'manual',reason:'unsafe'}];
+  const rows=[{...first,killFallback:true,...selectedPlan,selected:true},{...other,selected:true},
+    {...first,id:'reserve',reason:'limit',killFallback:true,...reservePlan,selected:false},
+    {id:'none',reason:'zero',selected:false},{id:'manual',reason:'unsafe',selected:false}];
   window.editReview.show({
     modal:{addEventListener(){},showModal(){}},index:new Map(rows.map(r=>[r.id,{title:r.id}])),
     data:{mode:'recent',rows,duration:20,maxParts:180},ticket:'test',header:()=>'',poster:()=>''
@@ -77,4 +77,40 @@ test('kill timing is visible on selected and reserve clips, with accurate recut 
     assert.match(list.innerHTML,lang==='zh'?/已确认击杀.*手动剪辑/:/Kill confirmed.*Trim manually/);
   }
   assert.deepEqual(request([{...first,killFallback:true}]),[{id:'one',style:'auto'}]);
+});
+
+test('review distinguishes confirmed wipes from knockdown lead-ins and warns on recuts',()=>{
+  const confirmed={wipePlan:true,verifiedWipes:1};
+  const inferred={wipePlan:true,verifiedWipes:0,killFallback:false};
+  for(const lang of ['zh','en']){
+    const wipe=lang==='zh'?'击倒 → 三人灭队':'Knockdown → squad wipe';
+    const lead=lang==='zh'?'回溯击倒':'Knockdown lead-in';
+    const shorter=lang==='zh'?/保留核心交火/:/fight stays intact/;
+    const nodes=review(lang,confirmed,inferred),list=nodes['rv-list'],note=nodes['rv-fallback'];
+    assert.ok(list.innerHTML.includes(wipe+' · '+(lang==='zh'?'推荐':'Suggested')));
+    assert.doesNotMatch(list.innerHTML,/按击杀时间|Kill timing/);
+    assert.equal(note.hidden,false);
+    assert.match(note.textContent,lang==='zh'?/击倒 ID.*失血过多.*三条个人 RP.*伤害变化/:/Knockdown IDs.*bleed-outs.*three personal RP.*Damage changes/);
+    assert.doesNotMatch(note.textContent,/个人击杀数|kill counter/);
+    assert.doesNotMatch(note.textContent,shorter);
+    nodes['rv-styles'].onclick({target:{closest:()=>({dataset:{style:'fast'}})}});
+    assert.match(note.textContent,shorter);
+    assert.ok(list.innerHTML.includes(wipe+' · '+(lang==='zh'?'快切':'Fast')));
+    nodes['rv-rest'].onclick();
+    assert.ok(list.innerHTML.includes(lead));
+    assert.ok(!list.innerHTML.includes(wipe));
+    const button={closest:()=>({dataset:{row:'reserve'}}),hasAttribute:()=>true,dataset:{}};
+    list.onclick({target:{closest:()=>button}});
+    assert.equal(note.hidden,false);
+    assert.match(note.textContent,lang==='zh'?/尚未核实/:/unconfirmed/);
+    const more=review(lang,inferred,{...confirmed,verifiedWipes:2,kills:6});
+    assert.ok(more['rv-list'].innerHTML.includes(lead));
+    more['rv-rest'].onclick();
+    assert.ok(more['rv-list'].innerHTML.includes(wipe+' ×2'));
+    const over=review(lang,inferred,{...confirmed,styles:undefined,style:undefined});
+    over['rv-rest'].onclick();
+    assert.ok(over['rv-list'].innerHTML.includes(wipe));
+    assert.doesNotMatch(over['rv-list'].innerHTML,/undefined/);
+  }
+  assert.deepEqual(request([{...first,...confirmed}]),[{id:'one',style:'auto'}]);
 });

@@ -671,6 +671,87 @@ def _preserve(cuts, duration, markers, decision="uncertain", panel=None):
                  tags=["保留原片", *best["tags"]], score=best["score"], rating=best["rating"])]
 
 
+def _knockdown_plan(cuts, markers, events, duration, profile):
+    """Keep every linked exchange, even across a revive or a second push."""
+    hits = [e.t for e in markers if e.kind == "kill"]
+    if not cuts or not hits:
+        return None
+    totals = Counter(hits)
+    wipes = {}
+    for e in events:
+        if not isinstance(e, dict) or not e.get("verifiedWipe") or e.get("kind") != "squad_wipe":
+            continue
+        t, links = e.get("t"), e.get("matchedDowns")
+        if (_number(t) and totals[t] == 3 and e.get("rpKills") == 3
+                and isinstance(links, list) and len(links) == 2
+                and all(_number(at) and max(0, t - 40) <= at < t for at in links)):
+            wipes[t] = min(links)
+    # Without an ID match, only extend the uncertain recorder-timed fallback.
+    # Do not replace a well-localized encounter or infer another elimination.
+    if not wipes and not (profile["safe"] and any(c.get("uncertain") for c in cuts)):
+        return None
+    ranges, protected = [], []
+    contacts = [e.t for e in markers if e.kind in _CONTACT and e.score >= .75]
+    downs = [e.t for e in markers if e.kind == "knockdown" and e.score >= .82]
+    breaks = [e.t for e in markers if e.kind in _BOUNDARY]
+    has_down = False
+    previous = 0.
+    for t in totals:
+        ix = bisect_left(breaks, t)
+        floor = max(previous, breaks[ix-1] if ix else 0.)
+        first = wipes.get(t, t)
+        if t not in wipes:
+            for at in reversed(downs[bisect_left(downs, max(floor, t-30)):bisect_left(downs, t)]):
+                if first - at > 16:
+                    break
+                first = at
+        elif first < floor and any(e.kind in ("death", "round_end", "victory", "loss")
+                                   and first < e.t < t for e in markers):
+            return None
+        if first < t:
+            has_down = True
+        # Use changes in damage, not the opening damage total. Trace continuous
+        # contact back from the first down, bounded so a remote poke cannot join.
+        onset = first
+        if first < t:
+            for at in reversed(contacts[bisect_left(contacts, max(min(first, floor), first-18)):
+                                        bisect_left(contacts, first)]):
+                if onset - at > 5:
+                    break
+                onset = at
+        a = max(0., min(first-8, onset-profile["before"]))
+        b = min(duration, t + max(3., profile["after"]))
+        core = dict(start=max(a, onset - 1.), end=min(b, t + 1.))
+        if ranges and a <= ranges[-1]["end"]:
+            ranges[-1]["start"] = min(a, ranges[-1]["start"])
+            ranges[-1]["end"] = b
+            protected[-1]["start"] = min(core["start"], protected[-1]["start"])
+            protected[-1]["end"] = core["end"]
+        else:
+            ranges.append(dict(start=a, end=b))
+            protected.append(core)
+        previous = t
+    if not has_down:
+        return None
+    if profile["safe"]:
+        for item in events:
+            if not isinstance(item, dict) or item.get("kind") != "menu":
+                continue
+            t, end = item.get("t"), item.get("end")
+            if not _number(t) or not 0 <= t < duration:
+                continue
+            end = end if _number(end) and t <= end <= duration else t
+            if item.get("panel") == "map" or item.get("reason") == "地图面板":
+                if any(end >= p["start"] and t < p["end"] for p in ranges):
+                    return _preserve(cuts, duration, markers, "map", _Event("map", t, 1., end=end))
+    best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
+    return [dict(start=ranges[0]["start"], end=ranges[-1]["end"], ranges=ranges,
+                 protectedRanges=protected, wipePlan=True, verifiedWipes=len(wipes),
+                 kills=len(hits), reason="击倒至灭队" if wipes else "回溯击倒",
+                 decisions=["streak", "compact"] if len(ranges) > 1 else ["streak"],
+                 tags=best["tags"], rating=best["rating"], score=best["score"], scene=best["scene"])]
+
+
 def _timed_apex(cuts, markers, duration):
     """Preserve known encounters and fill only uncertain ones from credited kills."""
     hits = [e.t for e in markers if e.kind == "kill"]
@@ -760,6 +841,10 @@ def plan(game: str, duration: float, events: list[dict],
                     and _number(e.get("t")) and 0 <= e["t"] < duration and not valid(e))
         markers = _accepted([*filter(valid, events), *evidence], duration, overlays)
         cuts = _apex(float(duration), markers, mode, profile)
+        if automatic and profile and not manual:
+            linked = _knockdown_plan(cuts, markers, events, duration, profile)
+            if linked:
+                return linked
         if cuts and profile and profile["safe"] and not manual:
             contacts = [e.t for e in markers if e.kind in _COMBAT]
             # Isolated shield notices after the last credited action can

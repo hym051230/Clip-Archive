@@ -46,7 +46,23 @@
     removed:t('手动取消','Manually excluded')
   })[k]||'';
   const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
-  function fallbackNote(row){
+  function planLabel(row){
+    if(row.wipePlan){
+      if(!(row.verifiedWipes>0))return t('回溯击倒','Knockdown lead-in');
+      return t('击倒 → 三人灭队','Knockdown → squad wipe')+(row.verifiedWipes>1?' ×'+row.verifiedWipes:'');
+    }
+    return row.killFallback?t('按击杀时间','Kill timing'):'';
+  }
+  function planNote(row){
+    if(row.wipePlan){
+      const base=row.verifiedWipes>0?
+        t('右上角击倒 ID、失血过多与三条个人 RP 播报确认灭队。伤害变化辅助回溯交火起点。',
+          'Knockdown IDs, bleed-outs and three personal RP awards in the kill feed confirm the wipe. Damage changes help locate the opener.'):
+        t('根据录像标记回溯到击倒前，保留后续交火。尚未核实三人灭队。',
+          'The cut follows the fight from before a marked knockdown. A squad wipe is unconfirmed.');
+      return row.style==='auto'?base:base+t('只缩短前后留白，保留核心交火。',' Only the padding is trimmed. The fight stays intact.');
+    }
+    if(!row.killFallback)return '';
     const base=t('交战起点不明时，按击杀前最多 8 秒、后最多 3 秒选段。重叠区间自动合并。',
       'Unclear opener? Keep up to 8 s before and 3 s after the kill. Overlapping ranges merge.');
     return row.style==='auto'?base:base+t('当前留时已缩短。',' This style uses shorter ranges.');
@@ -171,8 +187,9 @@
       $('rv-trim').hidden=!current;
       $('rv-name').textContent=current?sourceLabel(index.get(current.id)):'';
       $('rv-info').textContent='';
-      $('rv-fallback').hidden=!current?.killFallback;
-      $('rv-fallback').textContent=current?.killFallback?fallbackNote(current):'';
+      const note=current?planNote(current):'';
+      $('rv-fallback').hidden=!note;
+      $('rv-fallback').textContent=note;
       $('rv-ranges').replaceChildren();
       if(!current)return;
       const c=index.get(current.id);
@@ -198,6 +215,7 @@
       }
       list.innerHTML=pool.slice(0,limit).map((row,i)=>{
         const c=index.get(row.id),selectable=!!row.styles,checked=row.selected;
+        const badge=planLabel(row);
         const label=sourceLabel(c),meta=[c&&gameName(c),modeName(c?.matchType),c?.character,
           selectable?row.kills+'K':null,selectable?clock(frames(row)/60):null,
           row.adjustment<0?t('偏好降权','Lower priority'):null].filter(Boolean);
@@ -206,7 +224,7 @@
           <button class="rv-clip" data-view ${selectable?'':'disabled'}>${poster(c)}
             <span><b title="${esc(label)}">${checked?String(i+1).padStart(2,'0')+'　':''}${esc(label)}</b>
             <small>${esc(meta.join(' · '))}</small>
-            ${selectable&&row.killFallback?`<strong class="rv-kill">${t('按击杀时间','Kill timing')} · ${styleName(row.style)}</strong>`:''}
+            ${badge?`<strong class="rv-kill">${esc(badge)}${selectable?' · '+styleName(row.style):''}</strong>`:''}
             ${!checked?`<em>${reason(row.reason||'removed')}</em>`:''}</span></button>
           ${checked&&!single?`<div class="rv-arrows"><button data-step="-1" aria-label="${t('上移','Move up')}" ${!i?'disabled':''}>↑</button>
           <button data-step="1" aria-label="${t('下移','Move down')}" ${i===picked.length-1?'disabled':''}>↓</button></div>`:''}

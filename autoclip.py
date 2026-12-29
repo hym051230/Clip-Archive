@@ -8,11 +8,12 @@ import logging
 import threading
 import time
 
+from apex_identity import RankedFeed
 from apexvision import ApexDetector
 from apexrank import rank_label
 from apexstats import ApexStats
 from combatintel import Approach, AudioBursts, Crossfire, swaps
-from credits import credited, kill_times, reconcile
+from credits import credited, kill_times, reconcile, verified_feed
 from cut_profiles import DEFAULTS
 from cuts import plan
 from fightvision import FightDetector
@@ -40,6 +41,8 @@ def selected_kills(clip, analysis, start, end, ranges=None):
     total = clip.get("kills")
     if total == 0 or (clip.get("killsEdited") and total is None):
         return total
+    if verified_feed(clip, (analysis or {}).get("events", [])):
+        return sum(kept(t) for t in kill_times(clip, analysis))
 
     # Export intervals are ordered and validated by the caller. A gap in a
     # montage means a whole-clip count may include discarded action.
@@ -89,6 +92,7 @@ def analyze(clip, recognizer, progress):
     detector = R6Detector() if clip["game"] == "r6" else ApexDetector()
     apex = clip["game"] == "apex"
     stats = ApexStats() if apex else None
+    feed = RankedFeed() if apex and clip.get("matchType") != "unranked" else None
     intel = WeaponDetector("apex") if apex else SiegeIntel()
     context = FightDetector(clip["game"])
     crossfire = Crossfire(clip["game"])
@@ -109,13 +113,18 @@ def analyze(clip, recognizer, progress):
                 intel.feed(stamp, frame)
                 if stats:
                     stats.feed(frame)
+                    if feed:
+                        feed.feed(stamp, frame)
                 elif movement:
                     movement.feed(stamp, frame)
             # Spread HUD votes across the video instead of using adjacent frames.
             if len(frames) < 7 and stamp >= clip["duration"] * (.07 + len(frames) * .14):
                 frames.append(frame)
                 frame_times.append(stamp)
-    events = sorted(detector.events() + context.events(), key=lambda e: e["t"])
+    events = detector.events() + context.events()
+    if feed:
+        events = feed.events(events, clip.get("events", []))
+    events = sorted(events, key=lambda e: e["t"])
     evidence = intel.events()
     matched, _ = reconcile(clip, events)
     if apex:
@@ -142,7 +151,8 @@ def analyze(clip, recognizer, progress):
         labels["kills"] = {"value": len(observed), "score": score,
                            "reason": observed[0]["reason"], "auto": score >= .92}
     return {"complete": True, "editVersion": 7, "labels": labels, "events": events,
-            "intel": evidence, **(stats.summary() if stats else {})}
+            "intel": evidence, **({"feedVersion": 1} if feed else {}),
+            **(stats.summary() if stats else {})}
 
 
 def _round_summaries(cuts):
@@ -210,6 +220,9 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
         for part in [cut, *cut["ranges"]]:
             for key in ("start", "end"):
                 part[key] = snap(part[key])
+        for part, zone in zip(cut["ranges"], cut.get("protectedRanges", [])):
+            zone["start"] = max(part["start"], zone["start"])
+            zone["end"] = min(part["end"], zone["end"])
         # Count the final, disjoint, half-open intervals, not the bounding
         # box. A kill trimmed out by compact mode must not qualify the cut.
         cut["kills"] = sum(bisect_left(credits, p["end"]) - bisect_left(credits, p["start"])

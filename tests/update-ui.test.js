@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../web/settings.js'), 'utf8');
 
 test('release notes are text, not markup, and are replaced after upgrade',()=>{
-  const {info,nodes,refresh}=fixture();
+  const {info,nodes,refresh,english}=fixture();
   info.settings.releaseNotes='<img src=x onerror=alert(1)>';
   refresh();
   assert.equal(nodes.releaseText.textContent,info.settings.releaseNotes);
@@ -15,7 +15,12 @@ test('release notes are text, not markup, and are replaced after upgrade',()=>{
   info.settings.newer=false;
   refresh();
   assert.match(nodes.releaseText.textContent,/自动剪辑/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.2\.2$/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.2\.3$/);
+  assert.match(nodes.releaseText.textContent,/失血过多/);
+  english();
+  assert.match(nodes.releaseText.textContent,/Auto Edit/);
+  assert.match(nodes.releaseText.textContent,/bleed-out/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.2\.3$/);
 });
 
 function fixture({failSave=false}={}){

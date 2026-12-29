@@ -73,7 +73,7 @@
         </div>
         ${toggle('styleMerge',p('连杀合并','Merge kill streaks'),p('同一场交战内的连续击杀尽量保留在一段里。','Keep consecutive kills from the same encounter together.'))}
         ${toggle('styleSafe',p('不确定时保留原片','Keep original when uncertain'),game==='apex'?
-          p('自动剪辑遇到交战起点不明时，按确认击杀前 8 秒、后 3 秒选段。地图遮挡交战或中断点不可靠时仍保留原片。','When the opener is unclear, Auto Edit keeps up to 8 s before and 3 s after verified kills. Map interruptions and unreliable gaps still protect the original.'):
+          p('自动剪辑优先保留击倒前到灭队结算的交火。起点不明时，最多保留确认击杀前 8 秒、后 3 秒。地图遮挡或分段不可靠时仍保留原片。','Auto Edit prioritizes fights from before a knockdown through the squad wipe. If the start is unclear, it keeps up to 8 s before and 3 s after a verified kill. Map interruptions and unreliable gaps still protect the original.'):
           p('分段依据不足时跳过自动导出，留给你手动判断。','Skip automatic exports when the cut is uncertain. Review the original yourself.'))}
         ${toggle('stylePicks',p('学习选片偏好','Learn from reel choices'),
           p('生成合集后，按你在预览中保留和排除的操作类型微调推荐顺序。只在本机记录分类投票，关闭可暂停学习和应用。','After you create a reel, the plays you keep or remove in review inform future suggestions. Only category votes are stored locally. Switch off to pause learning and ranking adjustments.'))}

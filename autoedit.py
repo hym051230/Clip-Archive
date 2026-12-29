@@ -130,7 +130,7 @@ def pick(clip, times, cuts, frames, slots, *, single, first):
     sequence = None
     # A single-recording edit can include several distinct rounds. Keep
     # its existing chronological assembly when one round cannot cover it.
-    if any(c.get("killFallback") for c in cuts) or (
+    if any(c.get("wipePlan") or c.get("killFallback") for c in cuts) or (
             clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts))):
         sequence = _sequence_pick(cuts, times, budget, slots)
     if sequence is not None:
