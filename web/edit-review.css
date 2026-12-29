@@ -17,6 +17,7 @@
 .review-dialog small,.ae-history small,.ae-history p,#rv-count{font-size:12px;line-height:1.6;color:var(--dim)}
 #rv-name,#rv-info{display:block;overflow-wrap:anywhere;margin-bottom:4px}
 #rv-name{font-size:16px}
+#rv-fallback:not([hidden]){display:block;margin:8px 0;padding-left:10px;border-left:2px solid var(--accent);color:var(--ink)}
 #rv-trim{flex-wrap:wrap;margin-top:16px;gap:10px;justify-content:space-between}
 #rv-trim span{display:flex;align-items:center;gap:6px;font-size:13px}
 #rv-trim button{min-width:56px}
@@ -42,7 +43,8 @@
 .rv-row span{min-width:0;flex:1}
 .rv-row :is(b,small,em){white-space:nowrap;display:block;overflow:hidden;text-overflow:ellipsis}
 .rv-row b{font-weight:600;font-size:13px;color:var(--ink);margin-bottom:4px}
-.rv-row em{font-size:12px;font-style:normal;color:var(--accent)}
+.rv-row em{font-size:12px;font-style:normal;color:var(--accent);line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.rv-kill{display:inline-block;margin-top:3px;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;line-height:1.45;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .rv-arrows button{display:block;color:var(--dim);height:25px;width:26px;border-radius:5px}
 .rv-arrows button:enabled:hover{color:var(--accent);background:var(--bg)}
 #rv-more{margin:12px auto}
@@ -61,6 +63,12 @@
  .rv-row{gap:7px;padding:9px 5px}
  .rv-row img{width:65px}
  .rv-footer{gap:10px;padding:12px}
+}
+@media(min-width:741px){
+ .rv-main{height:min(72dvh,calc(94dvh - 134px),740px)}
+ .rv-monitor:has(#rv-fallback:not([hidden])) .rv-screen{max-height:clamp(155px,calc(72dvh - 244px),464px)}
+ .rv-tools{margin:9px 0}
+ #rv-trim{margin-top:9px}
 }
 @media(max-width:740px){
  .rv-main{display:block;overflow:auto;height:auto}

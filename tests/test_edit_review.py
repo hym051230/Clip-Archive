@@ -73,6 +73,35 @@ class ReviewTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 filters(values)
 
+    def test_apex_five_credits_survive_reel_review_all_styles_and_confirmation(self):
+        times = [24., 24.25, 56., 91., 91.25]
+        apex = clip(1, *times, game="apex", duration=110,
+                    events=[dict(kind="kill", t=t) for t in times])
+        second = clip(2, 10)
+        for cap in [30, 60]:
+            plan = self.plan(apex, second, duration=cap)
+            row = plan.rows[0]
+            self.assertEqual((row["kills"], row["killFallback"], row["selected"]), (5, True, True))
+            self.assertEqual(len(plan.initial()), 2)
+            for ranges in row["styles"].values():
+                self.assertEqual(len(ranges), 3)
+                self.assertTrue(all(sum(p["start"] <= t < p["end"] for p in ranges) == 1 for t in times))
+            project, _ = self.confirm(plan, plan.initial())
+            self.assertEqual(project["kills"], 6)
+            self.assertLessEqual(project["duration"], cap)
+        self.assertEqual(row["styles"]["auto"], [
+            dict(start=16, end=27.25), dict(start=48, end=59), dict(start=83, end=94.25)])
+
+    def test_apex_fallback_does_not_override_manual_zero_or_lower_filter_threshold(self):
+        def apex(n, **fields):
+            return clip(n, 12, game="apex", events=[dict(kind="kill", t=12)], **fields)
+        plan = self.plan(apex(1), apex(2, kills=0, killsEdited=True, clipKills=0),
+                         clip(3, game="apex", events=[dict(kind="knockdown", t=12)]),
+                         clip(4, game="apex", events=[dict(kind="assist", t=15)]), minKills=2)
+        self.assertEqual({r["id"]:r["reason"] for r in plan.rows},
+                         {f"{i:024x}": "kills" if i == 1 else "zero" for i in range(1,5)})
+        self.assertFalse(plan.initial())
+
     def test_event_filters_accept_localized_labels_and_reject_unrelated_plays(self):
         cases = {
             "headshot": ("爆头", "HS", "Headshot"),

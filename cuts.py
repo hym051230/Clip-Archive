@@ -671,9 +671,45 @@ def _preserve(cuts, duration, markers, decision="uncertain", panel=None):
                  tags=["保留原片", *best["tags"]], score=best["score"], rating=best["rating"])]
 
 
+def _timed_apex(cuts, markers, duration):
+    """Preserve known encounters and fill only uncertain ones from credited kills."""
+    hits = [e.t for e in markers if e.kind == "kill"]
+    if not hits:
+        return []
+    spans = []
+    for cut in cuts:
+        if cut.get("uncertain"):
+            continue
+        for part in cut["ranges"]:
+            a, b = part["start"], part["end"]
+            if bisect_left(hits, a) < bisect_left(hits, b):
+                spans.append((a, b))
+    spans.sort()
+    starts = [a for a, _ in spans]
+    windows = []
+    for t in hits:
+        i = bisect_right(starts, t) - 1
+        if i < 0 or t >= spans[i][1]:
+            windows.append((max(0., t - 8), min(duration, t + 3)))
+    if not windows:
+        return cuts
+    # Credits may arrive at exactly the same time. Union the picture only,
+    # never de-duplicate the timestamps or include the dead time between fights.
+    ranges = []
+    for a, b in sorted(spans + windows):
+        if ranges and a <= ranges[-1]["end"] + 1e-8:
+            ranges[-1]["end"] = max(ranges[-1]["end"], b)
+        else:
+            ranges.append(dict(start=a, end=b))
+    best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
+    return [dict(start=ranges[0]["start"], end=ranges[-1]["end"], ranges=ranges,
+                 kills=len(hits), killFallback=True, reason="按击杀时间", decisions=["killFallback"],
+                 tags=best["tags"], rating=best["rating"], score=best["score"], scene=best["scene"])]
+
+
 def plan(game: str, duration: float, events: list[dict],
          before: float = 4, after: float = 1.5, mode: str = "full", *, intel=None,
-         profile=None) -> list[dict]:
+         profile=None, automatic=False) -> list[dict]:
     """Return proposed ranges. The caller reconciles recorder and vision hits."""
     if not _number(duration) or duration <= 0 or game not in ("r6", "apex"):
         return []
@@ -756,6 +792,8 @@ def plan(game: str, duration: float, events: list[dict],
             if gap or any(e.kind == "heal" and in_gap(e.t) for e in markers):
                 return _preserve(cuts, duration, markers, "gap", gap)
             if any(cut.get("uncertain") for cut in cuts):
+                if automatic:
+                    return _timed_apex(cuts, markers, duration)
                 return _preserve(cuts, duration, markers)
         return cuts
     markers = _accepted([*(events or []), *evidence], duration)

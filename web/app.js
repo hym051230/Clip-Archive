@@ -1107,7 +1107,9 @@ async function loadCuts(pick=false, compare=null) {
     t('同回合 ACE 或翻盘候选可跨越较长间隔，请预览确认。','Potential aces and clutches can span longer gaps within a round. Preview before saving.'):
     mode==='full'?t('同一回合内保留更长的接敌过程，合并相隔不超过 14 秒的连杀。','Keep a longer lead-in and group kills up to 14 seconds apart within the same round.'):
     t('同回合连杀通常在 8 秒内合并。接敌和交火迹象吻合时可延至 12 秒。','Streaks usually merge within 8 s in the same round. Approach and fire cues can extend this to 12 s.');
-  const basic=ranges.some(c=>c.preserved)?t('证据不足，保留原片。后台不会自动导出这条录像。','Not enough evidence. Keeping the original and skipping automatic export.'):
+  const timed=active.game==='apex'&&ranges.some(c=>c.preserved&&c.decisions?.includes('uncertain')&&c.kills);
+  const basic=timed?t('此处保留原片。自动剪辑会按已确认的击杀时间选段。','The editor keeps the original. Auto Edit uses confirmed kill times.'):
+    ranges.some(c=>c.preserved)?t('证据不足，保留原片。后台不会自动导出这条录像。','Not enough evidence. Keeping the original and skipping automatic export.'):
     active.game==='r6'?r6Hint:basics[mode];
   const hint=ranges.length?basic+(selectedCut?'':' '+t('点击选段可调整。')):
     !active.clipKills?t('未确认片段内击杀，已跳过自动剪辑。可分析画面、在时间轴标记击杀或手动选区导出。','No confirmed kills. Automatic cuts skipped. Analyze the footage, mark kills on the timeline or export a manual range.'):

@@ -70,7 +70,14 @@ class AutomationTests(unittest.TestCase):
         clip = self.add(markers=True)
         style = dict(mode="full", before=2.5, after=2, merge=True, safe=True)
         self.bot.get_profile = lambda game: style.copy()
-        self.assertFalse(self.bot._cuts(clip, None))
+        fallback, = self.bot._cuts(clip, None)
+        self.assertTrue(fallback["killFallback"])
+        self.assertEqual(fallback["ranges"], [{"start": 0., "end": 9.}])
+        protected = dict(clip, events=[dict(kind="kill", t=4), dict(kind="menu", panel="map", t=6),
+                                       dict(kind="kill", t=12)])
+        self.assertFalse(self.bot._cuts(protected, None))
+        many = dict(clip, duration=600, events=[dict(kind="kill", t=12 + 21*i) for i in range(17)])
+        self.assertFalse(self.bot._cuts(many, None))
         style["safe"] = False
         cut, = self.bot._cuts(clip, None)
         self.assertEqual((cut["start"], cut["end"]), (3.5, 8.))

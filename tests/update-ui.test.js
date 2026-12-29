@@ -15,7 +15,7 @@ test('release notes are text, not markup, and are replaced after upgrade',()=>{
   info.settings.newer=false;
   refresh();
   assert.match(nodes.releaseText.textContent,/自动剪辑/);
-  assert.match(nodes.releaseLabel.textContent,/v2\.2\.1$/);
+  assert.match(nodes.releaseLabel.textContent,/v2\.2\.2$/);
 });
 
 function fixture({failSave=false}={}){

@@ -69,13 +69,13 @@ class RoundCoverage(unittest.TestCase):
         self.assertFalse(any(c.get("roundSummary") for c in suggestions(long_match, None)["cuts"]))
 
     def test_short_remaining_time_keeps_all_kills_or_skips_the_round(self):
-        from montage import _round_pick
+        from montage import _sequence_pick
         cuts = suggestions(self.clip, None, profile=DEFAULTS["r6"])["cuts"]
-        reduced = _round_pick(cuts, MARKS, 12 * 60, 2)
+        reduced = _sequence_pick(cuts, MARKS, 12 * 60, 2)
         self.check_ranges(reduced)
         self.assertLessEqual(sum(round((p["end"]-p["start"]) * 60) for p in reduced), 12 * 60)
-        self.assertEqual(_round_pick(cuts, MARKS, 4 * 60, 5), [])
-        self.assertEqual(_round_pick(cuts, MARKS, 60 * 60, 1), [])
+        self.assertEqual(_sequence_pick(cuts, MARKS, 4 * 60, 5), [])
+        self.assertEqual(_sequence_pick(cuts, MARKS, 60 * 60, 1), [])
 
     def test_zero_override_and_empty_manual_timeline_still_block_every_cut(self):
         for override in [dict(kills=0, killsEdited=True), dict(eventEdits=[])]:

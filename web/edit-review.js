@@ -41,11 +41,16 @@
     used:t('已导出过','Already exported'),duplicate:t('重复副本','Duplicate'),
     damage:t('新增伤害不足或未知','Damage gain too low or unknown'),
     feature:t('不含指定标签','Missing highlight tag'),kills:t('击杀数不足','Below kill minimum'),
-    zero:t('无可靠击杀时间','No confirmed kill times'),invalid:t('原片不可用','Unavailable'),
-    unsafe:t('无法安全截取','Uncertain cut boundaries'),limit:t('超出时长或段数','Over time or segment limit'),
+    zero:t('未确认击杀时间。击倒和助攻不计入击杀。','No confirmed kill time. Knockdowns and assists don’t count as kills.'),invalid:t('原片不可用','Unavailable'),
+    unsafe:t('已确认击杀，未找到可用选段。请手动剪辑。','Kill confirmed. No usable range found. Trim manually.'),limit:t('超出时长或段数','Over time or segment limit'),
     removed:t('手动取消','Manually excluded')
   })[k]||'';
   const styleName=k=>({auto:t('推荐','Suggested'),tight:t('紧凑','Compact'),fast:t('快切','Fast')})[k];
+  function fallbackNote(row){
+    const base=t('交战起点不明时，按击杀前最多 8 秒、后最多 3 秒选段。重叠区间自动合并。',
+      'Unclear opener? Keep up to 8 s before and 3 s after the kill. Overlapping ranges merge.');
+    return row.style==='auto'?base:base+t('当前留时已缩短。',' This style uses shorter ranges.');
+  }
   const modeName=k=>({ranked:t('排位','Ranked'),unranked:t('非排位','Unranked'),unknown:t('未知','Unknown')})[k];
   const sourceLabel=c=>c?.title||t('素材已离线','Source offline');
   const pageSize=32;
@@ -69,6 +74,7 @@
           <div class="row rv-tools"><button id="rv-play" class="outline">${icon('play')}${t('播放所选','Play selected')}</button>
             <button id="rv-one" class="subtle">${t('回看本条','Replay clip')}</button><span class="spacer"></span><small id="rv-index"></small></div>
           <b id="rv-name"></b><small id="rv-info"></small>
+          <small id="rv-fallback" hidden></small>
           <div id="rv-trim" class="row"><span>${icon('cut')}${t('单条重剪','Recut')}</span><div id="rv-styles" class="ae-switch"></div></div>
           <div id="rv-ranges"></div>
           <small>${t('按原片选段预览。切换重剪风格会保留击杀，转场和混音可在工作室预览。','Source ranges only. Recutting retains kills. Preview transitions and audio mixing in Studio.')}</small>
@@ -165,6 +171,8 @@
       $('rv-trim').hidden=!current;
       $('rv-name').textContent=current?sourceLabel(index.get(current.id)):'';
       $('rv-info').textContent='';
+      $('rv-fallback').hidden=!current?.killFallback;
+      $('rv-fallback').textContent=current?.killFallback?fallbackNote(current):'';
       $('rv-ranges').replaceChildren();
       if(!current)return;
       const c=index.get(current.id);
@@ -198,6 +206,7 @@
           <button class="rv-clip" data-view ${selectable?'':'disabled'}>${poster(c)}
             <span><b title="${esc(label)}">${checked?String(i+1).padStart(2,'0')+'　':''}${esc(label)}</b>
             <small>${esc(meta.join(' · '))}</small>
+            ${selectable&&row.killFallback?`<strong class="rv-kill">${t('按击杀时间','Kill timing')} · ${styleName(row.style)}</strong>`:''}
             ${!checked?`<em>${reason(row.reason||'removed')}</em>`:''}</span></button>
           ${checked&&!single?`<div class="rv-arrows"><button data-step="-1" aria-label="${t('上移','Move up')}" ${!i?'disabled':''}>↑</button>
           <button data-step="1" aria-label="${t('下移','Move down')}" ${i===picked.length-1?'disabled':''}>↓</button></div>`:''}

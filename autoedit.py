@@ -7,7 +7,7 @@ import re
 
 from autoclip import suggestions
 from credits import kill_times
-from montage import LENGTHS, _priority, _round_pick, _window, plan_montage
+from montage import LENGTHS, _priority, _sequence_pick, _window, plan_montage
 from montage_render import MAX_PARTS
 
 
@@ -130,8 +130,9 @@ def pick(clip, times, cuts, frames, slots, *, single, first):
     sequence = None
     # A single-recording edit can include several distinct rounds. Keep
     # its existing chronological assembly when one round cannot cover it.
-    if clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts)):
-        sequence = _round_pick(cuts, times, budget, slots)
+    if any(c.get("killFallback") for c in cuts) or (
+            clip["game"] == "r6" and (not single or any(c["kills"] == len(times) for c in cuts))):
+        sequence = _sequence_pick(cuts, times, budget, slots)
     if sequence is not None:
         choices = [(bisect_left(times, p["end"]) - bisect_left(times, p["start"]),
                     p["rating"], p["start"], p["end"]) for p in sequence]
@@ -191,7 +192,7 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
         if not times:
             continue
         profile = get_profile(clip["game"]) if get_profile else None
-        cuts = suggestions(clip, analysis, profile=profile)["cuts"]
+        cuts = suggestions(clip, analysis, profile=profile, automatic=True)["cuts"]
         chosen, count = pick(clip, times, cuts, frames, MAX_PARTS - len(parts),
                              single=single, first=not seen)
         if not chosen:

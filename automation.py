@@ -562,8 +562,10 @@ class Automation:
 
     def _cuts(self, clip, result):
         profile = self.get_profile(clip["game"]) if self.get_profile else None
-        return [c for c in suggestions(clip, result, profile=profile)["cuts"]
-                if c["kills"] > 0 and not c.get("preserved")]
+        # Single-file background exports accept at most 16 intervals.
+        # Leave a longer sequence intact for Auto Edit instead of cutting off kills.
+        return [c for c in suggestions(clip, result, profile=profile, automatic=True)["cuts"]
+                if c["kills"] > 0 and not c.get("preserved") and len(c["ranges"]) <= 16]
 
     def _export(self, job, result):
         clip = self.archive.get(job.key)

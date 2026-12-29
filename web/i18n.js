@@ -61,7 +61,7 @@
     ["已确认击杀，但交战边界不确定或选段超出时长。请分析画面、延长目标时长或手选原片。","Kills detected, but the fight boundaries are uncertain or the play is too long. Analyze the footage, increase the duration or pick clips manually."],
     ["补算片段伤害","Analyze clip damage"],["仅补算 Apex 击杀片段伤害","Only analyze damage in Apex clips with kills"],
     ["准星附近连续出现短促的局部闪动","Repeated brief flashes near the reticle"],
-    ["持续交火","Sustained fire"],["多阶段交战","Multi-stage fight"],
+    ["持续交火","Sustained fire"],["多阶段交战","Multi-stage fight"],["按击杀时间","Kill timing"],
     ["战斗边界不确定，已保留原片。可手动调整或关闭「不确定时保留原片」。","Uncertain fight boundaries. Adjust the full clip manually or turn off Keep original when uncertain."],
     ["交战标记附近出现连续短促的宽频声音","Short broadband sounds near combat markers"],
     ["前后多帧显示不同的当前武器","The equipped weapon changed across multiple frames"],

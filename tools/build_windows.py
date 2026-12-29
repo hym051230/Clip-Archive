@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 # Keep the payload independent of the developer's environment and library.
 PAYLOAD = (
     "discovery.py", "recorders.py", "audition.py", "web/sources.js", "web/sources.css",

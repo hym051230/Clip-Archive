@@ -13,6 +13,7 @@ from apexrank import rank_label
 from apexstats import ApexStats
 from combatintel import Approach, AudioBursts, Crossfire, swaps
 from credits import credited, kill_times, reconcile
+from cut_profiles import DEFAULTS
 from cuts import plan
 from fightvision import FightDetector
 from frames import keyframes, samples
@@ -166,8 +167,10 @@ def _round_summaries(cuts):
                    evidence=[e for c in fights for e in c["evidence"]])
 
 
-def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=None):
+def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=None, automatic=False):
     analysis = analysis or {}
+    if automatic and profile is None and clip["game"] == "apex":
+        profile = DEFAULTS["apex"]
     events, warnings = reconcile(clip, analysis.get("events", []))
     hits = credited(clip, events)
     credits = [e["t"] for e in hits]
@@ -185,7 +188,7 @@ def suggestions(clip, analysis, before=4, after=1.5, mode="full", *, profile=Non
     # merge fights. A hit-free clip must not trigger the full-source fallback.
     anchors = [e for e in events if e["kind"] != "kill"] + hits if hits else []
     cuts = plan(clip["game"], clip["duration"], anchors, before, after, mode,
-                intel=analysis.get("intel", []), profile=profile)
+                intel=analysis.get("intel", []), profile=profile, automatic=automatic)
     if cuts and cuts[0].get("preserved"):
         warnings.append("战斗边界不确定，已保留原片。可手动调整或关闭「不确定时保留原片」。")
     # A millisecond recorder marker must not cross a half-open boundary

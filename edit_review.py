@@ -150,7 +150,7 @@ class Review:
                 continue
             if game not in rules:
                 rules[game] = profiles.planner(game)
-            cuts = suggestions(c, analysis, profile=rules[game])["cuts"]
+            cuts = suggestions(c, analysis, profile=rules[game], automatic=True)["cuts"]
             parts, count = autoedit.pick(c, marks, cuts, self.limit*60, MAX_PARTS,
                                          single=self.single, first=False)
             if not parts or count < self.opts["minKills"]:
@@ -162,7 +162,8 @@ class Review:
             # Personalization never promotes a lower kill count or smaller damage gain.
             priority = (count, c.get("damageDelta") or 0, (c.get("rating") or 0)+penalty,
                         bool(c.get("favorite")), c["recordedAt"])
-            ranked.append((priority, c, marks, _styles(parts, marks, game), feedback, penalty))
+            ranked.append((priority, c, marks, _styles(parts, marks, game), feedback, penalty,
+                           bool(best.get("killFallback"))))
 
         order = self.opts["sort"]
         if order == "shuffle":
@@ -172,9 +173,9 @@ class Review:
         left, slots, seen = self.limit*60, MAX_PARTS, set()
         # A fixed half budget can reject a long ace that fits with a short second source.
         costs = sorted((min(map(frames, styles.values())), c.get("duplicate") or c["id"])
-                       for _, c, _, styles, _, _ in ranked)
+                       for _, c, _, styles, _, _, _ in ranked)
         other = next((cost for cost, key in costs if key != costs[0][1]), 0)
-        for _, c, marks, styles, feedback, penalty in ranked:
+        for _, c, marks, styles, feedback, penalty, fallback in ranked:
             key = c["id"]
             identity = c.get("duplicate") or key
             if identity in seen:
@@ -192,6 +193,8 @@ class Review:
             hits = [t for t in marks if any(p["start"] <= t < p["end"] for p in parts)]
             row = dict(id=key, selected=selected, reason="" if selected else "limit",
                        style=style or "auto", styles=styles, kills=len(hits), adjustment=penalty)
+            if fallback:
+                row["killFallback"] = True
             self.rows.append(row)
             self.eligible[key] = (row, dict(id=key, mtime=c["mtime"], size=c["size"]),
                                   _metadata(c), marks, feedback)

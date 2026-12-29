@@ -112,6 +112,55 @@ class AutoEdit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "至少需要两条"):
             self.create()
 
+    def test_five_credit_apex_sequence_uses_budget_before_dropping_fights(self):
+        hits = [14, 14.2, 44, 72, 72.1]
+        row = recording(4, *hits, game="apex")
+        self.lib = Library(row)
+        for cap in (30, 60):
+            result = self.create(mode="single", id=row["id"], duration=cap)
+            parts = result["edit"]["body"]["parts"]
+            self.assertEqual((result["kills"], len(parts)), (5, 3))
+            self.assertTrue(all(sum(p["start"] <= t < p["end"] for p in parts) == 1 for t in hits))
+            self.assertLessEqual(result["duration"], cap)
+            self.assertAlmostEqual(result["duration"], min(cap, 33.3), delta=.05)
+            request = dict(preset="today", duration=cap, game="apex")
+            studio = plan_montage(self.lib, self.tracks, request, today=NOW.date(),
+                                  get_profile=DEFAULTS.__getitem__)
+            self.assertEqual([p["kills"] for p in studio["parts"]], [2, 1, 2])
+
+    def test_apex_unchanged_fight_and_missing_opener_in_the_same_recording(self):
+        row = recording(4, 15, 65, game="apex")
+        row["events"].insert(0, dict(kind="damage", t=7))
+        self.lib = Library(row)
+        parts = self.create(mode="single", id=row["id"])["edit"]["body"]["parts"]
+        self.assertEqual([(p["start"],p["end"]) for p in parts], [(2, 18), (57, 68)])
+        row["events"].pop()
+        normal = self.create(mode="single", id=row["id"])["edit"]["body"]["parts"]
+        self.assertEqual(normal, parts[:1])
+
+    def test_fallback_unions_touching_windows_and_clamps_near_endpoints(self):
+        row = recording(4, 0, 0, 11, 31.9, game="apex", duration=32)
+        self.lib = Library(row)
+        project = self.create(mode="single", id=row["id"])
+        self.assertEqual(project["kills"], 4)
+        self.assertEqual([(p["start"],p["end"]) for p in project["edit"]["body"]["parts"]],
+                         [(0,14),(23.9,32)])
+
+    def test_apex_fallback_needs_confirmed_credit_and_respects_protected_gaps(self):
+        row = recording(4, game="apex", clipKills=1)
+        self.lib = Library(row)
+        for marks in ([dict(kind="kill", t=4, score=.89)], [dict(kind="kill", t=0, score=.99)],
+                      [dict(kind="damage", t=2), dict(kind="assist", t=5)]):
+            self.lib.analyses[row["id"]] = dict(events=marks)
+            with self.assertRaisesRegex(ValueError, "击杀"):
+                self.create(mode="single", id=row["id"])
+        self.lib.analyses[row["id"]] = dict(events=[dict(kind="kill", t=15, score=.99)])
+        self.assertEqual(self.create(mode="single", id=row["id"])["duration"], 11)
+        row.update(events=[dict(kind="kill", t=10),dict(kind="menu", t=30, panel="inventory"),
+                           dict(kind="kill",t=54)])
+        with self.assertRaisesRegex(ValueError, "安全"):
+            self.create(mode="single", id=row["id"])
+
     def test_dense_kills_use_retained_count_and_leave_space_for_other_sources(self):
         row = recording(1, *range(6, 70, 4))
         self.lib = Library(row, recording(2, 16))

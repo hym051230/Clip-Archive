@@ -190,16 +190,42 @@ def _window(times, lo, hi, span, tail):
     return start, min(hi, start + span)
 
 
-def _round_pick(choices, times, budget, slots):
-    """Keep the selected R6 round together. None means ordinary single-window selection."""
+def _sequence_pick(choices, times, budget, slots):
+    """Keep an R6 round or an Apex fallback together, including distant kills."""
     best = max(choices, key=lambda c: (c["kills"], c["rating"]), default=None)
-    if not best or "roundStart" not in best or best["kills"] < 2:
+    if not best:
+        return None
+    fallback = best.get("killFallback")
+    if not fallback and ("roundStart" not in best or best["kills"] < 2):
         return None
 
     def frames(parts):
         return sum(round((p["end"] - p["start"]) * 60) for p in parts)
 
     ranges = best["ranges"]
+    if fallback and frames(ranges) > budget:
+        # Trim shared padding by encounter, not by kill count. A rapid double
+        # needs almost the same space as a single. Use the available time
+        # before splitting a longer streak into per-hit windows.
+        padding = []
+        for p in ranges:
+            a, b = p["start"], p["end"]
+            hits = times[bisect_left(times, a):bisect_left(times, b)]
+            if not hits:
+                return []
+            padding.append((a, b, max(a, hits[0]-1), min(b, hits[-1]+.6)))
+        minimum = sum(round((hi-lo)*60) for _, _, lo, hi in padding)
+        if minimum <= budget:
+            spare = budget - minimum
+            extra = frames(ranges) - minimum
+            trimmed = []
+            for a, b, lo, hi in padding:
+                gain = round((b-a)*60) - round((hi-lo)*60)
+                length = (round((hi-lo)*60) + gain * spare // extra) / 60
+                margin = (lo-a) + (b-hi)
+                keep = min(1., max(0., length-(hi-lo)) / margin) if margin else 0.
+                trimmed.append(dict(start=lo-(lo-a)*keep, end=hi+(b-hi)*keep))
+            ranges = trimmed
     if frames(ranges) > budget:
         # Trim padding before dropping a fight. Never use the bounding box,
         # which can contain minutes of downtime between two short duels.
@@ -211,7 +237,7 @@ def _round_pick(choices, times, budget, slots):
         for part in ranges:
             lo, hi = part["start"], part["end"]
             for t in times[bisect_left(times, lo):bisect_left(times, hi)]:
-                a, b = _window([t], lo, hi, span, 1.5)
+                a, b = _window([t], lo, hi, span, 3 if fallback else 1.5)
                 if compact and a <= compact[-1]["end"]:
                     compact[-1]["end"] = max(compact[-1]["end"], b)
                 else:
@@ -229,7 +255,7 @@ def _picks(clip, analysis, opts, remaining, slots, profile=None):
     times = sorted(kill_times(clip, analysis))
     if not times and not opts["manual"]:
         return []
-    choices = suggestions(clip, analysis, profile=profile)["cuts"] if times else []
+    choices = suggestions(clip, analysis, profile=profile, automatic=not opts["manual"])["cuts"] if times else []
     if choices and all(c.get("preserved") for c in choices):
         # A safety fallback must never become a truncated highlight.
         if opts["manual"] and round(clip["duration"] * 60) <= remaining:
@@ -243,8 +269,8 @@ def _picks(clip, analysis, opts, remaining, slots, profile=None):
         return [dict(id=clip["id"], start=start, end=start + length, reason="无时间标记 · 居中取段",
                      rating=clip.get("rating"))]
     apex = clip["game"] == "apex"
-    if not apex and not opts["manual"]:
-        sequence = _round_pick(choices, times, remaining, slots)
+    if not opts["manual"] and (not apex or any(c.get("killFallback") for c in choices)):
+        sequence = _sequence_pick(choices, times, remaining, slots)
         if sequence is not None:
             return [dict(p, id=clip["id"]) for p in sequence]
     span = min(remaining / 60, 18 if apex else 16)
