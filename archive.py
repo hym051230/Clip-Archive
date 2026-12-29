@@ -143,7 +143,12 @@ def recording_time(path):
     return _stamp(Path(path).stem)
 
 
-@lru_cache(maxsize=2048)
+def _recorded_at(path, modified):
+    stamp = recording_time(path)
+    return stamp.timestamp() if stamp and stamp.year >= 1971 else modified / 1e9
+
+
+@lru_cache(maxsize=4096)
 def _stamp(stem):
     try:
         if medal := _MEDAL.fullmatch(stem):
@@ -277,15 +282,21 @@ def _validate(fields):
 
 ANALYSIS_VERSION = 1
 
-_SELECT = f"""
-    SELECT c.*, a.result AS analysis, e.events AS corrected_events, CASE WHEN c.digest IS NOT NULL AND EXISTS (
-        SELECT 1 FROM clips d WHERE d.digest=c.digest AND d.active=1 AND d.id<>c.id
-    ) THEN c.digest ELSE '' END AS duplicate
+_ACTIVE = f"""
     FROM clips c LEFT JOIN analyses a ON a.id = c.id AND a.modified = c.modified
       AND a.size = c.size AND a.version = {ANALYSIS_VERSION}
     LEFT JOIN event_corrections e ON e.id=c.id AND e.modified=c.modified AND e.size=c.size
     WHERE c.active=1
 """
+_DUPLICATE = """
+    CASE WHEN c.digest IS NOT NULL AND EXISTS (
+        SELECT 1 FROM clips d WHERE d.digest=c.digest AND d.active=1 AND d.id<>c.id
+    ) THEN c.digest ELSE '' END AS duplicate
+"""
+_SELECT = "SELECT c.*, a.result AS analysis, e.events AS corrected_events, " + _DUPLICATE + _ACTIVE
+_ANALYSIS = """
+    SELECT c.id, c.game, c.edits, a.result AS analysis, e.events AS corrected_events
+""" + _ACTIVE
 
 
 def _read_analysis(row):
@@ -297,7 +308,16 @@ def _read_analysis(row):
     return data
 
 
-def _clip(row, *, automatic=False):
+def _visible_analysis(data, edits, corrected):
+    if data is not None:
+        if corrected:
+            data["labels"].pop("kills", None)
+        for key in edits:
+            data["labels"].pop(key, None)
+    return data
+
+
+def _clip(row, *, automatic=False, with_analysis=False):
     imported = json.loads(row["imported"])
     edits = json.loads(row["edits"])
     result = {
@@ -310,8 +330,7 @@ def _clip(row, *, automatic=False):
     result["events"] = [event for event in imported.get("events", [])
                         if 0 <= event["t"] < result["duration"]]
     result["killsEdited"] = "kills" in edits
-    stamp = recording_time(row["path"])
-    result["recordedAt"] = stamp.timestamp() if stamp and stamp.year >= 1971 else result["mtime"]
+    result["recordedAt"] = _recorded_at(row["path"], row["modified"])
     result["analyzed"] = False
     result["sampled"] = bool(row["analysis"])
     result["hudChecked"] = False
@@ -319,9 +338,10 @@ def _clip(row, *, automatic=False):
     result["vision"] = {}
     result["rating"] = None
     result["pending"] = False
+    original = None
     analysis = {}
     if row["analysis"]:
-        analysis = _read_analysis(row)
+        original = analysis = _read_analysis(row)
         result["sampled"] = not analysis.get("damageOnly", False)
         result["hudChecked"] = bool(analysis.get("hudVersion"))
         minimum = 7 if result["game"] == "apex" else 6
@@ -360,6 +380,10 @@ def _clip(row, *, automatic=False):
         suggestions = plan(result["game"], result["duration"], marks, intel=analysis.get("intel", []))
         result["rating"] = max((cut["rating"] for cut in suggestions), default=None)
     enrich(result, analysis)
+    if with_analysis:
+        # Keep the same view as analysis(id). Manual marks live on the clip
+        # and must not overwrite the original vision timeline returned here.
+        return result, _visible_analysis(original, edits, row["corrected_events"] is not None)
     return result
 
 
@@ -552,11 +576,66 @@ class Archive:
     def clips(self) -> list[dict]:
         return list(self.iter_clips())
 
+    def training_clips(self):
+        """Only recorder and human labels may enter the HUD reference bank."""
+        query = f"""SELECT c.id, c.path, c.game, c.source, c.duration, c.size, c.modified / 1e9 AS mtime,
+                    coalesce(json_extract(c.edits,'$.character'), json_extract(c.imported,'$.character'), '') AS character,
+                    coalesce(json_extract(c.edits,'$.map'), json_extract(c.imported,'$.map'), '') AS map,
+                    {_DUPLICATE}
+                    FROM clips c WHERE c.active=1 AND c.duration>=2"""
+        with closing(self._connect()) as db:
+            return [self.profiles.attach(dict(row)) for row in db.execute(query)
+                    if row["character"] or row["map"]]
+
     def iter_clips(self, limit=None):
         """Build each public record on demand, in display order."""
         with closing(self._connect()) as db:
             for row in db.execute(_SELECT + " ORDER BY c.modified DESC, c.id LIMIT ?", (-1 if limit is None else limit,)):
                 yield self.profiles.attach(_clip(row))
+
+    def selection(self, keys):
+        """Read selected clips and their analyses once from the same SQLite snapshot."""
+        ids = tuple(dict.fromkeys(keys))
+        if not ids:
+            return
+        with closing(self._connect()) as db:
+            query = _SELECT + " AND c.id IN (" + ",".join("?" for _ in ids) + ")"
+            for row in db.execute(query + " ORDER BY c.modified DESC, c.id", ids):
+                yield _clip(row, with_analysis=True)
+
+    def media_sources(self, keys):
+        """Version checks and audio probes need no events, labels, or duplicate lookup."""
+        ids = tuple(dict.fromkeys(keys))
+        if not ids:
+            return {}
+        query = """SELECT id, path, source, game, size, modified / 1e9 AS mtime, duration
+                   FROM clips WHERE active=1 AND id IN (""" + ",".join("?" for _ in ids) + ")"
+        with closing(self._connect()) as db:
+            return {row["id"]: dict(row) for row in db.execute(query, ids)}
+
+    def edit_candidates(self, game, favorite, time_match, cache):
+        """Filter by recording time, not file mtime, before fetching analysis blobs."""
+        query, args = _SELECT, ()
+        if game != "all":
+            query += " AND c.game=?"
+            args = (game,)
+        if favorite:
+            # A manual 'false' takes precedence over a recorder favorite.
+            query += """ AND coalesce(json_extract(c.edits,'$.favorite'),
+                                      json_extract(c.imported,'$.favorite'), 0)=1"""
+        query += " AND ca_in_window(c.path, c.modified) ORDER BY c.modified DESC, c.id"
+        # Bound reused results to this request and a small on-disk JSON budget.
+        # Larger scopes are consumed in batches by the review worker.
+        budget = 512 * 1024
+        with closing(self._connect()) as db:
+            db.create_function("ca_in_window", 2, lambda path, ts: time_match(_recorded_at(path, ts)))
+            for row in db.execute(query, args):
+                clip, data = _clip(row, with_analysis=True)
+                cost = len(row["analysis"] or "") + 128
+                if clip["clipKills"] and cost <= budget:
+                    cache[clip["id"]] = data
+                    budget -= cost
+                yield clip
 
     def grid_rows(self, previous, keys=None, edited=()):
         """Read one SQLite snapshot. Materialize tags and cut scores only for changed rows."""
@@ -620,18 +699,23 @@ class Archive:
 
     def analysis(self, clip_id: str, *, raw=False):
         with closing(self._connect()) as db:
-            row = db.execute(_SELECT + " AND c.id=?", (clip_id,)).fetchone()
+            row = db.execute(_ANALYSIS + " AND c.id=?", (clip_id,)).fetchone()
             if not row or not row["analysis"]:
                 return None
             analysis = _read_analysis(row)
             if raw:
                 return analysis
-            manual = json.loads(row["edits"])
-            if row["corrected_events"] is not None:
-                analysis["labels"].pop("kills", None)
-            for key in manual:
-                analysis["labels"].pop(key, None)
-            return analysis
+            return _visible_analysis(analysis, json.loads(row["edits"]), row["corrected_events"] is not None)
+
+    def analyses(self, keys):
+        """Read a batch of analysis results without building clip metadata again."""
+        if not keys:
+            return {}
+        query = _ANALYSIS + " AND c.id IN (" + ",".join("?" for _ in keys) + ")"
+        with closing(self._connect()) as db:
+            return {row["id"]: _visible_analysis(_read_analysis(row), json.loads(row["edits"]),
+                                                 row["corrected_events"] is not None)
+                    for row in db.execute(query, keys) if row["analysis"]}
 
     def save_analysis(self, clip: dict, result: dict):
         """Store a separate layer, bound to the exact version of the source file."""

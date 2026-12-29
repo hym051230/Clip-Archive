@@ -475,6 +475,20 @@ class Media:
     def tracks(self, clip: dict) -> list[str]:
         return list(_audio_tracks(clip["path"], clip["mtime"], clip["size"]))
 
+    def export_tracks(self, clip: dict, mode: str) -> list[dict]:
+        """Probe roles only where they can change the chosen output streams."""
+        info = Path(clip["path"]).stat()
+        if info.st_size != clip["size"] or clip["mtime"] not in (info.st_mtime, info.st_mtime_ns / 1e9):
+            raise ValueError("录像已更改，请重新扫描。")
+        if mode == "mute":
+            return []
+        tracks = self.tracks(clip)
+        # Auto always chooses stream zero on a one-track recording. Game-only
+        # still needs positive role evidence even with a single stream.
+        if mode == "game" or (mode == "auto" and len(tracks) > 1):
+            return self.audio_options(clip)
+        return [dict(index=i) for i in range(len(tracks))]
+
     def audio_options(self, clip: dict) -> list[dict]:
         tracks = self.tracks(clip)
         if not tracks:

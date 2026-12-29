@@ -112,9 +112,17 @@ def _timeline(edit, sources):
 class _Selection:
     """Validate a project against its sources without rebuilding the entire library."""
 
-    def __init__(self, archive, sources):
+    def __init__(self, archive, sources, *, verify_only=False):
         keys = [s["id"] for s in sources]
-        if hasattr(archive, "grid_rows"):
+        self.analyses = {}
+        if verify_only and hasattr(type(archive), "media_sources"):
+            rows = archive.media_sources(keys)
+        elif hasattr(type(archive), "selection"):
+            rows = {}
+            for item, analysis in archive.selection(keys):
+                rows[item["id"]] = item
+                self.analyses[item["id"]] = analysis
+        elif hasattr(archive, "grid_rows"):
             rows = {key: item for key, _, item in archive.grid_rows({}, keys)}
         else:
             rows = {c["id"]: c for c in archive.clips() if c["id"] in keys}
@@ -131,7 +139,6 @@ class _Selection:
                     raise ValueError(_CHANGED)
         self.rows = rows
         self.archive = archive
-        self.analyses = {}
 
     def clips(self):
         return list(self.rows.values())
@@ -279,7 +286,7 @@ class Projects:
                 FROM projects ORDER BY updated DESC,rowid DESC""")]
 
     def validate(self, project):
-        _Selection(self.archive, project["sources"])
+        _Selection(self.archive, project["sources"], verify_only=True)
 
     def save(self, id, revision, edit, sources):
         _check(id, revision)

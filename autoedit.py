@@ -28,6 +28,14 @@ def _day(value):
         raise ValueError(_DATES) from None
 
 
+class _Scope(list):
+    """A request-local analysis cache, separate from the clip dictionaries."""
+
+    def __init__(self):
+        super().__init__()
+        self.analyses = {}
+
+
 def candidates(archive, body, *, now=None):
     """Validate every input before scheduling analysis. Keep unanalysed clips in scope."""
     if (not isinstance(body, dict) or body.get("mode") not in ("single", "recent")
@@ -40,10 +48,16 @@ def candidates(archive, body, *, now=None):
         key = body.get("id")
         if extra != {"id"} or not isinstance(key, str) or not re.fullmatch("[a-f0-9]{24}", key):
             raise ValueError(_INVALID)
-        clip = archive.get(key)
-        if not clip:
+        rows = _Scope()
+        if hasattr(type(archive), "selection"):
+            for clip, data in archive.selection([key]):
+                rows.append(clip)
+                rows.analyses[key] = data
+        elif clip := archive.get(key):
+            rows.append(clip)
+        if not rows:
             raise ValueError("找不到这条录像，请重新扫描。")
-        return [clip]
+        return rows
 
     period = body.get("period", "7d")
     game, favorite = body.get("game", "all"), body.get("favorite", False)
@@ -61,15 +75,19 @@ def candidates(archive, body, *, now=None):
     elif period == "today":
         first = last = now.date()
 
-    def in_scope(clip):
-        if game not in ("all", clip["game"]) or (favorite and not clip["favorite"]):
-            return False
-        stamp = clip["recordedAt"]
+    def in_window(stamp):
         if period in _WINDOWS:
             return current - _WINDOWS[period] * 86400 <= stamp <= current
         return first <= datetime.fromtimestamp(stamp, now.tzinfo).date() <= last and stamp <= current
 
-    return sorted(filter(in_scope, archive.iter_clips()), key=_priority, reverse=True)
+    rows = _Scope()
+    if hasattr(type(archive), "edit_candidates"):
+        rows.extend(archive.edit_candidates(game, favorite, in_window, rows.analyses))
+    else:
+        rows.extend(c for c in archive.iter_clips() if game in ("all", c["game"])
+                    and (not favorite or c["favorite"]) and in_window(c["recordedAt"]))
+    rows.sort(key=_priority, reverse=True)
+    return rows
 
 
 def _ranges(clip, cuts, times, budget):
@@ -157,6 +175,7 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
     limit = body.get("duration", 60)
     frames = limit * 60
     selected, parts, seen = _Selection(), [], set()
+    cached = getattr(rows, "analyses", {})
     kills = 0
     for clip in rows:
         if len(parts) >= MAX_PARTS or frames < 120:
@@ -167,7 +186,7 @@ def generate(archive, tracks, body, *, get_profile=None, now=None, rows=None, ch
         identity = clip.get("duplicate") or key
         if identity in seen or clip.get("clipKills") == 0 or not .1 <= (clip.get("duration") or 0) <= 86401:
             continue
-        analysis = archive.analysis(key)
+        analysis = cached[key] if key in cached else archive.analysis(key)
         times = kill_times(clip, analysis)
         if not times:
             continue

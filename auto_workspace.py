@@ -8,11 +8,16 @@ import threading
 from uuid import uuid4
 
 import autoedit
+from acceleration import InteractiveBudget
 import edit_review
 from credits import blocked
 from edit_projects import Projects
 from montage_render import MAX_DURATION, MAX_PARTS
 from queue_store import check_space, PROFILES, LowSpace
+
+
+class _UseReady(Exception):
+    """Leave unfinished analysis unsaved and proceed with verified evidence."""
 
 
 class Workspace:
@@ -26,6 +31,7 @@ class Workspace:
         self.serial = 0
         self.task = {"state": "idle"}
         self.stop = threading.Event()
+        self.ready = threading.Event()
         self.worker = None
         self.review = None
 
@@ -62,6 +68,7 @@ class Workspace:
             if self.task["state"] == "running":
                 raise ValueError("已有自动剪辑任务正在运行。")
             self.stop.clear()
+            self.ready.clear()
             self.review = None
             self.task = dict(state="running", ticket=uuid4().hex, progress=0, phase="planning",
                              done=0, total=0, failed=0, error="", project="")
@@ -76,6 +83,15 @@ class Workspace:
                 raise ValueError("任务已更改，请刷新后重试。")
             if self.task["phase"] != "saving":
                 self.stop.set()
+        return self.status()
+
+    def use_ready(self, ticket):
+        with self.lock:
+            if (self.task.get("ticket") != ticket or self.task["state"] != "running" or
+                    self.task.get("phase") != "analysis" or not self.task.get("canFinish")):
+                raise ValueError("任务已更改，请刷新后重试。")
+            self.ready.set()
+            self.task.update(canFinish=False)
         return self.status()
 
     def _update(self, **values):
@@ -98,16 +114,36 @@ class Workspace:
                          key=lambda c: c["recordedAt"], reverse=True)[:12]
         if not missing:
             return False
+        # Keep the same most recent twelve. Finishing short clips first makes
+        # their results usable without waiting for a multi-hour recording.
+        missing.sort(key=lambda c: c["duration"])
+        seconds = sum(max(.1, c["duration"]) for c in missing)
+        elapsed = 0.
         failed = 0
-        self._update(total=len(missing), phase="analysis")
+        trained = False
+        budget = InteractiveBudget()
+        gpu = s.preferences.gpu_analysis
+        self._update(total=len(missing), phase="analysis", canFinish=not single,
+                     gpuRequested=gpu, analysisSeconds=seconds)
         for i, clip in enumerate(missing):
             self._checkpoint()
+            if self.ready.is_set():
+                break
             check_space(self.root)
+            length = max(.1, clip["duration"])
+            self._update(currentSeconds=length, position=0., decoder="", limited=False)
 
             def progress(value):
-                self.stop.wait(PROFILES.get(s.automation.mode, .025))
+                delay = budget.delay(PROFILES.get(s.automation.mode, .025))
+                if delay:
+                    self.stop.wait(delay)
                 self._checkpoint()
-                self._update(progress=.9 * (i + min(1., max(0., value))) / len(missing))
+                if self.ready.is_set():
+                    raise _UseReady
+                # AnalysisQueue reserves its first tenth for HUD training.
+                position = min(1., max(0., (value - .1) / .9)) * length
+                self._update(progress=.9 * (elapsed + position) / seconds,
+                             position=position, limited=bool(delay))
 
             try:
                 current = s.archive.get(clip["id"])
@@ -115,7 +151,12 @@ class Workspace:
                     raise ValueError("录像已更改，请重新扫描。")
                 if (not current.get("indexedCombat") and not current.get("clipKills")
                         and "eventEdits" not in current and not blocked(current)):
+                    current = dict(current, _gpuDecode=gpu, _reuseTraining=trained,
+                                   _onDecoder=lambda name: self._update(decoder=name))
                     s.analysis.automatic(current, progress, save=True)
+                    trained = True
+            except _UseReady:
+                break
             except InterruptedError:
                 raise
             except Exception:
@@ -123,7 +164,10 @@ class Workspace:
                 if single:
                     raise ValueError("无法分析这条录像，请检查原片或手动标记击杀。")
                 logging.exception("Auto Edit skipped an unreadable source")
-            self._update(done=i+1, failed=failed)
+            elapsed += length
+            self._update(done=i+1, failed=failed, progress=.9 * elapsed / seconds)
+        with self.lock:
+            self.task.update(canFinish=False, deferred=len(missing)-self.task["done"])
         return True
 
     def _used(self, opts):
@@ -189,7 +233,9 @@ class Workspace:
             self._checkpoint()
             self._update(phase="planning", progress=.92)
             plan = edit_review.Review(body, opts).prepare(s.archive, rows, s.cut_profiles, used, self._checkpoint)
-            if preview:
+            # Stopping early can change the reel. Always review partial results
+            # before creating a project, even if Quick create requested MP4.
+            if preview or self.ready.is_set():
                 with self.lock:
                     if self.stop.is_set():
                         raise InterruptedError

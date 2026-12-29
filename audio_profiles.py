@@ -94,11 +94,24 @@ class AudioProfiles:
             self._values = values
             return self.status()
 
-    def resolve(self, source, tracks):
-        """Resolve against the current recording. All stream numbers here are zero-based."""
+    def _snapshot(self, source):
         with self.lock:
             # configure() replaces whole profiles, never mutating a running export.
-            profile = self._values.get(source, {"mode": "auto"})
+            return self._values.get(source, {"mode": "auto"})
+
+    def for_export(self, media, clip):
+        """Take one preference snapshot before deciding which audio probes are needed."""
+        profile = self._snapshot(clip.get("source"))
+        tracks = (media.export_tracks(clip, profile["mode"]) if hasattr(type(media), "export_tracks")
+                  else media.audio_options(clip))
+        return self._resolve(profile, tracks)
+
+    def resolve(self, source, tracks):
+        """Resolve the visible track list. All stream numbers here are zero-based."""
+        return self._resolve(self._snapshot(source), tracks)
+
+    @staticmethod
+    def _resolve(profile, tracks):
         mode = profile["mode"]
 
         def choice(reason, audio=-1, mix=None):

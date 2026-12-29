@@ -290,6 +290,65 @@ class AutoEditHTTP(unittest.TestCase):
         self.assertEqual(len(self.request("/api/auto-projects")), 1)
         self.assertFalse(self.server.job)
 
+    def test_gpu_selection_and_software_retry_status(self):
+        self.assertFalse(self.request("/api/status")["settings"]["gpuAnalysis"])
+        self.request("/api/settings", {"gpuAnalysis": 1}, expected=400)
+        state = self.request("/api/settings", {"gpuAnalysis": True})["settings"]
+        self.assertTrue(state["gpuAnalysis"])
+        self.assertEqual(state["encoder"], "cpu")
+        with patch("frames._gpu_options", side_effect=RuntimeError("unsupported")) as attempt:
+            task = self.generate(expected="error", mode="single", id=self.rows["apex"]["id"])
+        attempt.assert_called_once()
+        self.assertTrue(task["gpuRequested"])
+        self.assertEqual((task["decoder"], task["failed"]), ("cpu", 0))
+        self.assertEqual(task["done"], 1)
+        self.assertFalse(self.server.job)  # synthetic color has no credited kills
+
+    def test_use_ready_interrupts_only_current_analysis_and_still_opens_review(self):
+        first = self.mark("r6")
+        waiting, release = threading.Event(), threading.Event()
+
+        def analyze(current, progress, save):
+            self.assertEqual(current["id"], self.rows["apex"]["id"])
+            current["_onDecoder"]("cpu")
+            progress(.55)
+            waiting.set()
+            release.wait(5)
+            progress(.7)
+            self.fail("partial events must not be saved")
+
+        with patch.object(self.server.analysis, "automatic", side_effect=analyze):
+            task = self.request("/api/auto-edit", {"mode":"recent", "export":True})
+            try:
+                self.assertTrue(waiting.wait(3))
+                status = self.request("/api/status")["autoEdit"]
+                self.assertAlmostEqual(status["progress"], .45)
+                self.assertAlmostEqual(status["position"], status["currentSeconds"] / 2)
+                self.project("use-ready", ticket="old", expected=400)
+                self.project("use-ready", ticket=task["ticket"])
+            finally:
+                release.set()
+            self.server.workspace.worker.join(5)
+        status = self.request("/api/status")["autoEdit"]
+        self.assertEqual((status["state"],status["failed"],status["deferred"]), ("done",0,1))
+        preview = self.project("preview", ticket=task["ticket"])
+        self.assertIn(first, [row["id"] for row in preview["rows"]])
+        self.assertFalse(self.server.archive.analysis(self.rows["apex"]["id"]))
+        self.assertFalse(self.server.job)
+        self.project("use-ready", ticket=task["ticket"], expected=400)
+
+    def test_cancel_while_waiting_for_decode_slot(self):
+        with self.server.analysis.work_slot:
+            task = self.request("/api/auto-edit", {"mode":"single", "id":self.rows["apex"]["id"]})
+            for _ in range(100):
+                if self.server.workspace.status()["phase"] == "analysis":
+                    break
+                time.sleep(.01)
+            self.project("use-ready", ticket=task["ticket"], expected=400)
+            self.project("cancel", ticket=task["ticket"])
+            self.server.workspace.worker.join(2)
+            self.assertEqual(self.server.workspace.status()["state"], "cancelled")
+
     def test_game_pauses_analysis_and_only_current_ticket_can_cancel(self):
         self.server.automation.game = "Apex Legends"
         body = dict(mode="single", id=self.rows["apex"]["id"])

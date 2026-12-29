@@ -36,6 +36,15 @@
 #ae-minutes[aria-invalid=true]{border-color:#ef928d}
 .ae-checks,.ae-check{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ae-checks{gap:10px 16px}
+.ae-config .ae-gpu{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px;cursor:pointer}
+.ae-gpu b{display:flex;gap:6px;align-items:center;color:var(--ink);font-weight:600}
+.ae-gpu b svg{color:var(--accent);width:15px;height:15px}
+.ae-gpu small{display:block;margin-top:4px;line-height:1.4;font-size:12px}
+.ae-gpu input[role=switch]{appearance:none;position:relative;flex:none;width:36px;height:20px;min-height:0;padding:0;border:1px solid var(--line);background:var(--bg);border-radius:16px;cursor:pointer}
+.ae-gpu input:before{content:"";display:block;position:absolute;left:3px;top:2px;width:14px;height:14px;background:var(--dim);border-radius:50%}
+.ae-gpu input:checked{background:var(--accent)}
+.ae-gpu input:checked:before{transform:translateX(14px);background:var(--bg)}
+.ae-gpu input:disabled{opacity:.55;cursor:default}
 label.ae-check{font-size:13px;flex-direction:row;color:var(--ink);cursor:pointer;flex-shrink:0}
 .ae-check input{accent-color:var(--accent);width:15px;height:15px;min-height:0;cursor:pointer;margin:0}
 #ae-generate{height:43px;font-size:15px;font-weight:650}
@@ -44,6 +53,8 @@ label.ae-check{font-size:13px;flex-direction:row;color:var(--ink);cursor:pointer
 #ae-progress{font-size:13px;padding:12px 16px;line-height:1.5;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:14px}
 #ae-progress progress{width:100%;height:6px;accent-color:var(--accent)}
 #ae-progress .subtle{height:25px}
+#ae-progress .row{flex-wrap:wrap;row-gap:8px}
+#ae-progress .row>div{flex:1 1 245px;overflow-wrap:anywhere}
 .ae-works{margin:26px 0 13px}
 .ae-works h3{font-size:19px}
 .ae-works select{width:auto;min-height:34px;max-width:49%;font-size:13px}

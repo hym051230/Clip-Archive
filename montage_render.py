@@ -350,7 +350,24 @@ def _music(command, graph, audio, index, settings, length):
     return "master"
 
 
-def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, final, backend, cancel):
+def _aligned(video):
+    return (video.start_time == 0 and video.duration is not None
+            and video.duration * video.time_base * _FPS == video.frames)
+
+
+def _block_signature(video, audio):
+    """Only join our own equal H.264/PCM blocks with exact frame/sample clocks."""
+    codec = video.codec_context
+    if (codec.name != "h264" or not codec.extradata or not _aligned(video)
+            or audio.codec_context.name != "pcm_s16le" or audio.start_time != 0
+            or audio.codec_context.sample_rate != 48000 or len(audio.codec_context.layout.channels) != 2
+            or audio.duration * audio.time_base * _FPS != video.frames):
+        return None
+    return (codec.extradata, codec.width, codec.height, video.time_base, audio.time_base)
+
+
+def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, final, backend, cancel,
+            *, signatures=None, copy_video=False):
     # All sources, including looped local music, have an independent whitelist.
     command = _command() + ["-progress", "pipe:1", "-filter_complex_threads", "3"]
     for i, part in enumerate(parts):
@@ -360,28 +377,38 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         command += ["-threads", "2"]
         if part.sequence:
             command += ["-f", "concat", "-safe", "1"]
+            if copy_video:
+                command += ["-auto_convert", "0"]
         else:
             command += ["-ss", f"{part.start:.7f}"]
-        command += ["-t", f"{seconds:.7f}", "-i", part.path]
+        if not copy_video:
+            command += ["-t", f"{seconds:.7f}"]
+        command += ["-i", part.path]
     graph = []
-    _sources(graph, parts, size, fit)
-    video, audio = _join(graph, parts, overlaps)
     length = sum(part.frames for part in parts) - sum(overlaps)
+    layers = settings.get("overlays", [])
+    if copy_video:
+        # PCM samples are contiguous, independently of demuxer PTS rounding.
+        graph.append("[0:a:0]asettb=1/48000,asetpts=N[game]")
+        audio = "game"
+    else:
+        _sources(graph, parts, size, fit)
+        video, audio = _join(graph, parts, overlaps)
+        if final:
+            video, audio = _finish(graph, video, audio, sizes, size)
+            if "intro" in sizes:
+                length += _INTRO
+            video = studio.camera(graph, video, settings["keyframes"])
+            video = _overlays(command, graph, video, len(parts), layers, size, length, cancel)
+            video = _watermark(graph, video, sizes, size)
+            video = studio.subtitles(work, graph, video, settings["captions"], size)
+        graph.append(f"[{video}]format=yuv420p,settb=1/60,setpts=N,trim=end_frame={length}[out]")
     if final:
-        video, audio = _finish(graph, video, audio, sizes, size)
-        if "intro" in sizes:
-            length += _INTRO
-        video = studio.camera(graph, video, settings["keyframes"])
-        layers = settings.get("overlays", [])
-        video = _overlays(command, graph, video, len(parts), layers, size, length, cancel)
-        video = _watermark(graph, video, sizes, size)
-        video = studio.subtitles(work, graph, video, settings["captions"], size)
         index = len(parts) + len(layers)
         has_effects = studio.effects_input(work, command, settings["effects"], length, cancel)
         audio = _music(command, graph, audio, index + int(has_effects), settings, length)
         if has_effects:
             audio = studio.mix_effects(graph, audio, index)
-    graph.append(f"[{video}]format=yuv420p,settb=1/60,setpts=N,trim=end_frame={length}[out]")
     # Crossfades and limiter latency compensation can leave packet PTS gaps
     # despite the exact sample count. Rebuild a continuous output sample clock.
     graph.append(f"[{audio}]asettb=1/48000,asetpts=N[soundout]")
@@ -391,17 +418,20 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
         command += ["-filter_complex_script", "filters.txt"]
     else:
         command += ["-filter_complex", ";".join(graph)]
-    command += ["-map", "[out]", "-map", "[soundout]",
+    command += ["-map", "0:v:0" if copy_video else "[out]", "-map", "[soundout]",
                 "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
-                "-r", "60", "-ac", "2", "-ar", "48000"]
+                "-ac", "2", "-ar", "48000"]
     if final:
         command += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"]
     else:
         command += ["-c:a", "pcm_s16le", "-f", "mov"]
 
     def attempt(device, report):
-        quality = 26 if settings.get("preview") else (19 if final else 16)
-        args = command + acceleration.codec(device, quality=quality)
+        if device != backend and settings.get("_onEncoder"):
+            settings["_onEncoder"](device)
+        quality = 26 if settings.get("preview") else (19 if final or signatures is not None else 16)
+        args = command + (["-c:v", "copy"] if copy_video else
+                          ["-r", "60", *acceleration.codec(device, quality=quality)])
         # dest is always a private draft path, never a published file.
         acceleration.encode(args + ["-y", str(dest)], length / _FPS, report, cwd=work, cancel=cancel)
         with av.open(str(dest), options={"protocol_whitelist": "file"}) as rendered:
@@ -410,7 +440,17 @@ def _render(work, parts, overlaps, size, fit, settings, sizes, dest, progress, f
             track = next(iter(rendered.streams.audio), None)
             if not track or track.duration is None or abs(float(track.duration * track.time_base) - length/_FPS) > .03:
                 raise acceleration.EncodingError("音轨长度与选段不符，请检查录像和音频文件。")
+            video = rendered.streams.video[0]
+            if signatures is not None:
+                signatures.add(_block_signature(video, track))
+            if copy_video and (not _aligned(video) or track.start_time != 0
+                               or abs(float(track.duration * track.time_base) - length/_FPS) > .002):
+                raise acceleration.EncodingError("合并片段时音画时间轴不一致。")
 
+    if copy_video:
+        # A failed stream copy needs a normal render, not a software copy retry.
+        attempt(backend, progress)
+        return backend
     return acceleration.with_fallback(backend, attempt, progress, cancel)
 
 
@@ -430,6 +470,8 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
     progress(0.)
     clips = _inputs(parts, frames, settings, cancel)
     backend = acceleration.resolve(settings.get("encoder", "auto"), cancel)
+    if settings.get("_onEncoder"):
+        settings["_onEncoder"](backend)
     short = 720 if str(settings.get("quality")) == "720" else 1080
     if settings.get("preview"):
         short = 360
@@ -449,6 +491,13 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                 boundaries = boundaries[_BATCH-1::_BATCH]
                 if not any(boundaries):
                     break
+            # When the last pass only mixes audio, encode each block once at
+            # delivery quality. Any overlays or overlapping joins still render.
+            direct = (levels > 1 and not any(boundaries) and not sizes
+                      and not settings["keyframes"] and not settings["captions"]
+                      and settings.get("overlays", []) == [])
+            signatures = set()
+            share = .93 / (levels - 1) if direct else .99 / levels
             start = 0.
             for level in range(levels - 1):
                 # PCM between batches avoids AAC encoder delay at the joins.
@@ -458,9 +507,10 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                     group = clips[i:i+_BATCH]
                     joins = overlaps[i:i+len(group)-1]
                     path = work / f"block{level}_{i}.mov"
-                    weight = .99 / levels * sum(c.frames for c in group) / stage_frames
+                    weight = share * sum(c.frames for c in group) / stage_frames
                     backend = _render(work, group, joins, size, fit, settings, {}, path,
-                                      lambda p: progress(start + weight*p), False, backend, cancel)
+                                      lambda p: progress(start + weight*p), False, backend, cancel,
+                                      signatures=signatures if direct and level == levels - 2 else None)
                     if level:
                         for block in group:
                             Path(block.path).unlink()
@@ -470,18 +520,37 @@ def render_montage(exports: Path, parts: list[dict], settings: dict, progress, c
                     start += weight
                 clips = batches
                 overlaps = overlaps[_BATCH-1::_BATCH]
-                if len(clips) > _BATCH and not any(overlaps):
-                    # A cut-only boundary can be streamed by one decoder. Only
-                    # our own safe block basenames ever enter this local list.
-                    sequence = work / "blocks.ffconcat"
-                    sequence.write_text("".join(
-                        f"file {Path(c.path).name}\nduration {c.frames / _FPS:.9f}\n" for c in clips
-                    ), encoding="ascii")
-                    clips = [_Part(str(sequence), 0, sum(c.frames for c in clips), 0,
-                                   size[0] / size[1], sequence=True)]
-                    overlaps = []
-            _render(work, clips, overlaps, size, fit, settings, sizes, part,
-                    lambda p: progress(start + (.99-start)*p), True, backend, cancel)
+            direct = direct and len(signatures) == 1 and None not in signatures
+            if direct or len(clips) > _BATCH:
+                # A cut-only boundary can be streamed by one decoder. Only
+                # our own safe block basenames ever enter this local list.
+                sequence = work / "blocks.ffconcat"
+                sequence.write_text("".join(
+                    f"file {Path(c.path).name}\nduration {c.frames / _FPS:.9f}\n" for c in clips
+                ), encoding="ascii")
+                clips = [_Part(str(sequence), 0, sum(c.frames for c in clips), 0,
+                               size[0] / size[1], sequence=True)]
+                overlaps = []
+            # Re-encoding after a mux failure must not rewind progress.
+            highest = start
+
+            def report(value):
+                nonlocal highest
+                point = start + (.99-start)*value
+                if point > highest:
+                    highest = point
+                    progress(point)
+
+            if direct:
+                try:
+                    _render(work, clips, overlaps, size, fit, settings, sizes, part,
+                            report, True, backend, cancel, copy_video=True)
+                except (acceleration.EncodingError, av.error.FFmpegError):
+                    acceleration.check_cancel(cancel)
+                    direct = False
+            if not direct:
+                _render(work, clips, overlaps, size, fit, settings, sizes, part,
+                        report, True, backend, cancel)
         acceleration.check_cancel(cancel)
         output = _publish_export(part, name)
         progress(1.)

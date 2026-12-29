@@ -72,6 +72,31 @@ def _priority(clip):
     return count, delta or 0, clip.get("rating") or 0, bool(clip.get("favorite")), clip["recordedAt"]
 
 
+def _scope(archive, body, opts, analyses):
+    """Look up an explicit timeline and any off-list overlays in one snapshot."""
+    if opts["preset"] != "selection":
+        return archive.clips()
+    ids = body.get("ids", [])
+    if (not isinstance(ids, list) or len(ids) > 20000 or
+            any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{24}", k) for k in ids)):
+        raise ValueError("请从本地录像库选片。")
+    if not hasattr(type(archive), "selection"):
+        return archive.clips()
+    keys = set(ids)
+    overlays = body.get("overlays", [])
+    if isinstance(overlays, list) and len(overlays) <= 6:
+        keys.update(row["id"] for row in overlays if isinstance(row, dict)
+                    and isinstance(row.get("id"), str) and re.fullmatch("[a-f0-9]{24}", row["id"]))
+    # Very large filtered selections may contain thousands of unchosen clips.
+    # Keep analyses only for small previews, never for a reviewed export.
+    clips = []
+    for clip, analysis in archive.selection(keys):
+        clips.append(clip)
+        if analyses is not None and len(keys) <= MAX_PARTS + 6:
+            analyses[clip["id"]] = analysis
+    return clips
+
+
 def _candidates(clips, body, opts, today):
     preset = opts["preset"]
     first, last = date.min, date.max
@@ -90,9 +115,6 @@ def _candidates(clips, body, opts, today):
             raise ValueError("起始日期不能晚于结束日期。")
     if preset == "selection":
         ids = body.get("ids", [])
-        if (not isinstance(ids, list) or len(ids) > 20000 or
-                any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{24}", k) for k in ids)):
-            raise ValueError("请从本地录像库选片。")
         index = {c["id"]: c for c in clips}
         clips = [index[k] for k in dict.fromkeys(ids) if k in index]
     if not opts["manual"]:
@@ -291,9 +313,9 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
     opts = _validate(body)
     opts["music"], track = tracks.get(body.get("music", ""))
     today = today or date.today()
-    clips = archive.clips()
-    library = _candidates(clips, body, opts, today)
     parts, analyses = [], {}
+    clips = _scope(archive, body, opts, None if export else analyses)
+    library = _candidates(clips, body, opts, today)
     reviewed = "parts" in body or export
     if reviewed:
         posted = body.get("parts")
@@ -312,7 +334,7 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
                     raise ValueError("不支持的转场。")
                 part["transition"] = raw["transition"]
             parts.append(part)
-            if key not in analyses:
+            if not export and key not in analyses:
                 analyses[key] = archive.analysis(key)
     else:
         for key, clip in library.items():
@@ -323,7 +345,8 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
             if parts and opts["transition"] not in ("cut", "fade"):
                 remaining += min(round(opts["transitionMs"]*.06),
                                  round((parts[-1]["end"]-parts[-1]["start"])*60)//2)
-            analyses[key] = archive.analysis(key)
+            if key not in analyses:
+                analyses[key] = archive.analysis(key)
             chosen = _picks(clip, analyses[key], opts, remaining, MAX_PARTS - len(parts),
                             get_profile(clip["game"]) if get_profile else None)
             if chosen and montage_duration(parts + chosen, opts) <= opts["duration"]:
@@ -383,15 +406,27 @@ def plan_montage(archive, tracks, body, *, export=False, today=None, get_profile
 
 
 def produce(media, archive, parts, settings, progress):
-    for overlay in settings.get("overlays", []):
-        clip = archive.get(overlay["id"])
-        if not clip or clip["path"] != overlay["path"]:
+    rows = parts + settings.get("overlays", [])
+    keys = {row["id"] for row in rows}
+    if hasattr(type(archive), "media_sources"):
+        sources = archive.media_sources(keys)
+    else:
+        sources = {key: archive.get(key) for key in keys}
+    for row in rows:
+        clip = sources.get(row["id"])
+        if not clip or clip["path"] != row["path"]:
             raise ValueError("录像来源已变化，请重新选片。")
+    # Repeated kills in the same round share a track preference. Muted
+    # excerpts must never override another excerpt's choice from this source.
+    audio = {}
     for p in parts:
-        clip = archive.get(p["id"])
-        if not clip or clip["path"] != p["path"]:
-            raise ValueError("录像来源已变化，请重新选片。")
-        options = media.audio_options(clip) if settings["gameVolume"] and p.get("volume", 100) else []
-        selection = media.audio_profiles.resolve(clip.get("source"), options)
+        key = p["id"]
+        if not settings["gameVolume"] or not p.get("volume", 100):
+            p["audio"], p["mix"] = -1, None
+            continue
+        if key not in audio:
+            clip = sources[key]
+            audio[key] = media.audio_profiles.for_export(media, clip)
+        selection = audio[key]
         p["audio"], p["mix"] = selection["audio"], selection["mix"]
     return render_montage(media.exports, parts, settings, progress)

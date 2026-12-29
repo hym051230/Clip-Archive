@@ -53,6 +53,7 @@ class Preferences:
         except (OSError, ValueError, RecursionError):
             data = {}
         self.encoder = data.get("encoder") if data.get("encoder") in ENCODERS else "auto"
+        self.gpu_analysis = data.get("gpuAnalysis") is True
         self.auto_update = data.get("autoUpdate") is not False
         self.close_to_tray = data.get("closeToTray") is True
         self.latest = data["latest"].lstrip("v") if version_key(data.get("latest")) else ""
@@ -63,6 +64,8 @@ class Preferences:
     def _save(self):
         data = dict(encoder=self.encoder, autoUpdate=self.auto_update, closeToTray=self.close_to_tray,
                     latest=self.latest, checked=self.checked)
+        if self.gpu_analysis:
+            data["gpuAnalysis"] = True
         if self.notes and version_key(self.latest) > version_key(self.version):
             data["releaseNotes"] = self.notes
         tmp = self.path.with_suffix(".tmp")
@@ -72,18 +75,19 @@ class Preferences:
     def configure(self, body):
         with self.lock:
             encoder = body.get("encoder", self.encoder)
+            gpu = body.get("gpuAnalysis", self.gpu_analysis)
             auto = body.get("autoUpdate", self.auto_update)
             tray = body.get("closeToTray", self.close_to_tray)
-            if encoder not in ENCODERS or type(auto) is not bool:
+            if encoder not in ENCODERS or type(auto) is not bool or type(gpu) is not bool:
                 raise ValueError("无效的编码或更新设置。")
             if type(tray) is not bool:
                 raise ValueError("无效的关闭窗口设置。")
-            previous = self.encoder, self.auto_update, self.close_to_tray
-            self.encoder, self.auto_update, self.close_to_tray = encoder, auto, tray
+            previous = self.encoder, self.auto_update, self.close_to_tray, self.gpu_analysis
+            self.encoder, self.auto_update, self.close_to_tray, self.gpu_analysis = encoder, auto, tray, gpu
             try:
                 self._save()
             except OSError:
-                self.encoder, self.auto_update, self.close_to_tray = previous
+                self.encoder, self.auto_update, self.close_to_tray, self.gpu_analysis = previous
                 raise
         if auto and not previous[1]:
             self.check()
@@ -91,7 +95,7 @@ class Preferences:
     def status(self):
         with self.lock:
             return dict(encoder=self.encoder, autoUpdate=self.auto_update, closeToTray=self.close_to_tray,
-                        latest=self.latest, checked=self.checked,
+                        gpuAnalysis=self.gpu_analysis, latest=self.latest, checked=self.checked,
                         checking=self.checking, updateError=self.failed, probing=self.probing,
                         download=self.transfer.copy(), capabilities=self.capabilities,
                         releaseNotes=self.notes if version_key(self.latest) > version_key(self.version) else "",

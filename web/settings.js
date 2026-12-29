@@ -19,7 +19,7 @@
   // A browser tab can share the desktop backend. Only the native window
   // receives the desktop capability flag, independent of update preferences.
   const isNative = info => info.desktop===true && info.upgradeReady===true;
-  const controls = ['autoAnalyze','autoClip','autoUpdate','closeToTray','encoder'];
+  const controls = ['autoAnalyze','autoClip','autoUpdate','closeToTray','encoder','gpuAnalysis'];
   const switchRow = (key,label,hint) => `
     <label class="pref-row"><span><strong>${label}</strong><small>${hint}</small></span>
       <input type="checkbox" role="switch" id="${key}"></label>`;
@@ -68,9 +68,10 @@
         ${switchRow('autoClip',p('自动剪辑','Export automatically'),p('只导出有可靠击杀的选段，优先多杀。默认上限 25 MB，可在录像目录中按来源调整。','Only export confirmed kills. Multi-kills come first. The default 25 MB limit can be changed for each recorder in Folders.'))}
         <p class="pref-note">${p('仅处理开启后发现的新录像。检测到 Apex 或 R6 时暂停，退出游戏后继续。','Only new recordings are processed. Tasks pause during Apex or R6 and resume when the game closes.')}</p>
         <h4>${p('性能','Performance')}</h4>
+        ${switchRow('gpuAnalysis',p('GPU 加速分析','GPU acceleration for analysis'),p('自动剪辑和新录像分析优先使用显卡解码，不支持时改用 CPU。导出由下方编码器控制。','Try hardware decoding for Auto Edit and new recordings. Falls back to CPU. Exports use the encoder below.'))}
         <label class="pref-row"><span><strong>${p('视频编码器','Video encoder')}</strong><small id="prefProbe"></small></span>
           <select id="encoder" aria-label="${p('视频编码器','Video encoder')}"></select></label>
-        <h4>${p('更新','Updates')} · Clip Archive v2.2.0</h4>
+        <h4>${p('更新','Updates')} · Clip Archive v2.2.1</h4>
         ${switchRow('autoUpdate',p('自动检查更新','Check automatically'),p('启动时及运行期间每天检查 GitHub 正式版。由你决定是否下载和安装。','Check GitHub for stable releases at startup and daily while running. You choose when to download and install.'))}
         <div class="pref-row pref-update"><span id="prefVersion" role="status"></span>
           ${releases}
@@ -149,10 +150,9 @@
       desktop?p('Windows x64 · 校验通过后可在这里升级。','Windows x64 · Upgrade here after verification.'):
       p('Windows x64 · 下载后由你手动安装。','Windows x64 · Run the installer when ready.');
     notice.hidden=!s.newer || paused || !s.autoUpdate || dismissedVersion===s.latest;
-    const installed=p('智能剪辑 5.0\n自动剪辑支持生成前预览、调整顺序、逐条重剪、查看未入选原因。新增击杀、角色、操作和 Apex 新增伤害筛选。可排除已导出素材，并按游戏开启选片偏好学习。\nApex 支持排位、非排位和未知分类，可手动校正。',
-      'Smart Editing 5.0\nReview, reorder and recut highlights before creating a project. Check exclusions, filter by kills, character, tags or Apex damage gain, and skip previously exported clips. Optional selection learning works per game.\nApex now supports ranked, unranked and unknown matches with manual overrides.');
+    const installed=p('性能优化与 GPU 加速\n自动剪辑可选显卡解码，兼容性不足时切回 CPU。先分析短片，按时长显示进度。近期合集可以先用已有结果。\n优化大库选片和多段直切导出。','Performance and GPU acceleration\nAuto Edit can decode on the GPU with CPU fallback. Short clips run first with duration-based progress. Recent reels can use ready clips early.\nFaster library queries and multi-part cut exports.');
     const notes=s.newer?s.releaseNotes||p('暂无说明，请查看 GitHub 正式版。','No notes available. See GitHub Releases.'):installed;
-    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.0');
+    $('releaseLabel').textContent=p('更新日志','Release notes')+' · v'+(s.newer?s.latest:'2.2.1');
     if($('releaseText').textContent!==notes) $('releaseText').textContent=notes;
     $('prefDownload').hidden=!s.newer;
     if (!s.newer) return;
@@ -251,9 +251,12 @@
   async function save(route,body){
     if(saving) return;
     saving=true;
-    if(state) display(state);
+    if(state && route!=='settings') display(state);
     for(const key of [...controls,'checkNow']) $(key).disabled=true;
-    try{state=await api(route,body);}
+    try{
+      state=await api(route,body);
+      if('gpuAnalysis' in body)window.dispatchEvent(new CustomEvent('archivestatus',{detail:state}));
+    }
     catch(e){toast(phrase(e.message,'Could not save or refresh settings.'));}
     finally{saving=false;display(state);}
   }

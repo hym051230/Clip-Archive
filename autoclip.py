@@ -95,6 +95,8 @@ def analyze(clip, recognizer, progress):
     audio = AudioBursts(clip) if apex else None
     frames, frame_times = [], []
     opts = {"background": True} if clip.get("_background") else {}
+    if clip.get("_gpuDecode"):
+        clip = dict(clip, _onReplay=progress)
     source = samples(clip, observe=stats.observe, audio=audio, **opts) if apex else samples(clip, **opts)
     with closing(source) as stream:
         for stamp, frame in stream:
@@ -242,6 +244,8 @@ class AnalysisQueue:
         self.work_slot = threading.Lock()
         self.game = threading.Event()
         self._trained = None
+        self.gpu_analysis = lambda: False
+        self.on_analysis_saved = None
         self.stop = threading.Event()
         self.priority = None
         self.state = {"state": "idle"}
@@ -558,7 +562,7 @@ class AnalysisQueue:
             raw = self.archive.get(clip["id"], automatic=True)
             if not raw or (raw["mtime"], raw["size"]) != (clip["mtime"], clip["size"]):
                 raise ValueError("录像已更改，请重新扫描。")
-            clip = raw
+            clip = dict(raw, **{k: clip[k] for k in ("_gpuDecode", "_onDecoder") if k in clip})
         source = dict(clip, _background=True) if background and self.mode != "performance" else clip
         result = analyze(source, self.recognizer, progress)
         # Retain high-confidence quick labels when later gameplay hides the HUD.
@@ -580,17 +584,28 @@ class AnalysisQueue:
 
     def automatic(self, clip, progress, save):
         """Share the foreground model without changing its progress or pause state."""
-        with self.work_slot:
+        # Cancellations and requests to use ready clips must also work while
+        # waiting behind an existing foreground or new-recording analysis.
+        while not self.work_slot.acquire(timeout=.2):
             progress(0)
-            if save and (self._trained is None or time.monotonic() - self._trained > 300):
-                self.recognizer.train(self.archive.clips(), lambda v: progress(v * .1))
+        try:
+            progress(0)
+            if save and (self._trained is None or
+                         (not clip.get("_reuseTraining") and time.monotonic() - self._trained > 300)):
+                self.recognizer.train(self.archive.training_clips(), lambda v: progress(v * .1))
                 self._trained = time.monotonic()
-            result = self._full(clip, lambda v: progress(.1 + v * .9), background=True)
+            source = dict(clip, _gpuDecode=clip.get("_gpuDecode", self.gpu_analysis()))
+            result = self._full(source, lambda v: progress(.1 + v * .9), background=True)
             progress(1)
             if save:
                 self.archive.save_analysis(clip, result)
-                self.changed()
+                if self.on_analysis_saved:
+                    self.on_analysis_saved(clip["id"])
+                else:
+                    self.changed()
             return result
+        finally:
+            self.work_slot.release()
 
     def _run(self, key, rematch=False, index_all=False):
         with self.work_slot:
@@ -664,12 +679,13 @@ class AnalysisQueue:
         try:
             self._progress(0)
             check_space(self.store.path.parent)
-            library = self.archive.clips()
+            library = None
             if not key and not self.batch["planned"]:
+                library = self.archive.clips()
                 self._plan(library, rematch, index_all)
             # A damage-only pass needs no map or character reference videos.
             if key or not self.batch.get("damageOnly") or any(j["kind"]!="damage" for j in self.jobs.values()):
-                self.recognizer.train(library, self._progress)
+                self.recognizer.train(self.archive.training_clips() if library is None else library, self._progress)
                 self._trained = time.monotonic()
             if key:
                 error = self._one(key, False, urgent=True)
@@ -724,6 +740,6 @@ class AnalysisQueue:
             self.state["priority"] = None
         if target:
             if self._trained is None and self.batch.get("damageOnly"):
-                self.recognizer.train(self.archive.clips(), self._progress)
+                self.recognizer.train(self.archive.training_clips(), self._progress)
                 self._trained = time.monotonic()
             self._one(target, False, urgent=True)

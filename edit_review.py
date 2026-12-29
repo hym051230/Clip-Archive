@@ -103,6 +103,22 @@ def _metadata(c):
             c.get("favorite"), c.get("duplicate"), tuple(c.get("tags", ())))
 
 
+def _screened(archive, clips, opts, used, checkpoint):
+    """Resolve only eligible rows, closing each short read before pausing for a game."""
+    cached = getattr(clips, "analyses", {})
+    for i in range(0, len(clips), 32):
+        checkpoint()
+        batch = [(c, excluded(c, opts, used)) for c in clips[i:i+32]]
+        missing = [c["id"] for c, why in batch if not why and c["id"] not in cached]
+        if missing and hasattr(type(archive), "analyses"):
+            loaded = archive.analyses(missing)
+        else:
+            loaded = {key: archive.analysis(key) for key in missing}
+        for c, why in batch:
+            key = c["id"]
+            yield c, why, cached[key] if key in cached else loaded.get(key)
+
+
 class Review:
     """Hold only a bounded set of fields per candidate, never a video or a full analysis."""
 
@@ -121,13 +137,9 @@ class Review:
     def prepare(self, archive, clips, profiles, used, checkpoint):
         rejected, ranked = [], []
         rules = {}
-        for i, c in enumerate(clips):
-            if i % 32 == 0:
-                checkpoint()
+        for c, why, analysis in _screened(archive, clips, self.opts, used, checkpoint):
             key, game = c["id"], c["game"]
-            why = excluded(c, self.opts, used)
             if not why:
-                analysis = archive.analysis(key)
                 marks = kill_times(c, analysis)
                 if not marks:
                     why = "zero"

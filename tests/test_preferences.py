@@ -23,6 +23,20 @@ class PreferencesTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("preferences worker did not finish")
 
+    def test_gpu_decoding_is_opt_in_independent_and_transactional(self):
+        self.assertFalse(self.prefs.gpu_analysis)
+        self.prefs.configure({"gpuAnalysis": True, "encoder": "cpu"})
+        saved = Preferences(self.base, "2.2.1")
+        self.assertTrue(saved.status()["gpuAnalysis"])
+        self.assertEqual(saved.encoder, "cpu")
+        with patch.object(saved, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                saved.configure({"gpuAnalysis": False})
+        self.assertTrue(saved.gpu_analysis)
+        for bad in ("true", 0, None, []):
+            with self.assertRaises(ValueError):
+                saved.configure({"gpuAnalysis": bad})
+
     def test_stable_tags_and_fixed_endpoint(self):
         self.assertGreater(version_key("v0.10.0"), version_key("0.9.9"))
         for tag in (None, "v0.5.0-beta", "v5.1", "example.org/v0.5.0", 42):

@@ -65,6 +65,7 @@
     minKills:'1',feature:'all',damage:'0',customDamage:'',character:'',matchType:'all',sort:'best',excludeUsed:false};
   const durationLimit=()=>form.duration==='custom'?customSeconds(form.minutes):form.duration;
   let catalog=[],index=new Map(),sorted=[],status={},job={},paused=false,safe=false,tab='all',shown=12;
+  let gpuAnalysis=false,savingGpu=false;
   let generation=0,loaded=-1,pending=false,hiddenTicket='',lastTicket='',opening=false,hiddenFailure='';
   const poster=(c,kind='thumb')=>c?'<img alt="" loading="lazy" src="'+esc(imageUrl(c,kind))+'">':'';
   const modeName=m=>m==='single'?t('单条剪辑','Single clip'):m==='recent'?t('近期合集','Recent reel'):t('后台自动剪辑','Background clip');
@@ -118,6 +119,9 @@
           </label></div>
         <div class="ae-checks">${single?'':check('favorite',t('仅收藏','Favorites only'))+check('excludeUsed',t('排除已用素材','Exclude used clips'))}${check('analyze',t('补分析缺失事件','Analyze missing events'))}
           ${check('export',t('同时导出 MP4','Also export MP4'))}</div>
+        <label class="ae-gpu"><span><b>${icon('bolt')}${t('GPU 加速分析','GPU acceleration')}</b>
+          <small>${t('优先硬件解码，不支持时自动切回 CPU。','Hardware decoding with automatic CPU fallback.')}</small></span>
+          <input type="checkbox" role="switch" id="ae-gpu" ${gpuAnalysis?'checked':''} ${savingGpu||status.state==='running'?'disabled':''}></label>
         <div class="ae-actions"><button class="solid" id="ae-preview" data-act="preview">${icon('play')}${t('预览并选片','Review cuts')}</button>
         <button class="outline" id="ae-generate" data-act="create">${icon('magic')}${t('直接生成','Quick create')}</button></div>
         <p id="ae-hint"></p>
@@ -156,13 +160,15 @@
         form.matchType==='all'?'':$('ae-matchType').selectedOptions[0].textContent].filter(Boolean).join(' · ');
     const pool=single?sorted:timed;
     const strip=[c,...pool.filter(v=>v!==c)].filter(Boolean).slice(0,5);
-    $('ae-stage').innerHTML=`${poster(c,'poster')}
+    const cover=`${poster(c,'poster')}
       <div class="ae-meta"><span>${icon('bolt')}${esc(summary)}</span>
       <strong title="${esc(title)}">${esc(title)}</strong>
       <div>${esc(sub)}</div></div>
       <div class="ae-strip">${strip.map((v,i)=>`<button data-source="${v.id}" title="${esc(v.title)}" aria-label="${esc(v.title)}" class="${single&&!i?'on':''}">${poster(v)}${v.clipKills?'<small>'+v.clipKills+'K</small>':''}</button>`).join('')}
         ${!rows.length?`<button class="outline" data-act="folders">${icon('folderPlus')}${t('录像目录','Folders')}</button>`:''}
       </div>`;
+    const stage=$('ae-stage');
+    if(stage._cover!==cover){stage.innerHTML=cover;stage._cover=cover;}
     updateGenerate(rows,single);
   }
   function updateGenerate(rows,single=form.mode==='single'){
@@ -172,7 +178,7 @@
     $('ae-minutes').setAttribute('aria-invalid',String(noLimit));
     const few=rows.length<(single?1:2);
     const noDamage=!single && damage()===null;
-    $('ae-preview').disabled=pending||status.state==='running'||!rows.length||invalid||noLimit||noDamage||safe||revision<0;
+    $('ae-preview').disabled=pending||savingGpu||status.state==='running'||!rows.length||invalid||noLimit||noDamage||safe||revision<0;
     $('ae-generate').disabled=few||$('ae-preview').disabled;
     $('ae-hint').textContent=safe?t('请在正常模式下开始自动剪辑。','Start Auto Edit in normal mode.'):
       noLimit?t('请输入 1 至 15 之间的整数分钟。'):
@@ -255,24 +261,36 @@
     const details=[];
     if(running){
       let msg=paused?t('游戏运行中，自动剪辑已暂停','Paused while a game is running'):
-        status.phase==='analysis'?t('正在分析录像','Analyzing')+' '+status.done+' / '+status.total:
+        status.phase==='analysis'?t('正在分析录像','Analyzing')+' '+Math.min(status.done+1,status.total)+' / '+status.total:
         status.phase==='saving'?t('正在保存工程','Saving project'):t('正在选取高光','Finding highlights');
       details.push(msg+' · '+percent+'%');
+      if(!paused && status.phase==='analysis'){
+        if(status.currentSeconds)details.push(time(status.position||0)+' / '+time(status.currentSeconds));
+        if(status.decoder)details.push(decoderName());
+        if(status.limited)details.push(t('正在降低占用','Reducing load'));
+      }
     }else if(showStatus){
       if(status.state==='cancelled')details.push(t('剪辑任务已取消','Auto Edit canceled'));
       if(status.state==='done')details.push(status.review?t('预览已就绪，尚未创建作品','Review ready. Project not saved yet.'):t('已保存到「我的作品」','Saved to My projects'));
       if(status.failed)details.push(t('分析失败 ','Analysis failed ')+status.failed);
+      if(status.deferred)details.push(t('未继续分析 ','Left unanalyzed ')+status.deferred);
+      if(status.decoder&&status.total)details.push(decoderName());
       if(status.error)details.push(t(status.error));
     }
-    if(exporting)details.push(t('正在导出 MP4','Exporting MP4')+' · '+percent+'%');
+    if(exporting)details.push([t('正在导出 MP4','Exporting MP4'),job.encoder?.toUpperCase(),percent+'%'].filter(Boolean).join(' · '));
     if(failure)details.push(t(job.error));
     if(visibleError&&job?.unlinked)details.push(t('成片已导出，请在导出文件夹中查看。','MP4 exported. Check the exports folder.'));
     box.classList.toggle('error',!!((showStatus&&status.error)||failure));
     box.innerHTML=`<div class="row"><div>${esc(details.join(' · '))}</div><span class="spacer"></span>
       ${status.review?`<button class="outline" data-act="resume">${t('查看选片','Open review')}</button>`:''}
+      ${running&&status.canFinish&&!paused?`<button class="outline" data-act="use-ready" title="${t('停止补分析，只用已确认的击杀继续。','Stop analysis and continue with verified kills only.')}">${t('先用已有结果','Use ready clips')}</button>`:''}
       ${running?`<button class="subtle" data-act="cancel" ${status.phase==='saving'?'disabled':''}>${t('取消','Cancel')}</button>`:
         !exporting?`<button data-act="dismiss" aria-label="${t('关闭','Close')}">${icon('x')}</button>`:''}</div>
       ${running||exporting?`<progress value="${percent}" max="100"></progress>`:''}`;
+  }
+  function decoderName(){
+    if(status.decoder==='d3d11va')return t('GPU 解码','GPU decode')+' · D3D11VA';
+    return status.gpuRequested?t('已回退 CPU 解码','CPU fallback'):t('CPU 解码','CPU decode');
   }
   function changed(){
     index=new Map(clips.map(c=>[c.id,c]));
@@ -285,6 +303,9 @@
     status=info?.autoEdit||{};job=info?.job||{};
     paused=!!info?.automation?.gamePaused;safe=!!info?.safeMode;
     const busy=status.state==='running';
+    if(!savingGpu&&info?.settings)gpuAnalysis=!!info.settings.gpuAnalysis;
+    const gpu=$('ae-gpu');
+    if(gpu){gpu.disabled=busy||savingGpu;if(!savingGpu)gpu.checked=gpuAnalysis;}
     if(job.state==='running')hiddenFailure='';
     const label=entry.querySelector('small');
     label.hidden=!busy;
@@ -412,9 +433,11 @@
       try{
         status=await api('auto-edit',body);
         lastTicket=status.ticket;hiddenTicket='';progress();schedule(120);
+        $('ae-progress')?.scrollIntoView({block:'nearest'});
       }finally{pending=false;if(!page.hidden)stage();}
     }
     if(action==='cancel'){await send({action:'cancel',ticket:status.ticket});schedule(100);}
+    if(action==='use-ready'){status=await send({action:'use-ready',ticket:status.ticket});progress();schedule(100);}
     if(!p)return;
     if(action==='edit'||action==='audio')await edit(p,action);
     if(action==='watch')play(p);
@@ -426,8 +449,25 @@
       dismissed=false;showJob();schedule(100);
     }
   }
-  page.onchange=e=>{
+  page.onchange=async e=>{
     const el=e.target,key=el.dataset.field;
+    if(el.id==='ae-gpu'){
+      savingGpu=true;el.disabled=true;updateGenerate();
+      try{
+        const info=await api('settings',{gpuAnalysis:el.checked});
+        gpuAnalysis=info.settings.gpuAnalysis;
+        window.dispatchEvent(new CustomEvent('archivestatus',{detail:info}));
+      }catch(error){handle(error);}
+      finally{
+        savingGpu=false;
+        if(!page.hidden){
+          $('ae-gpu').checked=gpuAnalysis;
+          $('ae-gpu').disabled=status.state==='running';
+          updateGenerate();
+        }
+      }
+      return;
+    }
     if(el.id==='ae-show'){tab=el.value;shown=12;draw();return;}
     if(!key)return;
     form[key]=el.type==='checkbox'?el.checked:el.value;

@@ -56,6 +56,10 @@ class AudioBursts:
 
     def __init__(self, clip=None):
         self._clip = clip
+        self.reset()
+
+    def reset(self):
+        """Discard partial evidence when replaying the demux pass on another decoder."""
         self._history = deque(maxlen=20)
         self._previous = self._first = self._last = None
         self._runs = []

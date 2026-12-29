@@ -575,8 +575,7 @@ class Automation:
         check_space(self.path.parent, True)
         best = max(cuts, key=lambda c: (c["kills"], c["rating"]))
         kills = best["kills"]  # confirmed in the retained ranges, never the source total
-        options = self.media.audio_options(clip)
-        selection = self.audio_profiles.resolve(clip.get("source"), options)
+        selection = self.audio_profiles.for_export(self.media, clip)
         if self._cancel(job):
             raise InterruptedError
         with self.lock:

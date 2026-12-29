@@ -17,6 +17,40 @@ _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _BACKGROUND = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 
 
+def _system_times():
+    """Windows CPU counters, in 100 ns units. No resident monitoring thread."""
+    import ctypes
+    idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+    try:
+        ok = ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+    except (AttributeError, OSError):
+        return None
+    if ok:
+        return idle.value, kernel.value + user.value
+
+
+class InteractiveBudget:
+    """Yield on a busy machine, without adding fixed sleeps to every sample."""
+    def __init__(self):
+        self.previous = _system_times()
+        self.next = time.monotonic() + 1
+        self.busy = self.previous is None
+
+    def delay(self, normal):
+        now = time.monotonic()
+        if now >= self.next:
+            before, self.previous = self.previous, _system_times()
+            self.next = now + 1
+            if before and self.previous and self.previous[1] > before[1]:
+                idle = (self.previous[0] - before[0]) / (self.previous[1] - before[1])
+                # Hysteresis avoids switching on and off near the threshold.
+                self.busy = idle < (.30 if self.busy else .15)
+            else:
+                self.busy = True
+        return max(normal, .008) if self.busy else 0.
+
+
 class EncodingError(RuntimeError):
     """An encoder failed. A software retry is safe unless the caller cancels."""
 

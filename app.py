@@ -47,7 +47,7 @@ from recorders import Watcher
 
 STATIC = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "ClipArchive"
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 PORT = 17877
 
 
@@ -130,7 +130,9 @@ class Server(ThreadingHTTPServer):
         self._snapshot_lock = threading.Lock()
         self._snapshot = LibrarySnapshot()
         self.analysis = AnalysisQueue(self.archive, data_dir, self.refresh)
+        self.analysis.on_analysis_saved = self.refresh
         self.preferences = Preferences(data_dir, VERSION)
+        self.analysis.gpu_analysis = lambda: self.preferences.gpu_analysis
         self.cut_profiles = CutProfiles(data_dir)
         self.automation = Automation(self.analysis, self.archive, self.media, data_dir, self.refresh,
                                      get_encoder=lambda: self.preferences.encoder, rescan=self.rescan,
@@ -333,7 +335,7 @@ class Server(ThreadingHTTPServer):
             return options
         if options.get("mix") is not None:
             raise ValueError("多轨音量设置无效。")
-        selection = self.audio_profiles.resolve(clip.get("source"), self.media.audio_options(clip))
+        selection = self.audio_profiles.for_export(self.media, clip)
         return dict(options, audio=selection["audio"], mix=selection["mix"])
 
     def export(self, clip, options):
@@ -423,6 +425,10 @@ class Server(ThreadingHTTPServer):
                             title="合成预览" if preview else "高光合集", state="running", progress=0)
             if project:
                 self.job.update(project=project["id"], projectRevision=project["revision"], title=project["name"])
+                def on_encoder(backend):
+                    with self.lock:
+                        self.job["encoder"] = backend
+                settings["_onEncoder"] = on_encoder
             threading.Thread(target=self._run_export, args=(produce, media, self.archive, parts, settings),
                              kwargs={"sources": sources}, daemon=False).start()
             return self.job.copy()
@@ -772,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
                 return dict(removed=count)
             if action == "cancel":
                 return server.workspace.cancel(body.get("ticket"))
+            if action == "use-ready":
+                return server.workspace.use_ready(body.get("ticket"))
             if action == "read":
                 return store.get(key)
             if action == "reveal":
@@ -838,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/playback":
             return server.media.playback(self.clip(body.get("id")), paused=server.automation.status()["gamePaused"])
         if path == "/api/settings":
-            if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder", "closeToTray"}:
+            if not body or set(body) - {"autoAnalyze", "autoClip", "autoUpdate", "encoder", "closeToTray", "gpuAnalysis"}:
                 raise ValueError("无效的设置。")
             tasks = {k: v for k, v in body.items() if k in ("autoAnalyze", "autoClip")}
             if tasks and len(tasks) != len(body):

@@ -10,6 +10,13 @@ import acceleration
 
 
 class AccelerationTests(unittest.TestCase):
+    def test_interactive_budget_throttles_under_pressure_and_recovers(self):
+        samples = [(0,0), (50,100), (54,200), (75,300), (130,400), None]
+        with patch("acceleration._system_times", side_effect=samples), patch(
+                "acceleration.time.monotonic", side_effect=range(6)):
+            budget = acceleration.InteractiveBudget()
+            self.assertEqual([budget.delay(.025) for _ in range(5)], [0, .025, .025, 0, .025])
+
     def test_preference_and_manual_override(self):
         with patch("acceleration._probe", side_effect=lambda name: name != "nvenc"):
             result = acceleration.capabilities()
